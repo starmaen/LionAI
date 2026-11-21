@@ -159,18 +159,6 @@ private fun contextHistory(messages: List<Message>, prefs: android.content.Share
     return built.turns
 }
 
-/** LION-APP-2: رسالة مقاطعة تبدأ بفعل أمر للمهمة (لا سؤالاً جانبياً). */
-private val INTERRUPT_INSTRUCTION = Regex(
-    "^(?:استخدم|غير|بدل|لا|تجاهل|اجعل|ضع|اضف|احذف|ابدا|ركز|خلي|عدل|صحح|خذ|ابق|اترك|اكمل|تابع|استمر|توقف)(?:\\s|$)"
-)
-
-/** LION-APP-2: الردود الفورية المحلية (تحية) تذكّر بالمهمة المعلّقة بدل أن تبدو كأنها نسيتها. */
-private fun unfinishedTaskHint(chatId: String): String {
-    val s = AgentSessions.peek(chatId)?.takeIf { it.hasWork() && !it.completed } ?: return ""
-    val task = s.lastTask.trim().take(80)
-    return "\n\n⏸ لديك مهمة غير مكتملة" + (if (task.isNotBlank()) ": «" + task + "»" else "") + " — قل «أكمل» للمتابعة."
-}
-
 /** أمر تنفيذي صريح (قراءة/تعديل/بناء/رفع...) يحتاج أدوات حتماً. */
 private val ACTION_REQUEST = Regex(
     "(اقرأ\\s+الملف|افحص\\s+(الملف|المشروع)|حلل\\s+(الملف|المشروع)|راجع\\s+(الملف|المشروع)|" +
@@ -247,7 +235,6 @@ fun LionApp() {
     var input by remember { mutableStateOf("") }
     // ملاحظة مقاطعة تنتظر انتهاء توقف الوكيل لتُرسل بعده في المحادثة نفسها.
     var queuedAfterRun by remember { mutableStateOf<String?>(null) }
-    var interruptNote by remember { mutableStateOf<String?>(null) }
     /** الرد الذي يستكمل المستخدم سياقه عبر زر "رد على هذا الرد". */
     var replyingTo by remember { mutableStateOf<Message?>(null) }
     val loadingChats = remember { mutableStateMapOf<String, Boolean>() }
@@ -1113,14 +1100,7 @@ fun LionApp() {
         val previousSession = AgentSessions.of(prefs, chatId)
         // سؤال/قدرة مستقل (ما عاصمة؟ هل هذا ملف pdf؟): يُجاب مباشرة ولا يمسّ جلسة العمل ولا يُعدّ استئنافاً لها.
         // كان beginTurn يُستدعى لكل رسالة فيجعل الجلسة «غير مكتملة» فتدخل كل الأسئلة اللاحقة مسار التنفيذ.
-        // LION-APP-2: ملاحظة المقاطعة تُجاب مستقلة افتراضياً، إلا إن بدت أمراً للمهمة (فعل تنفيذ/تعليمة/رفض تعديل).
-        val fromInterrupt = interruptNote?.trim() == prompt.trim()
-        if (fromInterrupt) interruptNote = null
-        val sideQuestion = fromInterrupt &&
-            !ACTION_REQUEST.containsMatchIn(prompt.trim().lowercase()) &&
-            !INTERRUPT_INSTRUCTION.containsMatchIn(TextNorm.forMatch(prompt)) &&
-            !AgentInterrupt.deniesChanges(prompt)
-        val standalone = (UserIntent.classify(prompt) != UserIntent.Kind.REQUEST || sideQuestion) &&
+        val standalone = UserIntent.classify(prompt) != UserIntent.Kind.REQUEST &&
             !WriteIntent.isContinuation(prompt)
         val resumingTask = !standalone && !previousSession.completed && previousSession.hasWork() &&
             !WriteIntent.isNewTask(prompt)
@@ -1871,7 +1851,7 @@ fun LionApp() {
             QuickReply.forText(text)?.let { quick ->
                 val reply = replyingTo
                 replyingTo = null
-                messages = messages + Message(text, true, replyTo = reply?.text) + Message(quick + unfinishedTaskHint(currentChat), false, via = "⚡ رد فوري")
+                messages = messages + Message(text, true, replyTo = reply?.text) + Message(quick, false, via = "⚡ رد فوري")
                 input = ""
                 saveCurrent()
                 return
@@ -2460,7 +2440,6 @@ fun LionApp() {
         val pending = queuedAfterRun
         if (pending != null && loadingChats[currentChat] != true) {
             queuedAfterRun = null
-            interruptNote = pending
             input = pending
             sendMessage()
         }

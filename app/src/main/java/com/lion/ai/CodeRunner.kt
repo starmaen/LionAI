@@ -25,7 +25,7 @@ object CodeRunner {
         if (code.length > 300_000) return ShellResult(false, "المقتطف أكبر من 300KB.", 1, 0)
 
         val id = UUID.randomUUID().toString().replace("-", "")
-        val relative = if (plan.command == "node") ".lion-run-$id.${plan.extension}" else ".lion-run/$id.${plan.extension}"
+        val relative = ".lion-run/$id.${plan.extension}"
         val file = FileTools.file(context, relative)
         return try {
             file.parentFile?.mkdirs()
@@ -39,7 +39,7 @@ object CodeRunner {
         } finally {
             file.delete()
             file.parentFile?.let { parent ->
-                if (parent.name == ".lion-run" && parent.listFiles()?.isEmpty() == true) parent.delete()
+                if (parent.listFiles()?.isEmpty() == true) parent.delete()
             }
         }
     }
