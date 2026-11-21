@@ -11,8 +11,8 @@ object UserIntent {
     enum class Kind { CAPABILITY, QUESTION, REQUEST }
 
     private val INTERROGATIVE = Regex(
-        "^(?:و|ف)?(?:هل|ايمكن|اليس|ما|ماذا|كيف|لماذا|لما|متي|اين|كم|ايش|شو|ليش|اشرح|وضح|لخص|فسر|عرف|" +
-            "what|how|why|when|where|which|who|can|could|do|does|is|are|will|would|explain)(?:\\s|$)"
+        "^(?:و|ف)?(?:هل|ايمكن|اليس|ما|ماذا|كيف|لماذا|لما|متي|اين|كم|ايش|شو|ليش|اشرح|وضح|لخص|فسر|عرف|الفرق|الفروق|فرق|قارن|مقارنة|مقارنه|معنى|معني|تعريف|شرح|اخبرني|حدثني|ايهما|" +
+            "what|how|why|when|where|which|who|can|could|do|does|is|are|will|would|explain|difference|compare|define|tell)(?:\\s|$)"
     )
 
     private val CAPABILITY = Regex(

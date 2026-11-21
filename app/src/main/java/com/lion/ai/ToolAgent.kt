@@ -169,6 +169,11 @@ object ToolAgent {
      * ينفّذ نداءً بطيئاً في خيط منفصل ويراقب مقاطعة المستخدم؛ عند المقاطعة يتخلى عنه فوراً ويعيد null
      * (يكتمل الخيط وحده لاحقاً ويُهمل ناتجه). إلغاء المحادثة نفسها يرمي CancellationException من delay فوراً.
      */
+    /** LION-AGENT-4: رسالة المقاطعة قد تكون سؤالاً جانبياً لا أمر متابعة؛ لا يجوز أن يضيع جوابها. */
+    private fun sideNoteHint(request: String): String =
+        if (WriteIntent.isContinuation(request)) "" else
+            "\n\n[تنبيه: رسالة المستخدم أعلاه قد تكون سؤالاً أو ملاحظة جانبية وليست أمر متابعة. إن كانت كذلك فأجب عنها أولاً في بداية ردك النهائي بإيجاز ووضوح، ثم تابع المهمة من نقطة التوقف، ولا تُسقط سؤاله.]"
+
     private suspend fun <T> abortable(
         chatId: String,
         onAbort: (String) -> Unit = {},
@@ -526,7 +531,7 @@ object ToolAgent {
         private val used = mutableListOf<String>()
         private val historyBuffer = (if (memory.history.isNotEmpty()) memory.history else history).toMutableList()
         private var current = if (memory.resume && memory.current.isNotBlank()) memory.current +
-            "\n\nالمستخدم طلب المتابعة من هذه النقطة: " + userRequest + memory.resumeNote else prompt
+            "\n\nالمستخدم طلب المتابعة من هذه النقطة: " + userRequest + memory.resumeNote + sideNoteHint(userRequest) else prompt
         private var lastSignature = ""
         private var repeated = 0
         private var repeatNudges = 0
