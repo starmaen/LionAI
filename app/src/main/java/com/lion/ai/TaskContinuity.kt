@@ -289,6 +289,8 @@ class TaskContinuity {
      * ولا يوقف المهمة. أما فشل الشبكة/الصدفة فيبقى غير مؤكد لأنه قد يكون نفذ فعلاً.
      * [path] هدف العملية (ملف/فرع/مسار) ليُربط بأول قراءة ناجحة له فيُحسم حالته تلقائياً.
      */
+    /** عملية رُفضت قبل التنفيذ (لم يتغير شيء): تُمحى بدل أن تبقى «غير مؤكدة» وتوقف المهمة. */
+    fun discardMutation(key: String) { receipts.remove(key) }
     fun recordMutation(key: String, output: String, ok: Boolean, definite: Boolean = false, path: String = "") {
         // A failed network response can still have committed remotely. Never auto-retry it.
         val state = if (ok) "done" else if (definite) "failed" else "uncertain"

@@ -374,6 +374,8 @@ internal class AndroidWebSessionHost(
             override fun onReceivedError(v: WebView, request: WebResourceRequest, error: WebResourceError) {
                 // رابط تطبيق مخصص (ms-copilot:// وغيره) ليس فشل صفحة: شُطب في shouldOverrideUrlLoading.
                 if (error.errorCode == WebViewClient.ERROR_UNSUPPORTED_SCHEME) return
+                // net::ERR_ABORTED: تنقل أُلغي بتنقل أحدث؛ ليس فشلاً حقيقياً ولا يجوز إفشال الطلب به.
+                if (error.description?.contains("ERR_ABORTED") == true) return
                 if (request.isForMainFrame) {
                     pageFailed(
                         adapter, v,
@@ -702,6 +704,7 @@ internal class AndroidWebSessionHost(
                 done(WebSessionTransport.Reply("⚠️ لا يوجد موصّل لهذا الموقع.", false))
                 return@run
             }
+            val viewExisted = pool.containsKey(adapter.id)
             val view = viewFor(adapter)
             var reloaded = false
             // معرّف المحادثة من الطلب نفسه: ActiveChat متغير عام يتبدل مع علامة التبويب فكان يعيد تحميل الصفحة ويضيّع السياق.
@@ -712,8 +715,12 @@ internal class AndroidWebSessionHost(
                 val saved = if (request.fresh) "" else prefs.getString(chatUrlKey(adapter.id, chat), "").orEmpty()
                 val target = saved.takeIf { it.isNotBlank() && adapter.accepts(it) } ?: adapter.url
                 restored = target != adapter.url
-                loads[view]?.start(target)
-                view.loadUrl(target)
+                // الـ WebView المنشأ للتو يحمّل المدخل نفسه: loadUrl ثانية فوراً تُلغي التنقل الأول (ERR_ABORTED)
+                // فكان أول إرسال يفشل بـ«تعذّر تحميل الصفحة» قبل أن يصل السؤال إليها.
+                if (viewExisted || target != adapter.url) {
+                    loads[view]?.start(target)
+                    view.loadUrl(target)
+                }
                 chatIds[adapter.id] = chat
                 reloaded = true
                 if (restored) WebToolBridge.resetMode(adapter.id) else WebToolBridge.resetPage(adapter.id)

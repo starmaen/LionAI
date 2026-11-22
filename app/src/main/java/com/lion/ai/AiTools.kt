@@ -41,7 +41,11 @@ enum class ToolPhase(val label: String) {
     SUPPORT("المرافق")
 }
 
-data class ToolResult(val name: String, val output: String, val ok: Boolean)
+/**
+ * [executed] = false: رُفضت الأداة قبل أي تنفيذ (وسائط ناقصة، إذن كتابة، حوكمة، أداة مجهولة) فلم يتغير شيء.
+ * لا تُسجَّل عندئذٍ كعملية «غير مؤكدة»، وإلا طالب التطبيق بالتحقق من تعديل لم يحدث أصلاً.
+ */
+data class ToolResult(val name: String, val output: String, val ok: Boolean, val executed: Boolean = true)
 
 data class ToolAuditEntry(
     val at: Long,
@@ -1243,7 +1247,7 @@ object AiTools {
     }
 
     suspend fun execute(ctx: ToolContext, call: ToolCall): ToolResult {
-        val def = byName[call.name] ?: return ToolResult(call.name, ToolAliases.unknownMessage(call.name, byName.keys), false)
+        val def = byName[call.name] ?: return ToolResult(call.name, ToolAliases.unknownMessage(call.name, byName.keys), false, executed = false)
         val sentBefore = call.args.keys().asSequence().toList()
         normalizeArgs(call.args, call.name)
         if (isMutation(call) && !ctx.allowWrite) {
@@ -1254,7 +1258,8 @@ object AiTools {
                     "أداة ${call.name} تعدّل «${PermissionReason.target(call)}» لكنّ مفتاح «السماح للذكاء بالكتابة» مغلق في إعدادات أدوات المطوّر.",
                     "افتح: الإعدادات ← أدوات المطوّر ← فعّل «السماح للذكاء بالكتابة»، ثم أعد الطلب. لن أكرر المحاولة تلقائياً قبل التفعيل."
                 ),
-                false
+                false,
+                executed = false
             )
         }
         if (isMutation(call) && !ctx.writeAuthorized) {
@@ -1265,7 +1270,8 @@ object AiTools {
                     "طلبك الحالي لم يكن أمر تعديل/تنفيذ صريحاً، فلم أمنح نفسي إذن الكتابة. (قراءة الملفات والفحص لا تحتاج إذناً.)",
                     "اكتب أمراً صريحاً واضحاً مثل «عدّل الملف X» أو «نفّذ الإصلاح»، أو اضغط «موافق» على بطاقة الإذن إن ظهرت لك."
                 ),
-                false
+                false,
+                executed = false
             )
         }
         val shellWrite = call.name in setOf("shell_exec", "execute_command", "code_run") &&
@@ -1291,7 +1297,8 @@ object AiTools {
                     "إن كان المشروع جديداً من الصفر: أنشئ Manifest ثم اعتمده (manifest_create ← pipeline_approve). " +
                         "وإن كان مشروعاً قائماً فلا تحتاج Manifest أصلاً: أنهِ الدورة المفتوحة بـ pipeline_reset ثم أعد المحاولة — لن تُحظر الكتابة."
                 ),
-                false
+                false,
+                executed = false
             )
         }
         validateArgs(ToolCall(call.name, call.args))?.let { problem ->
@@ -1301,7 +1308,7 @@ object AiTools {
                     "المفاتيح المرسلة: ${sentBefore.joinToString("، ")}."
                 )
             } else problem
-            val err = ToolResult(call.name, "❌ $msg", false)
+            val err = ToolResult(call.name, "❌ $msg", false, executed = false)
             ToolAudit.add(call.name, false, err.output)
             return err
         }
