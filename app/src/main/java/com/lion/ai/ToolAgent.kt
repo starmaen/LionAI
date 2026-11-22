@@ -787,7 +787,7 @@ object ToolAgent {
         }
 
         /** عدد مرات تدخل كل بوابة في هذه المهمة: يبيّن أي مزود يحتاج «وصاية» أكثر من غيره. */
-        private fun gateLine(): String? = GateReport.format(
+        private fun gateLine(): String? = InterventionReport.format(
             listOf(
                 "تذكير التحقق" to gateNudges, "فحص صياغة آلي" to autoVerifyRuns, "بوابة الاكتمال" to planNudges,
                 "ارتكاز الأدلة" to groundingNudges, "انتظار البناء" to ciNudges, "تذكير الإنهاء" to endNudges,
