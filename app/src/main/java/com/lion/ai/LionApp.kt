@@ -235,6 +235,7 @@ fun LionApp() {
     var input by remember { mutableStateOf("") }
     // ملاحظة مقاطعة تنتظر انتهاء توقف الوكيل لتُرسل بعده في المحادثة نفسها.
     var queuedAfterRun by remember { mutableStateOf<String?>(null) }
+    var suppressUserBubble by remember { mutableStateOf(false) }
     /** الرد الذي يستكمل المستخدم سياقه عبر زر "رد على هذا الرد". */
     var replyingTo by remember { mutableStateOf<Message?>(null) }
     val loadingChats = remember { mutableStateMapOf<String, Boolean>() }
@@ -1765,8 +1766,17 @@ fun LionApp() {
             if (!replaced) appendToChat(chatId, newMessage)
             loadingChats[chatId] = false
             // مقاطعة مؤجلة: بعد أن حُفظت نقطة التوقف تُرسل ملاحظة المستخدم كرسالة تالية في المحادثة نفسها.
-            AgentInterrupt.takeQueued(chatId)?.let { pending ->
-                if (chatId == currentChat) queuedAfterRun = pending
+            // ملاحظة وصلت ولم تُقرأ قبل انتهاء التشغيل: تُرسل الآن كرسالة تالية (فقاعتها ظاهرة أصلاً فلا تتكرر).
+            val leftover = AgentInterrupt.takeInjected(chatId)
+            if (leftover != null) {
+                if (chatId == currentChat) {
+                    suppressUserBubble = true
+                    queuedAfterRun = leftover
+                }
+            } else {
+                AgentInterrupt.takeQueued(chatId)?.let { pending ->
+                    if (chatId == currentChat) queuedAfterRun = pending
+                }
             }
             if (autoSpeak && chatId == currentChat) {
                 tts?.speak(reply.take(500), TextToSpeech.QUEUE_FLUSH, null, null)
@@ -1832,11 +1842,13 @@ fun LionApp() {
                     input = ""
                     saveCurrent()
                 } else {
-                    // ملاحظة/اعتراض: يتوقف الوكيل قبل أي أداة تالية، وتُلغى خطوة المزود الجارية ليرى ملاحظتك فوراً.
-                    AgentInterrupt.request(chatId, note)
+                    // ملاحظة/سؤال/تصحيح: لا يتوقف العمل ولا تُلغى خطوة المزود الجارية. تُحفظ وتُقرأ عند أقرب نقطة آمنة
+                    // بين خطوتين ثم يتابع الوكيل دون «أكمل» (إن انتهى التشغيل قبل قراءتها تُرسل كرسالة تالية).
+                    AgentInterrupt.inject(chatId, note)
+                    messages = messages + Message(note, true)
                     input = ""
-                    toolStatus[chatId] = "⏸ أوقفت الخطوة الجارية ولن أنفّذ شيئاً قبل أن أجيب على ملاحظتك"
-                    WebSessionTransport.haltGeneration(chatId)
+                    saveCurrent()
+                    toolStatus[chatId] = "💬 وصلت ملاحظتك — سأقرؤها عند أقرب نقطة آمنة وأتابع العمل دون توقف"
                 }
             }
             return
@@ -1911,12 +1923,23 @@ fun LionApp() {
 
         // نستبعد رسائل الخطأ حتى لا تربك النموذج التالي، ونرسل آخر 12000 حرف فقط للسرعة
         // مع الحفاظ على بداية الحوار الصحيحة (الرسالة الأولى من المستخدم).
-        val history = contextHistory(messages, prefs, currentChat)
+        // ملاحظة وصلت أثناء العمل وتُرسل الآن: فقاعتها موجودة أصلاً، فنستثنيها من السياق كي لا تتكرر مع الطلب.
+        val historySource = if (suppressUserBubble) {
+            val idx = messages.indexOfLast { it.isUser && it.text == text }
+            if (idx >= 0) messages.toMutableList().also { it.removeAt(idx) } else messages
+        } else {
+            messages
+        }
+        val history = contextHistory(historySource, prefs, currentChat)
 
         val chatId = currentChat
         val reply = replyingTo
         replyingTo = null
-        messages = messages + Message(displayText, true, replyTo = reply?.text)
+        if (suppressUserBubble) {
+            suppressUserBubble = false
+        } else {
+            messages = messages + Message(displayText, true, replyTo = reply?.text)
+        }
         input = ""
         attachment = null
         imageAttachment = null

@@ -1631,6 +1631,14 @@ object ToolAgent {
                 memory.writeGranted = false
                 session.recordNote("ألغى المستخدم إذن التعديل أثناء العمل")
             }
+            // ملاحظة المستخدم لا توقف العمل: نقطة آمنة بين خطوتين، فتُدرج في طلب الخطوة التالية ويستمر التنفيذ.
+            if (session != null) {
+                AgentInterrupt.takeInjected(session.chatId)?.let { note ->
+                    current += "\n\n" + AgentInterrupt.envelope(note)
+                    session.recordNote("وصلت ملاحظة من المستخدم أثناء العمل وأُدرجت في الخطوة التالية دون توقف")
+                    publish("💬 قرأتُ ملاحظتك وأتابع العمل دون توقف")
+                }
+            }
             if (session != null && AgentInterrupt.consume(session.chatId)) {
                 session.recordNote("قاطع المستخدم العمل؛ حُفظت نقطة التوقف لأجيب ثم أتابع")
                 CheckpointStore.save(prefs, session)
