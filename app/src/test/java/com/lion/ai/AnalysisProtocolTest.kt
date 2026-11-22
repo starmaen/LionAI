@@ -12,7 +12,7 @@ class AnalysisProtocolTest {
             "افحص ملف ToolAgent.kt وأخبرني بالمشاكل",
             "راجع الكود وشخّص سبب التعليق",
             "review the retry logic",
-            "why does the build fail?"
+            "why does the login fail?"
         ).forEach { assertTrue(it, AnalysisProtocol.isAnalysis(it, readOnly = false)) }
     }
 
