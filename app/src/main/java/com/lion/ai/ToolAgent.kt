@@ -200,6 +200,7 @@ object ToolAgent {
         }
     }
 
+    private val RERUNNABLE_TOOLS = setOf("code_run", "shell_exec", "execute_command")
     private val LOCAL_FILE_MUTATIONS = setOf("file_apply_patch", "file_edit", "file_write", "file_move", "file_copy", "file_delete", "file_mkdir")
     private val DELETE_BRANCH_REQUEST = Regex("(احذف|حذف|delete)\\s+(ال)?(فرع|branch)", RegexOption.IGNORE_CASE)
     private val DESTRUCTIVE_ASK = Regex(
@@ -1467,7 +1468,11 @@ object ToolAgent {
             }
             val fingerprint = memory.key(call.name, identityArgs)
             val mutating = AiTools.isMutation(call)
-            val receipt = if (mutating) memory.receipt(fingerprint) else null
+            // أدوات التشغيل تعتمد نتيجتها على حالة الملفات: بعد أي تعديل لاحق يُسمح بإعادة تشغيلها بالأمر نفسه
+            // (كانت تُعاد النتيجة القديمة «ok» بدل «ok2»). التكرار الحرفي المتتالي بلا تغيير يبقى محمياً.
+            val receipt = if (mutating) {
+                memory.receipt(fingerprint)?.takeUnless { call.name in RERUNNABLE_TOOLS && memory.changedSince(it) }
+            } else null
             val cacheable = call.name in setOf("github_read_file", "github_list_tree", "github_list_dir", "file_read", "read_file", "file_read_many", "file_tree", "repo_map", "file_list", "list_dir")
             val cached = if (cacheable && !call.args.optBoolean("refresh", false)) memory.cachedRead(fingerprint) else null
             val result = when {

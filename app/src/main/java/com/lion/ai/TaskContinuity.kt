@@ -279,6 +279,11 @@ class TaskContinuity {
     fun receipt(key: String): JSONObject? = receipts.optJSONObject(key)
     fun hasConfirmedMutation(): Boolean = receipts.keys().asSequence().any { receipts.optJSONObject(it)?.optString("state") == "done" }
     fun hasUncertainMutation(): Boolean = receipts.keys().asSequence().any { receipts.optJSONObject(it)?.optString("state") == "uncertain" }
+    /**
+     * هل جرت عملية كتابة بعد تسجيل هذا الإيصال؟ نتيجة تشغيل (code_run) قبل تعديل الملف لا تصلح لمنع إعادة التشغيل بعده.
+     * إيصال قديم محفوظ بلا حقبة يُعدّ غير متغيّر (يبقى محمياً كما كان).
+     */
+    fun changedSince(receipt: JSONObject): Boolean = receipt.has("epoch") && receipt.optInt("epoch") != epoch
     fun beginMutation(key: String): Boolean {
         if (receipts.length() >= 128) return false
         receipts.put(key, JSONObject().put("state", "uncertain"))
@@ -300,6 +305,8 @@ class TaskContinuity {
                 .put("path", path.trim().replace('\\', '/').take(160))
         )
         epoch++
+        // حقبة الحالة بعد هذه العملية: تتغير عند أي كتابة لاحقة فيُعرف أن نتيجة التشغيل صارت قديمة.
+        receipts.optJSONObject(key)?.put("epoch", epoch)
         reads.keys().asSequence().toList().forEach { reads.remove(it) }
     }
     fun cachedRead(key: String): String? = reads.optJSONObject(key)?.takeIf { it.optInt("epoch") == epoch }?.optString("output")
