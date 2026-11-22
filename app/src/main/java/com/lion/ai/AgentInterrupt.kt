@@ -6,8 +6,9 @@ import java.util.concurrent.ConcurrentHashMap
  * مقاطعة المستخدم أثناء عمل الوكيل.
  *
  * - أمر إيقاف صريح («توقف»، «قف»، «stop»…): إيقاف فوري للمحادثة كلها، يشمل ضغط زر الإيقاف في صفحة الموقع.
- * - ملاحظة/اعتراض عادي: يتوقف الوكيل قبل تنفيذ أي أداة تالية (وتُلغى خطوة المزود الجارية)، وتُحفظ رسالته
- *   لتُرسل فور التوقف فيجيب عنها الوكيل ثم يكمل من نقطة التوقف.
+ * - ملاحظة/سؤال/تصحيح عادي: **لا يتوقف العمل**. تُحفظ الرسالة وتُقرأ عند أقرب نقطة آمنة بين خطوتين (فلا تُقطع
+ *   كتابة ملف أو بناء أو دفع في منتصفها)، وتُدرج في طلب الخطوة التالية مع تعليمات: أجب سطراً جانبياً (أو عدّل الخطة)
+ *   ثم تابع فوراً دون انتظار «أكمل». إن انتهى التشغيل قبل قراءتها تُرسل كرسالة تالية.
  */
 object AgentInterrupt {
     private val requested = ConcurrentHashMap<String, Boolean>()
@@ -53,6 +54,43 @@ object AgentInterrupt {
     fun revokeWrite(chatId: String) { if (chatId.isNotBlank()) revoked[chatId] = true }
     fun consumeRevoke(chatId: String): Boolean = chatId.isNotBlank() && revoked.remove(chatId) == true
 
+    // ملاحظات المستخدم أثناء العمل (لا توقف المهمة): تُقرأ عند أقرب نقطة آمنة.
+    private val injected = ConcurrentHashMap<String, String>()
+
+    private val QUESTION_START = Regex(
+        "^(?:هل|ما|ماذا|لماذا|ليش|كيف|متى|اين|كم|what|why|how|when|where|who|which|is|are|can|do|does)(?:\\s|$)",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** سؤال جانبي (يُجاب عنه بسطر ثم يُتابع العمل) أم ملاحظة/تصحيح (يُؤخذ بالاعتبار ثم يُتابع). */
+    fun looksLikeQuestion(note: String): Boolean {
+        val t = norm(note.trim())
+        return t.contains('?') || t.contains('؟') || QUESTION_START.containsMatchIn(t)
+    }
+
+    /** يحفظ ملاحظة لا توقف العمل؛ عدة ملاحظات متتالية تُدمج بترتيبها. */
+    fun inject(chatId: String, note: String) {
+        if (chatId.isBlank() || note.isBlank()) return
+        injected.merge(chatId, note.trim()) { old, added -> (old + "\n" + added).takeLast(4000) }
+    }
+
+    fun hasInjected(chatId: String): Boolean = chatId.isNotBlank() && injected.containsKey(chatId)
+
+    /** يستهلك الملاحظات المحفوظة مرة واحدة. */
+    fun takeInjected(chatId: String): String? = if (chatId.isBlank()) null else injected.remove(chatId)
+
+    /** النص الذي يُلحق بطلب الخطوة التالية للمزود: يقرأ الملاحظة ثم يتابع المهمة دون توقف. */
+    fun envelope(note: String): String {
+        val first = if (looksLikeQuestion(note)) {
+            "هذا سؤال جانبي: أجب عنه في سطر أو سطرين في بداية ردّك التالي، ثم تابع المهمة في الرد نفسه."
+        } else {
+            "هذه ملاحظة أو تصحيح: خذها بالاعتبار؛ وإن غيّرت الاتجاه فعدّل الخطة ثم تابع."
+        }
+        return "[[ملاحظة من المستخدم أثناء العمل — لم يطلب الإيقاف]]\n«${note.trim()}»\n" +
+            first + " لا تتوقف ولا تنتظر كلمة «أكمل»، ولا تُعد خطوات أنجزتها. " +
+            "إن نفت الملاحظة خطوة معيّنة صراحة فلا تنفّذها، وإلا فأكمل المهمة من النقطة نفسها."
+    }
+
     fun request(chatId: String, message: String) {
         queued[chatId] = (queued[chatId]?.let { "$it\n" }.orEmpty() + message).take(4000)
         requested[chatId] = true
@@ -73,5 +111,6 @@ object AgentInterrupt {
         requested.remove(chatId)
         queued.remove(chatId)
         revoked.remove(chatId)
+        injected.remove(chatId)
     }
 }
