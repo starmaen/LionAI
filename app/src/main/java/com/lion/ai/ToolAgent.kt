@@ -1494,7 +1494,9 @@ object ToolAgent {
                         "تعذر حفظ نقطة أمان قبل التعديل؛ لم أنفذ العملية"
                     }
                     AiTools.execute(toolContext, call).also {
-                        memory.recordMutation(fingerprint, it.output, it.ok, call.name in LOCAL_FILE_MUTATIONS, path)
+                        // رفض قبل التنفيذ (وسائط/إذن): لا أثر له، فلا يُسجَّل «غير مؤكد» ولا يُمنع تكراره بعد التصحيح.
+                        if (it.executed) memory.recordMutation(fingerprint, it.output, it.ok, call.name in LOCAL_FILE_MUTATIONS, path)
+                        else memory.discardMutation(fingerprint)
                     }
                 }
                 else -> (prefetched[call] ?: AiTools.execute(toolContext, call)).also {
