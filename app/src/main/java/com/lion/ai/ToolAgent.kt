@@ -387,7 +387,7 @@ object ToolAgent {
     ): Result = AgentLoop(
         context, prefs, prompt, apiKey, provider, model, accountId, history, baseSystemPrompt,
         groups, contextText, timeoutMs, session, providerLabel, onProgress, chatMode,
-        forceExecution, via, userRequest, readOnly, onNarration
+        forceExecution, via, TaskRequestStore.resolve(prefs, session?.chatId.orEmpty(), userRequest), readOnly, onNarration
     ).execute()
 
     /**
@@ -691,7 +691,7 @@ object ToolAgent {
         }
         /** بنود الطلب المرقّمة تصير معيار إنجاز يراه المزود من أول خطوة (للمهام الجديدة فقط، لا للاستئناف). */
         private fun seedCriteria() {
-            if (answerOnly || memory.resume) return
+            if (answerOnly || memory.resume || userRequest.contains(TaskRequestStore.FOLLOW_MARK)) return
             val items = AcceptanceCriteria.parse(userRequest)
             if (items.isEmpty()) return
             criteria = items
@@ -747,6 +747,18 @@ object ToolAgent {
                     "(لا تكتفِ بالوصف)، أو اشرح بوضوح ما تعذّر وسببه."
             }
             return Turn.Next(current)
+        }
+
+        /** آخر خطوة فشلت بانقطاع الشبكة/DNS: لا يُعلَن الاكتمال؛ تُحفظ الجلسة ويُتابع من النقطة نفسها. */
+        private fun networkStop(reply: String): Turn? {
+            if (answerOnly || readOnly || trailingFails == 0 || !NetworkFailure.matches(lastFailure)) return null
+            session?.recordNote("آخر خطوة فشلت بانقطاع الشبكة؛ لم يُعلن الاكتمال")
+            session?.let { CheckpointStore.save(prefs, it) }
+            return Turn.Done(finish(
+                reply.trim() + "\n\n⚠️ لم أعتبر المهمة مكتملة: آخر خطوة فشلت بسبب الشبكة (" + lastFailure.take(120) +
+                    "). حُفظت الجلسة؛ أرسل «تابع» عند عودة الاتصال.",
+                false, "انقطاع الشبكة"
+            ))
         }
 
         private fun askWithReport(question: String): String {
@@ -832,6 +844,7 @@ object ToolAgent {
             val shown = if (!complete && lastSubstantive.isNotBlank() && !text.contains(lastSubstantive.take(60)))
                 text + "\n\n**آخر ما وصل من المزود:**\n" + lastSubstantive.take(3_500) else text
             memory.checkpoint(historyBuffer, if (complete) "" else current)
+            if (complete) TaskRequestStore.clear(prefs, session?.chatId.orEmpty())
             if (complete) memory.checkpoint(historyBuffer + ChatTurn("user",current) + ChatTurn("assistant",shown), "")
             session?.let { CheckpointStore.save(prefs, it) }
             return Result(if (used.isEmpty()) shown else shown + statusReport(complete, why) + cards, used, complete, memory.responded)
@@ -1111,6 +1124,7 @@ object ToolAgent {
             }
 
             completionGate(reply)?.let { return it }
+            networkStop(reply)?.let { return it }
 
             // بوابة ميكانيكية: لا يُقبل إعلان الانتهاء إذا كان Manifest قائماً والبوابة لم تجتز.
             val manifest = if (chatMode == ChatMode.CODE && session != null) {
