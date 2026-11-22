@@ -99,7 +99,35 @@ object GitHubClient {
     private fun encodePath(path: String): String =
         path.split("/").filter { it.isNotBlank() }.joinToString("/") { encode(it) }
 
-    private fun request(
+    private fun request(path: String, token: String, method: String = "GET", body: JSONObject? = null): String =
+        retryUnsent { requestOnce(path, token, method, body) }
+
+    /** أخطاء لم يغادر الطلب معها الجهاز (DNS / رفض اتصال): آمنة لإعادة المحاولة حتى لعمليات الكتابة. */
+    internal fun isUnsentFailure(e: Throwable): Boolean =
+        e is java.net.UnknownHostException || e is java.net.ConnectException || e is java.net.NoRouteToHostException
+
+    private val RETRY_DELAYS_MS = longArrayOf(1_000L, 2_500L, 5_000L)
+
+    internal fun <T> retryUnsent(
+        delays: LongArray = RETRY_DELAYS_MS,
+        sleep: (Long) -> Unit = { Thread.sleep(it) },
+        block: () -> T
+    ): T {
+        var attempt = 0
+        while (true) {
+            try {
+                return block()
+            } catch (e: java.io.IOException) {
+                if (!isUnsentFailure(e)) throw e
+                if (attempt >= delays.size) {
+                    throw GitHubException(0, "تعذر الاتصال بالشبكة بعد ${attempt + 1} محاولات: ${e.message ?: e.javaClass.simpleName}")
+                }
+                sleep(delays[attempt++])
+            }
+        }
+    }
+
+    private fun requestOnce(
         path: String,
         token: String,
         method: String = "GET",
@@ -673,18 +701,20 @@ object GitHubClient {
     }
 
     fun jobLog(token: String, owner: String, repo: String, jobId: Long, maxBytes: Int = 800_000): String {
-        val bytes = fetchBytes(
-            "/repos/${encode(owner)}/${encode(repo)}/actions/jobs/$jobId/logs",
-            token,
-            maxBytes.coerceIn(10_000, 2_000_000)
-        )
+        val bytes = retryUnsent {
+            fetchBytes(
+                "/repos/${encode(owner)}/${encode(repo)}/actions/jobs/$jobId/logs",
+                token,
+                maxBytes.coerceIn(10_000, 2_000_000)
+            )
+        }
         return String(bytes, Charsets.UTF_8)
     }
 
     /** آخر [maxBytes] من سجل المهمة: أخطاء Gradle تظهر في النهاية، فالقراءة من البداية كانت تفوّتها أو تنتهي مهلتها. */
     fun jobLogTail(token: String, owner: String, repo: String, jobId: Long, maxBytes: Int = 400_000): String {
         val keep = maxBytes.coerceIn(10_000, 2_000_000)
-        val bytes = fetchBytes("/repos/${encode(owner)}/${encode(repo)}/actions/jobs/$jobId/logs", token, keep, tail = true)
+        val bytes = retryUnsent { fetchBytes("/repos/${encode(owner)}/${encode(repo)}/actions/jobs/$jobId/logs", token, keep, tail = true) }
         val text = String(bytes, Charsets.UTF_8)
         // القص قد يقع وسط سطر/حرف: نتجاوز الجزء الأول المبتور.
         return if (bytes.size >= keep) text.substringAfter('\n', text) else text
@@ -693,15 +723,27 @@ object GitHubClient {
     private const val TAIL_SCAN_BYTES = 40_000_000
     private const val TAIL_SCAN_MS = 90_000L
 
-    data class JobAnnotation(val path: String?, val startLine: Int?, val endLine: Int?, val title: String?, val message: String?)
+    data class JobAnnotation(
+        val path: String?,
+        val startLine: Int?,
+        val endLine: Int?,
+        val title: String?,
+        val message: String?,
+        val level: String? = null
+    )
 
     /** بديل عام عند تعذّر جلب السجل الكامل (يتطلب administrator): يعرض 메시جات الفشل من annotations. */
-    fun jobAnnotations(token: String, owner: String, repo: String, jobId: Long): List<JobAnnotation> {
-        val raw = request(
-            "/repos/${encode(owner)}/${encode(repo)}/check-runs/$jobId/annotations?per_page=100",
-            token
-        )
-        val array = JSONObject(raw).optJSONArray("annotations") ?: return emptyList()
+    fun jobAnnotations(token: String, owner: String, repo: String, jobId: Long): List<JobAnnotation> =
+        parseAnnotations(request("/repos/${encode(owner)}/${encode(repo)}/check-runs/$jobId/annotations?per_page=100", token))
+
+    /** GitHub يعيد مصفوفة مباشرة (وليس كائناً فيه «annotations»)؛ كان التحليل يفشل بصمت فيعود البديل فارغاً دائماً. */
+    internal fun parseAnnotations(raw: String): List<JobAnnotation> {
+        val text = raw.trim()
+        val array = try {
+            if (text.startsWith("[")) JSONArray(text) else JSONObject(text).optJSONArray("annotations")
+        } catch (e: org.json.JSONException) {
+            null
+        } ?: return emptyList()
         return (0 until array.length()).mapNotNull { index ->
             val o = array.optJSONObject(index) ?: return@mapNotNull null
             JobAnnotation(
@@ -709,9 +751,29 @@ object GitHubClient {
                 startLine = o.optInt("start_line").takeIf { it > 0 },
                 endLine = o.optInt("end_line").takeIf { it > 0 },
                 title = o.optString("title").ifBlank { null },
-                message = o.optString("message").ifBlank { null }
+                message = o.optString("message").ifBlank { null },
+                level = o.optString("annotation_level").ifBlank { null }
             )
         }
+    }
+
+    /** أخطاء الفشل فقط، الدقيقة أولاً (رسالة الترجمة بملفها وسطرها)، دون تحذيرات Node ولا «Process completed» العامة. */
+    internal fun formatAnnotations(list: List<JobAnnotation>): String {
+        val failures = list.filter { it.level == "failure" || it.level == "error" }
+        val real = failures.filterNot { it.message.orEmpty().startsWith("Process completed with exit code") }
+        return real.ifEmpty { failures }.take(12).joinToString("\n") { a ->
+            val pos = if (a.path.isNullOrBlank() || a.path == ".github") "" else " (" + a.path + (a.startLine?.let { ":$it" } ?: "") + ")"
+            "• " + (a.title?.let { "$it — " } ?: "") + a.message.orEmpty().trim().take(500) + pos
+        }
+    }
+
+    /** ملخص فشل مهمة: ملاحظات الفشل الدقيقة أولاً، ثم السجل الكامل؛ وإن تعذّر السجل يُذكر سببه الفعلي بدل ابتلاعه. */
+    fun failureDigest(token: String, owner: String, repo: String, jobId: Long, maxChars: Int, logBytes: Int = 800_000): String {
+        val notes = runCatching { formatAnnotations(jobAnnotations(token, owner, repo, jobId)) }.getOrDefault("")
+        val log = runCatching { jobLog(token, owner, repo, jobId, logBytes) }
+            .getOrElse { "(تعذر جلب السجل الكامل: ${(it.message ?: it.javaClass.simpleName).take(160)})" }
+        val head = if (notes.isBlank()) "" else "🔎 ملاحظات الفشل الدقيقة:\n$notes\n\n"
+        return (head + log).take(maxChars)
     }
 
     fun rerunRun(token: String, owner: String, repo: String, runId: Long) {

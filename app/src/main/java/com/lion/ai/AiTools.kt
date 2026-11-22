@@ -1615,21 +1615,7 @@ object AiTools {
                 val (owner, repo) = repoOf(ctx, args)
                 val jobId = args.optLong("job_id", 0L)
                 val max = int(args, "max_chars", 12_000).coerceIn(2000, 30_000)
-                val log = runCatching { GitHubClient.jobLog(token, owner, repo, jobId) }
-                    .getOrElse { _ ->
-                        val anns = runCatching { GitHubClient.jobAnnotations(token, owner, repo, jobId) }
-                            .getOrDefault(emptyList())
-                        if (anns.isEmpty()) "(تعذر جلب السجل، ولم توجد ملاحظات فشل عامة)"
-                        else anns.joinToString("\n") { a ->
-                            val pos = buildString {
-                                if (a.path != null) append(a.path)
-                                if (a.startLine != null) append(":${a.startLine}")
-                                if (a.endLine != null) append("-${a.endLine}")
-                            }.ifBlank { "بدون مسار" }
-                            "${a.title?.ifBlank { "فشل" } ?: "فشل"} — ${a.message?.ifBlank { "" } ?: ""} ($pos)"
-                        }
-                    }
-                log.take(max)
+                GitHubClient.failureDigest(token, owner, repo, jobId, max)
             }
             "github_rerun" -> {
                 val (owner, repo) = repoOf(ctx, args)
@@ -2633,9 +2619,7 @@ $code
                 val jobs = GitHubClient.listRunJobs(token, owner, repo, current.id)
                 val failed = jobs.filter { it.conclusion !in setOf("success", "skipped", "neutral", "") }
                 val logs = failed.take(3).joinToString("\n\n") { job ->
-                    val text = runCatching {
-                        GitHubClient.jobLog(token, owner, repo, job.id, 12_000)
-                    }.getOrDefault("(تعذر جلب السجل)")
+                    val text = GitHubClient.failureDigest(token, owner, repo, job.id, 8_000, 12_000)
                     "===== ${job.name} (${job.conclusion}) =====\n$text"
                 }
                 buildString {
@@ -2655,20 +2639,7 @@ $code
                 if (jobs.isEmpty()) "لا وظائف لهذه العملية."
                 else jobs.joinToString("\n\n") { job ->
                     "===== ${job.name}: ${job.status}/${job.conclusion} =====\n" +
-                        runCatching { GitHubClient.jobLog(token, owner, repo, job.id, max) }
-                            .getOrElse { _ ->
-                                val anns = runCatching { GitHubClient.jobAnnotations(token, owner, repo, job.id) }
-                                    .getOrDefault(emptyList())
-                                if (anns.isEmpty()) "(تعذر جلب السجل، ولم توجد ملاحظات فشل عامة)"
-                                else anns.joinToString("\n") { a ->
-                                    val pos = buildString {
-                                        if (a.path != null) append(a.path)
-                                        if (a.startLine != null) append(":${a.startLine}")
-                                        if (a.endLine != null) append("-${a.endLine}")
-                                    }.ifBlank { "بدون مسار" }
-                                    "${a.title?.ifBlank { "فشل" } ?: "فشل"} — ${a.message?.ifBlank { "" } ?: ""} ($pos)"
-                                }
-                            }
+                        GitHubClient.failureDigest(token, owner, repo, job.id, max, max)
                 }.take(16_000)
             }
             "github_compare" -> {
