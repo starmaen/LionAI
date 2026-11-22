@@ -187,6 +187,8 @@
   }
   function expectedText() { return prompt.replace(/\r\n/g, '\n').replace(/\u00a0/g, ' ').trim(); }
   function collapsed(value) { return String(value || '').replace(/\s+/g, ' ').trim(); }
+  /** تطابق نص الحقل مع المطلوب مع تسامح في المسافات والأسطر فقط: المحررات تمثّل الأسطر الفارغة بطرق مختلفة. */
+  function sameText(a, b) { return a === b || collapsed(a) === collapsed(b); }
   function isDisabled(n) {
     return !n || n.disabled || n.getAttribute('aria-disabled') === 'true' || n.getAttribute('aria-busy') === 'true';
   }
@@ -297,7 +299,7 @@
     input.focus({preventScroll: true});
     if (input.isContentEditable) {
       const want = String(value).replace(/\r\n/g, '\n').replace(/\u00a0/g, ' ').trim();
-      const ok = function () { return inputText(input) === want; };
+      const ok = function () { return sameText(inputText(input), want); };
       const selectAll = function () {
         const selection = window.getSelection();
         const range = document.createRange();
@@ -662,11 +664,16 @@
         last: '', changed: Date.now(), clicks: 0, before: pageText(input), tapped: false,
         baselineErr: C.error ? nodes(C.error).slice() : []};
       window.__lionSessionRequest = state;
-      if (current !== wanted) {
+      if (!sameText(current, wanted)) {
         writeInput(input, prompt);
-        if (inputText(input) !== wanted) {
+        if (!sameText(inputText(input), wanted)) {
           delete window.__lionSessionRequest;
-          return result('input_rejected', {focused: document.activeElement === input, editable: input.isContentEditable === true});
+          const got = inputText(input);
+          let at = 0;
+          while (at < got.length && at < wanted.length && got.charCodeAt(at) === wanted.charCodeAt(at)) at++;
+          return result('input_rejected', {focused: document.activeElement === input, editable: input.isContentEditable === true,
+            diag: 'want=' + wanted.length + ' got=' + got.length + ' diffAt=' + at + ' docFocus=' + document.hasFocus() +
+              ' gotTail=' + JSON.stringify(got.slice(-24))});
         }
       }
       // التطبيق يقود الصفحة: نفقد حقل الإدخال تركيزه بعد كتابة النص كي لا يفتح
@@ -684,7 +691,7 @@
       if (state.sent) return result('sent');
       if (state.clicked) return result('located', state.tap || {});
       if (find(C.stop)) return result('site_busy');
-      if (!input || inputText(input) !== expectedText()) return result(input && inputText(input) ? 'draft_changed' : 'input_rejected');
+      if (!input || !sameText(inputText(input), expectedText())) return result(input && inputText(input) ? 'draft_changed' : 'input_rejected');
       const button = findSend();
       if (!button) return result('needs_send');
       const tap = rectOf(button);
@@ -696,7 +703,7 @@
       if (state.sent) return result('sent');
       if (state.clicked && !state.fromEnter) return result(state.tapped ? 'located' : 'clicked');
       if (find(C.stop)) return result('site_busy');
-      if (!input || inputText(input) !== expectedText()) return result(input && inputText(input) ? 'draft_changed' : 'input_rejected');
+      if (!input || !sameText(inputText(input), expectedText())) return result(input && inputText(input) ? 'draft_changed' : 'input_rejected');
       state.clicked = true; state.clickedAt = Date.now(); state.clicks++; state.fromEnter = true;
       pressEnter(input);
       return result('entered');
@@ -705,7 +712,7 @@
       if (state.sent) return result('sent');
       if (state.clicked) return result(state.tapped ? 'located' : (state.fromEnter ? 'entered' : 'clicked'));
       if (find(C.stop)) return result('site_busy');
-      if (!input || inputText(input) !== expectedText()) return result(input && inputText(input) ? 'draft_changed' : 'input_rejected');
+      if (!input || !sameText(inputText(input), expectedText())) return result(input && inputText(input) ? 'draft_changed' : 'input_rejected');
       const button = findSend();
       if (!button || button.disabled || button.getAttribute('aria-disabled') === 'true') return result('needs_send');
       state.clicked = true; state.clickedAt = Date.now(); state.clicks++;
@@ -745,7 +752,7 @@
           // آمنة بالترتيب، واحدة كل ~4 ثوانٍ: نقر JS على زر الإرسال (يدعم إرسال/Send/Submit بأي لغة)، ثم Enter.
           // الشرط على بقاء النص في الحقل يمنع أي إرسال مكرر.
           state.retries = state.retries || 0;
-          const stuck = input && inputText(input) && inputText(input) === expectedText();
+          const stuck = input && inputText(input) && sameText(inputText(input), expectedText());
           if (stuck && state.retries < 2 && Date.now() - state.clickedAt <= 45000 && Date.now() - (state.retryAt || state.clickedAt) > 4000) {
             state.retries++; state.retryAt = Date.now();
             if (state.retries === 1) {

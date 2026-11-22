@@ -1074,7 +1074,7 @@ internal class AndroidWebSessionHost(
                     }
                     "input_rejected" -> {
                         p.submitted = false
-                        fail(p, "لم يقبل محرر الموقع النص. افتح الجلسة ثم تشخيص الصفحة وأرسل التقرير؛ لم تُرسل الرسالة.")
+                        fail(p, "لم يقبل محرر الموقع النص. افتح الجلسة ثم تشخيص الصفحة وأرسل التقرير؛ لم تُرسل الرسالة." + (if (p.lastDiag.isNotBlank()) " [" + p.lastDiag + "]" else ""))
                         return@evaluateJavascript
                     }
                     "input_disabled" -> {
