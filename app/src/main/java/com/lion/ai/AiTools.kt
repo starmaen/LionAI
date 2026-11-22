@@ -1074,7 +1074,6 @@ object AiTools {
         "memory_delete" to listOf("id"),
         "execute_command" to listOf("command"),
         "shell_exec" to listOf("command"),
-        "code_run" to listOf("language", "code"),
         "shell_which" to listOf("name"),
         "android_install_run" to listOf("apk"),
         "mcp_add_server" to listOf("name", "url"),
@@ -1172,6 +1171,13 @@ object AiTools {
         }
 
         when (call.name) {
+            "code_run" -> {
+                // path لملف في مساحة العمل بديل مقبول عن language+code (تُستنتج اللغة من الامتداد).
+                if (args.optString("path").trim().isBlank()) {
+                    if (args.optString("language").trim().isBlank()) problems.add("«language» مطلوب (نص غير فارغ)")
+                    if (args.optString("code").trim().isBlank()) problems.add("«code» مطلوب (نص غير فارغ)، أو مرّر «path» لملف في مساحة العمل")
+                }
+            }
             "github_dispatch" -> {
                 val raw = args.opt("workflow_id")?.toString()?.trim().orEmpty()
                 val numeric = raw.toLongOrNull()
@@ -3455,12 +3461,17 @@ $code
                 }
             }
             "code_run" -> {
-                val result = CodeRunner.run(
-                    ctx.context,
-                    req(args, "language"),
-                    req(args, "code"),
-                    int(args, "timeout_sec", 30)
-                )
+                val path = args.optString("path").trim()
+                val result = if (path.isNotBlank() && args.optString("code").isBlank()) {
+                    CodeRunner.runFile(ctx.context, path, args.optString("language"), int(args, "timeout_sec", 30))
+                } else {
+                    CodeRunner.run(
+                        ctx.context,
+                        args.optString("language").ifBlank { CodeRunner.languageOf(path) }.ifBlank { req(args, "language") },
+                        req(args, "code"),
+                        int(args, "timeout_sec", 30)
+                    )
+                }
                 (if (result.ok) "✅" else "❌") + "\n" + result.output
             }
             "shell_which" -> ShellTools.which(ctx.context, req(args, "name"))
