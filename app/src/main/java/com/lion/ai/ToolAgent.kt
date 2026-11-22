@@ -479,7 +479,7 @@ object ToolAgent {
             else -> 16_000
         }
         // الذيل (WorkMethod + ScopeGuard + الصلاحيات + السياق) يُلحَق بعد الفحص، فنحجز مساحته مسبقاً.
-        private val tailReserve = WorkMethod.PROMPT.length + ScopeGuard.DIRECTIVE.length + 900 +
+        private val tailReserve = WorkMethod.PROMPT.length + AnalysisProtocol.PROMPT.length + ScopeGuard.DIRECTIVE.length + 900 +
             modeBlock.take(1_000).length + AiTools.contextHint(contextText, prefs).take(2_000).length +
             resumeRaw.takeLast(2_000).length
         private val toolBudget = (maxSystemChars - tailReserve).coerceAtLeast(maxSystemChars / 3)
@@ -500,6 +500,7 @@ object ToolAgent {
                 "نفّذ الأداة المناسبة مباشرة، ولا تنفذ أعمالاً غير مرتبطة بالطلب الحالي."
             else "\nوضع القراءة والفحص فقط: المستخدم لم يأذن بتعديل. لا تكتب ولا ترفع ولا تنفذ أوامر تعديل؛ اسأل قبلها مرة واحدة فقط."
             if (!readOnly && effectiveGroups.isNotEmpty() && (provider != LionOne.ID || LionOne.remoteFirstActive())) s += WorkMethod.PROMPT
+            if (analysisRequest && effectiveGroups.isNotEmpty()) s += AnalysisProtocol.PROMPT
             if (effectiveGroups.isNotEmpty()) s += ScopeGuard.DIRECTIVE
             // Export compact task context to web composers.
             val permWrite = memory.writeGranted && !readOnly
@@ -566,6 +567,8 @@ object ToolAgent {
         private var autoVerifyRuns = 0
         private var planNudges = 0
         private var criteria: List<String> = emptyList()
+        private val analysisRequest = AnalysisProtocol.isAnalysis(userRequest, readOnly)
+        private var groundingNudges = 0
         private var deadline = System.currentTimeMillis() + timeoutMs.coerceAtLeast(30_000L)
         private val hardDeadline = System.currentTimeMillis() + HARD_LIMIT_MS
         private val answerOnly = answerOnly(userRequest, memory.resume, chatMode)
@@ -759,6 +762,22 @@ object ToolAgent {
                     "). حُفظت الجلسة؛ أرسل «تابع» عند عودة الاتصال.",
                 false, "انقطاع الشبكة"
             ))
+        }
+
+        /** تحليل يذكر ملفاً وسطراً لم يظهر قط فيما قُرئ في هذه المهمة: تنبيه واحد للتحقق أو التراجع. */
+        private fun groundingGate(reply: String): Turn? {
+            if (!analysisRequest || answerOnly || groundingNudges >= 1 || System.currentTimeMillis() + 45_000 >= deadline) return null
+            val corpus = historyBuffer.joinToString("\n") { it.content } + "\n" + userRequest + "\n" + contextText
+            val unseen = AnalysisGrounding.ungrounded(reply, readFiles + writtenFiles, corpus)
+            if (unseen.isEmpty()) return null
+            groundingNudges++
+            session?.recordNote("فحص الأدلة: ${unseen.size} مرجع لم يُقرأ")
+            historyBuffer.add(ChatTurn("user", current))
+            historyBuffer.add(ChatTurn("assistant", reply))
+            current = "⛔ في تحليلك مراجع لم أجد أنك قرأتَها في هذه المهمة: " + unseen.take(6).joinToString("، ") +
+                ". تحقق منها الآن بأداة قراءة (file_read بنطاق الأسطر أو github_read_file)، ثم صحّح أو احذف أي مرجع " +
+                "لا تؤكده الأداة، وأعد الإجابة النهائية."
+            return Turn.Next(current)
         }
 
         private fun askWithReport(question: String): String {
@@ -1125,6 +1144,7 @@ object ToolAgent {
 
             completionGate(reply)?.let { return it }
             networkStop(reply)?.let { return it }
+            groundingGate(reply)?.let { return it }
 
             // بوابة ميكانيكية: لا يُقبل إعلان الانتهاء إذا كان Manifest قائماً والبوابة لم تجتز.
             val manifest = if (chatMode == ChatMode.CODE && session != null) {
