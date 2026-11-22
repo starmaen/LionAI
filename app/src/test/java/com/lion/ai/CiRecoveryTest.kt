@@ -59,7 +59,7 @@ class CiRecoveryTest {
     @Test fun givesUpWithAClearMessageAfterTheLastRetry() {
         var calls = 0
         try {
-            GitHubClient.retryUnsent(longArrayOf(1, 1), { }) {
+            GitHubClient.retryUnsent<String>(longArrayOf(1, 1), { }) {
                 calls++
                 throw UnknownHostException("No address associated with hostname")
             }
@@ -75,7 +75,7 @@ class CiRecoveryTest {
     @Test fun nonNetworkAndSentFailuresAreNeverRetried() {
         var calls = 0
         try {
-            GitHubClient.retryUnsent(longArrayOf(1, 1), { }) {
+            GitHubClient.retryUnsent<String>(longArrayOf(1, 1), { }) {
                 calls++
                 throw SocketTimeoutException("read timed out")
             }
