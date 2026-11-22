@@ -360,6 +360,10 @@ object ToolAgent {
      * وrun غلاف صغير يبنيه ويستدعي execute — لأن مُتحقِّق ART على الجهاز يرفض طريقة واحدة
      * ضخمة بسجلات كثيرة (Verifier rejected class ToolAgent: copy-cat1 v240<-v270).
      */
+    /** اختبارات حلقة الوكيل فقط: مزود مُمثَّل يرد بنصوص مكتوبة سلفاً بدل الشبكة. null في التشغيل العادي. */
+    @Volatile
+    internal var providerOverride: (suspend (prompt: String, system: String) -> String)? = null
+
     suspend fun run(
         context: Context,
         prefs: SharedPreferences,
@@ -569,6 +573,7 @@ object ToolAgent {
         private var criteria: List<String> = emptyList()
         private val analysisRequest = AnalysisProtocol.isAnalysis(userRequest, readOnly)
         private var groundingNudges = 0
+        private var injectedNotes = 0
         private var deadline = System.currentTimeMillis() + timeoutMs.coerceAtLeast(30_000L)
         private val hardDeadline = System.currentTimeMillis() + HARD_LIMIT_MS
         private val answerOnly = answerOnly(userRequest, memory.resume, chatMode)
@@ -656,6 +661,7 @@ object ToolAgent {
             if (priorWork.isNotEmpty()) sb.append(" — منها ").append(okCount + failCount).append(" في هذه الجولة")
             sb.append('\n')
             stats.summary()?.let { sb.append("- الزمن: ").append(it).append('\n') }
+            gateLine()?.let { sb.append("- التدخلات: ").append(it).append('\n') }
             if (readFiles.isNotEmpty()) {
                 sb.append("- ملفات قُرئت: ").append(readFiles.take(6).joinToString("، "))
                 if (readFiles.size > 6) sb.append(" و").append(readFiles.size - 6).append(" أخرى")
@@ -780,6 +786,15 @@ object ToolAgent {
             return Turn.Next(current)
         }
 
+        /** عدد مرات تدخل كل بوابة في هذه المهمة: يبيّن أي مزود يحتاج «وصاية» أكثر من غيره. */
+        private fun gateLine(): String? = InterventionReport.format(
+            listOf(
+                "تذكير التحقق" to gateNudges, "فحص صياغة آلي" to autoVerifyRuns, "بوابة الاكتمال" to planNudges,
+                "ارتكاز الأدلة" to groundingNudges, "انتظار البناء" to ciNudges, "تذكير الإنهاء" to endNudges,
+                "بدء بالأدوات" to nudges, "تكرار" to repeatNudges, "ملاحظات مُدرجة" to injectedNotes
+            )
+        )
+
         private fun askWithReport(question: String): String {
             val interim = if (used.isEmpty()) "" else
                 statusReport(false, "بانتظار قرارك").trim().replace("**ملخص العمل**", "**تقرير مرحلي**") + "\n\n[[SPLIT]]\n\n"
@@ -890,6 +905,7 @@ object ToolAgent {
         // بدل أن ينتظر اتصالاً بطيئاً (مزودات API لا تُقطع بإلغاء الـ coroutine وحده).
         val chatKey = session?.chatId.orEmpty()
         val callResult = abortable(chatKey, onAbort = { tok -> WebSessionTransport.cancelToken(tok) }, tokenOf = { if (WebChatRuntime.handles(provider)) WebSessionTransport.activeTokenFor(chatKey) else null }) {
+            ToolAgent.providerOverride?.let { fake -> return@abortable null to fake(prompt, system) }
             val tt = if (nativeTools != null && nativeTools.length() > 0) {
                 LlmClient.askWithTools(
                     message = prompt,
@@ -1739,6 +1755,7 @@ object ToolAgent {
             // ملاحظة المستخدم لا توقف العمل: نقطة آمنة بين خطوتين، فتُدرج في طلب الخطوة التالية ويستمر التنفيذ.
             if (session != null) {
                 AgentInterrupt.takeInjected(session.chatId)?.let { note ->
+                    injectedNotes++
                     current += "\n\n" + AgentInterrupt.envelope(note)
                     session.recordNote("وصلت ملاحظة من المستخدم أثناء العمل وأُدرجت في الخطوة التالية دون توقف")
                     publish("💬 قرأتُ ملاحظتك وأتابع العمل دون توقف")
