@@ -561,6 +561,11 @@ object ToolAgent {
         private var lastGateText = ""
         /** LION-AGENT-1: كود عُدّل ولم يُفحص بعد آخر تعديل. */
         private var codeUnverified = false
+        private val stats = RoundStats()
+        private var syntaxVerified = false
+        private var autoVerifyRuns = 0
+        private var planNudges = 0
+        private var criteria: List<String> = emptyList()
         private var deadline = System.currentTimeMillis() + timeoutMs.coerceAtLeast(30_000L)
         private val hardDeadline = System.currentTimeMillis() + HARD_LIMIT_MS
         private val answerOnly = answerOnly(userRequest, memory.resume, chatMode)
@@ -639,7 +644,7 @@ object ToolAgent {
                 val verifyNames = setOf("code_doctor", "gate_run", "code_run", "android_build", "build_diagnose", "wait_run")
                 val checked = used.any { it in verifyNames } || priorWork.any { it.ok && it.tool.removePrefix("github_") in verifyNames }
                 sb.append("- الدليل: ").append(if (writtenFiles.isEmpty()) "لا تعديل ملفات" else "عُدّل ${writtenFiles.size} ملف")
-                    .append(if (writtenFiles.isEmpty()) "" else if (checked) "، وفُحص الكود فعلاً" else "، دون فحص آلي للكود").append('\n')
+                    .append(if (writtenFiles.isEmpty()) "" else if (checked) "، وفُحص الكود فعلاً" else if ("syntax_check" in used) "، وفُحصت صياغة الكود آلياً (دون بناء كامل)" else "، دون فحص آلي للكود").append('\n')
             }
             val totalOk = okCount + priorWork.sumOf { if (it.ok) 1 + it.repeat else 0 }
             val totalFail = failCount + priorWork.sumOf { if (!it.ok) 1 + it.repeat else 0 }
@@ -647,6 +652,7 @@ object ToolAgent {
             if (totalFail > 0) sb.append(" (نجح ").append(totalOk).append("، تعذّر ").append(totalFail).append(")")
             if (priorWork.isNotEmpty()) sb.append(" — منها ").append(okCount + failCount).append(" في هذه الجولة")
             sb.append('\n')
+            stats.summary()?.let { sb.append("- الزمن: ").append(it).append('\n') }
             if (readFiles.isNotEmpty()) {
                 sb.append("- ملفات قُرئت: ").append(readFiles.take(6).joinToString("، "))
                 if (readFiles.size > 6) sb.append(" و").append(readFiles.size - 6).append(" أخرى")
@@ -683,6 +689,66 @@ object ToolAgent {
             if (!complete) sb.append(ledger.render())
             return sb.toString().trimEnd()
         }
+        /** بنود الطلب المرقّمة تصير معيار إنجاز يراه المزود من أول خطوة (للمهام الجديدة فقط، لا للاستئناف). */
+        private fun seedCriteria() {
+            if (answerOnly || memory.resume) return
+            val items = AcceptanceCriteria.parse(userRequest)
+            if (items.isEmpty()) return
+            criteria = items
+            current += "\n\n" + AcceptanceCriteria.promptLine(items)
+            session?.recordNote("معيار الإنجاز: ${items.size} بنود من طلب المستخدم")
+        }
+
+        /** فحص صياغة حقيقي وسريع (node --check / sh -n / JSON) تنفّذه الشيفرة للملفات المعدّلة محلياً بلا جولة مزود. */
+        private suspend fun autoVerify(reply: String, needed: Boolean): Turn? {
+            syntaxVerified = false
+            if (!needed || autoVerifyRuns >= 3 || codeTouched.size > 8) return null
+            val paths = codeTouched.toList()
+            val results = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                paths.map { it to CodeRunner.syntaxCheck(toolContext.context, it) }
+            }
+            // ملف من نوع لا يُفحص هنا (kt/java/xml…) أو غير محلي: يبقى المسار القديم (code_doctor/gate_run).
+            if (results.any { it.second == null }) return null
+            autoVerifyRuns++
+            val bad = results.filter { it.second?.ok == false }
+            if (bad.isEmpty()) {
+                syntaxVerified = true
+                codeUnverified = false
+                if ("syntax_check" !in used) used.add("syntax_check")
+                session?.recordNote("فحص صياغة آلي: ${results.size} ملف سليم")
+                return null
+            }
+            historyBuffer.add(ChatTurn("user", current))
+            historyBuffer.add(ChatTurn("assistant", reply))
+            current = "🔎 فحص الصياغة الآلي (من التطبيق نفسه) وجد أخطاء في ملفات عدّلتها:\n" +
+                bad.joinToString("\n") { "- ${it.first}: ${it.second?.output.orEmpty().trim().take(400)}" } +
+                "\nأصلحها بأصغر تعديل ثم تابع."
+            return Turn.Next(current)
+        }
+
+        /** إنهاء مبكر: خطة كتبها المزود بـ todo_write فيها بنود مفتوحة، أو بنود الطلب أكثر بكثير من العمليات الناجحة. تنبيه واحد فقط. */
+        private fun completionGate(reply: String): Turn? {
+            if (planNudges >= 1 || answerOnly || System.currentTimeMillis() + 45_000 >= deadline) return null
+            val chat = session?.chatId.orEmpty()
+            val open = if ("todo_write" in used && chat.isNotBlank()) {
+                TodoPlan.load(prefs, chat).filter { it.status != "done" }
+            } else emptyList()
+            val early = criteria.isNotEmpty() && okCount < AcceptanceCriteria.minExpectedOps(criteria)
+            if (open.isEmpty() && !early) return null
+            planNudges++
+            session?.recordNote("بوابة الاكتمال: إنهاء مبكر")
+            historyBuffer.add(ChatTurn("user", current))
+            historyBuffer.add(ChatTurn("assistant", reply))
+            current = if (open.isNotEmpty()) {
+                "⛔ خطتك فيها ${open.size} بنود غير منجزة: " + open.take(6).joinToString("؛ ") { it.text.take(60) } +
+                    ". أكملها الآن بأدواتها، أو حدّث حالتها بـ todo_write مع ذكر سبب ما تعذّر، ثم قدّم الإجابة النهائية."
+            } else {
+                "⛔ طلب المستخدم فيه ${criteria.size} بنود ولم أرَ إلا $okCount عملية ناجحة. نفّذ البنود المتبقية بأدواتها " +
+                    "(لا تكتفِ بالوصف)، أو اشرح بوضوح ما تعذّر وسببه."
+            }
+            return Turn.Next(current)
+        }
+
         private fun askWithReport(question: String): String {
             val interim = if (used.isEmpty()) "" else
                 statusReport(false, "بانتظار قرارك").trim().replace("**ملخص العمل**", "**تقرير مرحلي**") + "\n\n[[SPLIT]]\n\n"
@@ -1023,7 +1089,9 @@ object ToolAgent {
             val verifiedCode = used.any { it == "code_doctor" || it == "gate_run" || it == "build_diagnose" || it == "code_analyze_file" ||
                 it == "android_build" || it == "code_run" }
             
-            if (wroteCode && (!verifiedCode || codeUnverified)) {
+            val needsVerify = wroteCode && (!verifiedCode || codeUnverified)
+            autoVerify(reply, needsVerify)?.let { return it }
+            if (needsVerify && !syntaxVerified) {
                 if (gateNudges < 2) {
                     gateNudges++
                     session?.recordNote("بوابة التحقق رفضت الإنهاء: تعديل كود دون فحص")
@@ -1041,6 +1109,8 @@ object ToolAgent {
                     ))
                 }
             }
+
+            completionGate(reply)?.let { return it }
 
             // بوابة ميكانيكية: لا يُقبل إعلان الانتهاء إذا كان Manifest قائماً والبوابة لم تجتز.
             val manifest = if (chatMode == ChatMode.CODE && session != null) {
@@ -1617,6 +1687,7 @@ object ToolAgent {
         /** حلقة الوكيل الرئيسية: كل خطوة تعيد بناء التعليمات حسب مرحلة المهمة، ثم مسار الأدوات أو مسار الختام. */
         suspend fun execute(): Result {
         if (memory.trimmed) current += "\nتنبيه: جزء قديم من السياق تجاوز سعة الذاكرة؛ لا تفترض محتواه، وأعد قراءة ما تحتاج للتحقق فقط."
+        seedCriteria()
 
         while (cycle < cycleCap) {
         val cycleStartOk = okCount
@@ -1663,7 +1734,7 @@ object ToolAgent {
             publish("$label يخطط للخطوة ${step + 1}")
             // التعليمات لكل خطوة بأدوات مرتبة حسب المرحلة الحالية للمهمة.
             val system = assembleSystem()
-            when (val turn = askProvider(current, system)) {
+            when (val turn = stats.timedProvider { askProvider(current, system) }) {
                 is Turn.Done -> return turn.result
                 is Turn.Next -> {
                     if (turn.retry) stepIndex--
@@ -1681,7 +1752,7 @@ object ToolAgent {
                         }
                         continue
                     }
-                    when (val out = executeBatch(reply, calls)) {
+                    when (val out = stats.timedTools { executeBatch(reply, calls) }) {
                         is Turn.Done -> return out.result
                         is Turn.Next -> current = out.prompt
                         is Turn.Proceed -> {}

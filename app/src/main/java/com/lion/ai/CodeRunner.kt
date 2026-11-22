@@ -45,6 +45,38 @@ object CodeRunner {
         return result.copy(output = "=== ${lang.lowercase()} • exit ${result.exitCode} • $path ===\n" + result.output)
     }
 
+    /** نوع فحص الصياغة المتاح لامتداد الملف: json / node / sh، أو null إن لم يكن قابلاً للفحص هنا. */
+    internal fun syntaxKind(path: String): String? = when (path.trim().substringAfterLast('.', "").lowercase()) {
+        "json" -> "json"
+        "js", "mjs", "cjs" -> "node"
+        "sh", "bash" -> "sh"
+        else -> null
+    }
+
+    private fun jsonCheck(file: File): ShellResult = try {
+        val text = file.readText().trim()
+        if (text.startsWith("[")) org.json.JSONArray(text) else org.json.JSONObject(text)
+        ShellResult(true, "JSON قابل للتحليل", 0, 0)
+    } catch (e: org.json.JSONException) {
+        ShellResult(false, "JSON غير صالح: ${e.message}", 1, 0)
+    }
+
+    /** فحص صياغة حقيقي وسريع لملف محلي (node --check / sh -n / JSON)؛ null = لا يُفحص هنا (نوع آخر أو غير موجود). */
+    fun syntaxCheck(context: Context, path: String): ShellResult? {
+        val kind = syntaxKind(path) ?: return null
+        val file = try {
+            FileTools.file(context, path)
+        } catch (e: IllegalArgumentException) {
+            return null
+        }
+        if (!file.isFile) return null
+        if (kind == "json") return jsonCheck(file)
+        if (!LinuxEnv.ready(context)) return null
+        val guest = "/workspace/" + FileTools.relative(context, file).replace('\\', '/')
+        val command = if (kind == "sh") "/bin/busybox sh -n" else "node --check"
+        return LinuxEnv.run(context, "$command ${shQuote(guest)}", 20, FileTools.root(context))
+    }
+
     fun run(context: Context, language: String, code: String, timeoutSec: Int = 30): ShellResult {
         val plan = plan(language) ?: return ShellResult(
             false, "التشغيل مدعوم لـ JavaScript/TypeScript وShell/Bash وSQL/SQLite.", 126, 0
