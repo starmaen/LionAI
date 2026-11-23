@@ -589,10 +589,7 @@ object ToolAgent {
         private val phases = PhaseTracker().apply {
             if (priorWork.any { it.ok && it.tool.removePrefix("github_") == "clone" }) onTool("github_clone", true)
         }
-        private var buildFailedPending = false
-        private var pushedSinceCi = false
         private var pushedAtMs = 0L
-        private var ciMissing = false
         private var ciNudges = 0
         private var finalAuditDone = false
         private var buildNudges = 0
@@ -1361,7 +1358,7 @@ object ToolAgent {
                     "ولا تدّعِ شيئاً لم تؤكده أداة."
                 return Turn.Next(current)
             }
-            if (ciGateNeeded(pushedSinceCi, ciMissing, readOnly, answerOnly) && !buildFailedPending) {
+            if (ciGateNeeded(phases.awaitingCi, false, readOnly, answerOnly) && !phases.buildFailed) {
                 if (ciNudges < 3 && System.currentTimeMillis() + 45_000L < deadline) {
                     ciNudges++
                     session?.recordNote("دفع بلا بناء ناجح مؤكد؛ دُفع المزود لانتظار CI ($ciNudges/3)")
@@ -1378,7 +1375,7 @@ object ToolAgent {
                     false, "بناء غير متحقق"
                 ))
             }
-            if (buildFailedPending && !readOnly && !answerOnly) {
+            if (phases.buildFailed && !readOnly && !answerOnly) {
                 if (buildNudges < 4 && System.currentTimeMillis() + 45_000L < deadline) {
                     buildNudges++
                     session?.recordNote("فشل البناء قائم؛ دُفع المزود للفحص والإصلاح ($buildNudges/4)")
@@ -1634,8 +1631,7 @@ object ToolAgent {
             if (readOnly || !prefs.getBoolean("require_clone", true)) return false
             if (call.name !in LOCAL_FILE_MUTATIONS && call.name != "github_push_workspace") return false
             if (!path.replace('\\', '/').startsWith("repos/")) return false
-            if (workLog.any { it.startsWith("✅ clone") }) return false
-            return priorWork.none { it.ok && it.tool.removePrefix("github_") == "clone" }
+            return !phases.cloned
         }
 
         /** تنفيذ الأداة الواحدة: بصمة العملية، الإيصالات، ذاكرة القراءة، ثم محاسبة النتيجة. */
@@ -1721,20 +1717,15 @@ object ToolAgent {
                 val noRun = noRunFound(result.output)
                 val runTime = runCreatedAt(result.output)
                 val staleFailure = runTime != null && pushedAtMs > 0 && runTime < pushedAtMs && buildFailed(result.output)
-                buildFailedPending = !noRun && !staleFailure && buildFailed(result.output)
                 phases.onBuild(isCiPass(result.output), buildFailed(result.output), noRun, staleFailure)
-                if (isCiPass(result.output)) pushedSinceCi = false
-                if (!result.ok && noRun) ciMissing = true
                 if (staleFailure && failHint.isBlank()) failHint =
                     "ℹ️ عملية البناء الفاشلة أقدم من آخر دفعة لك (فرع معاد استخدامه يحمل فشلاً قديماً من جلسة سابقة) — " +
                     "لا تصلحها ولا تتحمل تبعاتها؛ أكمل مهمتك. وللتأكد من بنائك أنت: أنشئ PR بـ github_create_pr " +
                     "فتشغل CI على طلب السحب، ثم github_wait_run."
             }
             if (call.name in PUSH_TOOLS && result.ok && !call.args.optBoolean("dry_run", false)) {
-                pushedSinceCi = true
                 pushedAtMs = System.currentTimeMillis()
             }
-            if (call.name == "github_merge_pr" && result.ok) pushedSinceCi = false
             phases.onTool(
                 call.name, result.ok, call.args.optBoolean("dry_run", false),
                 call.name in LOCAL_FILE_MUTATIONS, call.name in VERIFY_TOOLS

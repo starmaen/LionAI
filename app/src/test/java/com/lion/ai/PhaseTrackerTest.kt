@@ -72,4 +72,33 @@ class PhaseTrackerTest {
         assertEquals(Phase.CLONED, t.takeChange())
         assertNull(t.takeChange())
     }
+
+    @Test fun ciGateSurvivesEditsAfterPush() {
+        val t = PhaseTracker()
+        t.onTool("github_push_workspace", true)
+        assertTrue(t.awaitingCi)
+        t.onTool("file_edit", true, localMutation = true)   // تعديل بعد الدفع لا يُسقط انتظار CI
+        assertTrue(t.awaitingCi)
+        t.onBuild(passed = true, failed = false, noRun = false)
+        assertTrue(!t.awaitingCi)
+    }
+
+    @Test fun repoWithoutCiNeverWaits() {
+        val t = PhaseTracker()
+        t.onTool("github_push_workspace", true)
+        t.onBuild(passed = false, failed = false, noRun = true)
+        assertTrue(!t.awaitingCi)
+        t.onTool("github_push_workspace", true)
+        assertTrue(!t.awaitingCi)
+    }
+
+    @Test fun staleFailureDoesNotCountAndNewResultClearsFailure() {
+        val t = PhaseTracker()
+        t.onBuild(passed = false, failed = true, noRun = false, stale = true)
+        assertTrue(!t.buildFailed)
+        t.onBuild(passed = false, failed = true, noRun = false)
+        assertTrue(t.buildFailed)
+        t.onBuild(passed = true, failed = false, noRun = false)
+        assertTrue(!t.buildFailed)
+    }
 }
