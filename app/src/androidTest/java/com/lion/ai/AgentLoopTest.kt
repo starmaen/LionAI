@@ -10,6 +10,12 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import com.lion.ai.agent.AgentInterrupt
+import com.lion.ai.agent.AgentSession
+import com.lion.ai.agent.ChatMode
+import com.lion.ai.agent.LiveStream
+import com.lion.ai.agent.ToolAgent
+import com.lion.ai.tools.ToolGroup
 
 /**
  * حلقة الوكيل الحقيقية (بوابات، تنبيهات، مقاطعة) بمزود مُمثَّل يرد بنصوص مكتوبة سلفاً: بلا شبكة ولا مفتاح.
