@@ -81,7 +81,10 @@ class DevLoopTest {
         assertFalse(shouldUseAgentForPrompt("اشرح ما هي غرفة العمليات", false))
         assertTrue(shouldUseAgentForPrompt("اقرأ الملف src/Main.kt", false))
         assertTrue(shouldUseAgentForPrompt("أصلح الخطأ في المشروع", false))
-        assertTrue(shouldUseAgentForPrompt("هل تستطيع قراءة ملف؟", true))
+        // جولة 2026-11-23: سؤال القدرة يبقى جواباً مباشراً حتى مع مهمة مفتوحة —
+        // جوابه كلمة («نعم»)، والتنفيذ يأتي بأمر صريح لاحق («نفذ») لا بسؤال «هل تستطيع؟».
+        // كان هنا assertTrue يقفل السلوك القديم الذي شغّل أدوات التطوير لسؤال يحتاج كلمة.
+        assertFalse(shouldUseAgentForPrompt("هل تستطيع قراءة ملف؟", true))
     }
 
     @Test fun codeModeForcesExecutionFromTheFirstMessage() {
