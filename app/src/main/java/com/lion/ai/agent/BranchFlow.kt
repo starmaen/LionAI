@@ -38,7 +38,22 @@ internal object BranchFlow {
             if (wanted.isNotBlank() && wanted !in setOf("main", "master")) return Prep(wanted, "")
             throw IllegalStateException("⛔ تعذّر تحديد الفرع الافتراضي للمستودع، فرفضت الكتابة احتياطاً كي لا تُعدَّل main. أعد المحاولة أو حدّد فرعاً غير رئيسي.")
         }
-        if (wanted.isNotBlank() && wanted != default) return Prep(wanted, "")
+        if (wanted.isNotBlank() && wanted != default) {
+            // كان يُعاد الاسم المطلوب بلا تحقق، فيفشل أول commit بـ 404 «Not Found» عندما لا يكون الفرع موجوداً بعد
+            // (حلقة التعثر: نموذج يطلب فرعاً جديداً ثم يعدّل عليه). الآن يُنشأ من الفرع الافتراضي عند غيابه.
+            val exists = runCatching { GitHubClient.branchExists(token, owner, repo, wanted) }.getOrDefault(true)
+            if (exists) return Prep(wanted, "")
+            return try {
+                GitHubClient.createBranch(token, owner, repo, wanted, default)
+                Prep(wanted, "ℹ️ الفرع «$wanted» لم يكن موجوداً فأُنشئ من «$default».")
+            } catch (e: GitHubException) {
+                if (e.status == 422 || e.status == 409) Prep(wanted, "")
+                else throw IllegalStateException(
+                    "⛔ تعذّر إنشاء الفرع «$wanted»: GitHub ${e.status} ${e.message.orEmpty().take(120)}. " +
+                        "استخدم github_create_branch أولاً أو اترك branch فارغاً ليُستخدم فرع العمل."
+                )
+            }
+        }
         val k = key(ctx, owner, repo)
         var branch = prefs.getString("wb_$k", "").orEmpty()
         if (branch.isNotBlank()) return Prep(branch, "")

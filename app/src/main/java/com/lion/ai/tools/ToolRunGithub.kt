@@ -87,7 +87,7 @@ internal suspend fun AiTools.aiRunGithub(
             "github_read_file" -> {
                 val (owner, repo) = repoOf(ctx, args)
                 val path = req(args, "path")
-                val attempted = runCatching { GitHubClient.readFile(token, owner, repo, path, args.optString("branch")) }
+                val attempted = runCatching { GitHubClient.readFile(token, owner, repo, remoteFilePath(path), args.optString("branch")) }
                 val file = attempted.getOrNull()
                 if (file != null && !file.binary) {
                     ContextBuilder.pageLines(
@@ -126,7 +126,7 @@ internal suspend fun AiTools.aiRunGithub(
             }
             "github_write_file" -> {
                 val (owner, repo) = repoOf(ctx, args)
-                val path = req(args, "path")
+                val path = remoteFilePath(req(args, "path"))
                 val content = args.optString("content")
                 ContentGuard.problem(path, null, content)?.let { throw IllegalArgumentException(it) }
                 val prep = BranchFlow.prepare(ctx, token, owner, repo, args.optString("branch"))
@@ -141,7 +141,7 @@ internal suspend fun AiTools.aiRunGithub(
             }
             "github_delete_file" -> {
                 val (owner, repo) = repoOf(ctx, args)
-                val path = req(args, "path")
+                val path = remoteFilePath(req(args, "path"))
                 val prep = BranchFlow.prepare(ctx, token, owner, repo, args.optString("branch"))
                 GitHubClient.deleteFile(
                     token, owner, repo, path,
