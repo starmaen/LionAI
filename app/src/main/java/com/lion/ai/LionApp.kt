@@ -184,6 +184,9 @@ private val GENERAL_REPO_REFERENCE = Regex(
  * عند تمرير prompt = null يبقى السلوك القديم (إجبار دائم في المطوّر).
  */
 internal fun shouldForceExecution(chatMode: ChatMode, kind: TaskKind, hasWork: Boolean, prompt: String? = null): Boolean {
+    // سؤال القدرة/الاستفسار («هل تستطيع تنفيذها؟ اجب بنعم») لا يُفرض عليه استدعاء أداة حتى مع مهمة
+    // مفتوحة: جوابه كلمة، والإجبار يدفعه لتشغيل أدوات التطوير لسؤال استفساري. التنفيذ يأتي بأمر لاحق.
+    if (prompt != null && UserIntent.classify(prompt.trim().lowercase()) == UserIntent.Kind.CAPABILITY) return false
     if (kind == TaskKind.DEV || hasWork) return true
     if (chatMode != ChatMode.CODE) return false
     return prompt == null || ACTION_REQUEST.containsMatchIn(prompt.trim().lowercase()) ||
@@ -785,19 +788,34 @@ fun LionApp() {
         if (!uris.isNullOrEmpty()) {
             scope.launch {
                 val savedPaths = mutableListOf<String>()
+                val extractedDirs = mutableListOf<String>()
+                val saveErrors = mutableListOf<String>()
                 val results = withContext(Dispatchers.IO) {
                     uris.take(12).map { uri ->
-                        Attachments.saveToWorkspace(context, uri)?.let { savedPaths.add(it) }
+                        val save = Attachments.saveToWorkspace(context, uri)
+                        save.path?.let { savedPaths.add(it) }
+                        save.extractedDir?.let { extractedDirs.add(it) }
+                        save.error?.let { saveErrors.add(it) }
                         Attachments.read(context, uri)
                     }
                 }
                 val documents = results.mapNotNull { it.attachment }
                 val pickedImages = results.mapNotNull { it.image }
                 if (documents.isNotEmpty()) {
+                    // إرشاد صريح للمزود: الملفات محفوظة على الجهاز (ومفكوكة إن كانت أرشيفاً)،
+                    // فلا يضيع وقتاً في البحث عنها في GitHub ولا يدّعي أنها غير موجودة.
+                    val workspaceHint = if (savedPaths.isNotEmpty()) {
+                        buildString {
+                            append("\n\n[الملفات الأصلية محفوظة في مساحة العمل: ")
+                            append(savedPaths.joinToString("، "))
+                            if (extractedDirs.isNotEmpty())
+                                append(" — ومفكوكة جاهزة للقراءة في: ").append(extractedDirs.joinToString("، "))
+                            append(". الملفات على الجهاز محلياً: استخدم file_search/file_read عليها ولا تبحث في GitHub]")
+                        }
+                    } else ""
                     val added = Attachment(
                         documents.joinToString("، ") { it.name },
-                        documents.joinToString("\n\n") { "=== ${it.name} ===\n${it.text}" } +
-                            if (savedPaths.isNotEmpty()) "\n\n[الملفات الأصلية محفوظة في مساحة العمل: ${savedPaths.joinToString("، ")}]" else ""
+                        documents.joinToString("\n\n") { "=== ${it.name} ===\n${it.text}" } + workspaceHint
                     )
                     // الاختيار المتكرر يضيف إلى ما سبق بدل أن يستبدله.
                     attachment = attachment?.let { old -> Attachment(old.name + "، " + added.name, old.text + "\n\n" + added.text) } ?: added
@@ -805,7 +823,7 @@ fun LionApp() {
                 val pickedImage = if (pickedImages.isNotEmpty())
                     ImageAttachment.merge(listOfNotNull(imageAttachment) + pickedImages) else null
                 if (pickedImage != null) imageAttachment = pickedImage
-                val errors = results.mapNotNull { it.error }
+                val errors = results.mapNotNull { it.error } + saveErrors
                 if (documents.isEmpty() && pickedImage == null && errors.isEmpty()) {
                     messages = messages + Message("⚠️ تعذر قراءة الملفات المختارة.", false)
                     saveCurrent()
