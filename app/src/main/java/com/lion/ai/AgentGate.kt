@@ -51,6 +51,59 @@ internal object AgentGate {
             "اندرويد|أندرويد|كراش)(?![\\p{L}])"
     )
 
+    /** كلمة تعليل: «لماذا/لما/ليه/ليش» أو «why». */
+    private val WHY_WORD = Regex(
+        "(?<![\\p{L}])(?:لماذا|لما|ليه|ليش|why)(?![\\p{L}])"
+    )
+
+    /**
+     * إشارة أن سؤال «لماذا» موجّه للمزوّد نفسه (قدرته أو ما قام به في المحادثة)،
+     * لا للواقع التقني للمشروع: «لماذا لم تستطع قراءة الملفات؟»، «لماذا بدأت بالرفع بدل الجواب؟»،
+     * «لماذا رفعت التعديلات؟»، «why didn't you read the files?».
+     * أفعال الماضي المنتهية بـ«ت» بعد «لماذا» هي خطاب للسائل عن تصرف المزوّد،
+     * ونُستثني أفعال الحالة («تعمل/تفتح/تشتغل») لأنها شكاوى واقع تُقرأ بالأدوات.
+     */
+    private val SELF_WHY = Regex(
+        "(?<![\\p{L}])(?:" +
+            "(?:لم|لا|لن)\\s*(?:تستطع|تستطيع|تستطيعين|تقدر|تقدرين|تعرف|تفعل|تقرا|تقراها|ترفع|ترفعها|ترفعه|تنفذ|تنفذها|تعدل|تعدله|تطبق|تطبقها)" +
+            "|(?:فعلت|قرات|رفعت|بدات|نفذت|طبقت|حذفت|غيرت|نقلت|تجاهلت|تجاهلتي)" +
+            "|بامكانك|يمكنك" +
+            "|why[\\s\\S]{0,60}?\\byou\\b" +
+            ")(?![\\p{L}])"
+    )
+
+    /**
+     * أمر تنفيذي صريح بعد انتهاء السؤال يفتح الأدوات رغم سؤال التعليل:
+     * «لماذا فشل البناء؟ اقرأ اللوج» — يُفحص ما يلي علامة نهاية السؤال فقط،
+     * فلا تُخدع الحارس بأفعال داخل جملة السؤال نفسها
+     * («لماذا بدأت بالقراءة والرفع **بدل** الجواب؟» ليست أمر «بدّل»،
+     * و«why didn't you **read** the files?» ليست أمر «read»).
+     */
+    private fun hasExplicitCommand(t: String): Boolean {
+        val idx = t.lastIndexOfAny(charArrayOf('؟', '?', '.', '\n', '!'))
+        if (idx < 0) return false
+        val tail = t.substring(idx + 1)
+        if (tail.isBlank()) return false
+        val normTail = TextNorm.forMatch(tail)
+        return STRONG_ACTION.containsMatchIn(tail) ||
+            TARGETED_ACTION.containsMatchIn(tail) ||
+            WORK_VERB.containsMatchIn(normTail)
+    }
+
+    /**
+     * سؤال تعليل موجّه للمزوّد نفسه («لماذا لم تستطع قراءة الملفات؟»، «لماذا بدأت بالقراءة والرفع بدل الجواب؟»):
+     * جوابه شرح من السياق ولا يحتاج أدوات — حتى مع جلسة عمل مفتوحة —
+     * فلا يبدأ التنفيذ قبل أن يُجاب السؤال ويُفهم.
+     * أسئلة التعليل التقني عن الواقع («لماذا فشل البناء؟») تبقى تفتح الأدوات كما هي.
+     */
+    fun isSelfDirectedWhyQuestion(text: String): Boolean {
+        val t = text.trim().lowercase()
+        if (!WHY_WORD.containsMatchIn(t)) return false
+        val n = TextNorm.forMatch(t)
+        if (!SELF_WHY.containsMatchIn(n)) return false
+        return !hasExplicitCommand(t)
+    }
+
     /**
      * أفعال عمل عامة (على النص المطبَّع: أ/إ→ا، ة→ه، بلا تشكيل). في «المطوّر» تفتح الأدوات
      * حتى بلا ملف أو مستودع صريح («افحص الأدوات»، «اختبر البوابة»، «ابدء الاصلاح»)،
@@ -102,6 +155,9 @@ internal object AgentGate {
         // حتى لو كانت هناك جلسة عمل مفتوحة، فلا تُشغَّل أدوات التطوير لسؤال لا يحتاجها.
         // الهدف المحدد («هل تستطيع إصلاح الملف Main.kt») يعيده UserIntent إلى REQUEST أصلاً.
         if (intent == UserIntent.Kind.CAPABILITY) return false
+        // سؤال التعليل الموجّه للمزوّد نفسه («لماذا لم تستطع قراءة الملفات؟») جوابه شرح مباشر
+        // حتى مع جلسة عمل مفتوحة: لا تُشغَّل أدوات ولا يبدأ التنفيذ قبل أن يُجاب السؤال.
+        if (isSelfDirectedWhyQuestion(text)) return false
         if (hasWork) return true
         val projectRef = projectReference(text, chatMode)
         // سؤال/قدرة: جواب مباشر، إلا سؤالاً عن مشروع أو خطأ فعلي.
