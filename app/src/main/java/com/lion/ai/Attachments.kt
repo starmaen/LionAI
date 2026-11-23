@@ -96,9 +96,26 @@ object Attachments {
 
     // ---------------------------------------------------------------- الدخول الرئيسي
 
-    /** ينسخ الملف الأصلي إلى مساحة العمل (uploads/) لتعمل عليه أدوات الوكيل (دمج/تقسيم/تحويل). */
-    fun saveToWorkspace(context: Context, uri: Uri): String? = try {
-        if (fileSize(context, uri) > MAX_FILE_BYTES) null else {
+    /** نتيجة حفظ مرفق في مساحة العمل: مسار الملف المحفوظ، ومجلد الفك إن كان أرشيفاً، أو خطأ صريح (لا فشل صامت). */
+    data class WorkspaceSave(
+        val path: String? = null,
+        val extractedDir: String? = null,
+        val error: String? = null
+    )
+
+    /**
+     * ينسخ الملف الأصلي إلى مساحة العمل (uploads/) لتعمل عليه أدوات الوكيل (دمج/تقسيم/تحويل)،
+     * وأرشيف ZIP يُفك فوراً بعد الحفظ في مجلد مجاور كي يستطيع أي مزود قراءة ملفاته بـ
+     * file_search/file_read دون خطوة فك ضغط إضافية وب دون البحث عنها في GitHub.
+     * الفشل ليس صامتاً: يُعاد سبب واضح يُعرض على المستخدم ويراه المزود في السياق.
+     */
+    fun saveToWorkspace(context: Context, uri: Uri): WorkspaceSave = try {
+        val size = fileSize(context, uri)
+        if (size > MAX_FILE_BYTES) {
+            WorkspaceSave(
+                error = "الملف أكبر من الحد (${size / (1024 * 1024)}MB والحد 40MB) — لم يُحفظ في مساحة العمل ولن تستطيع الأدوات قراءته."
+            )
+        } else {
             val clean = displayName(context, uri).replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "file" }
             val dir = java.io.File(FileTools.root(context), "uploads").apply { mkdirs() }
             val base = clean.substringBeforeLast('.')
@@ -107,9 +124,22 @@ object Attachments {
             var n = 1
             while (target.exists()) { target = java.io.File(dir, "$base-$n$ext"); n++ }
             context.contentResolver.openInputStream(uri)?.use { input -> target.outputStream().use { input.copyTo(it) } }
-            if (target.exists()) "uploads/" + target.name else null
+            if (!target.exists()) {
+                WorkspaceSave(error = "تعذر نسخ «$clean» إلى مساحة العمل (تعذر فتح الملف أو انتهت صلاحية الإذن) — أعد إرفاقه من جديد.")
+            } else {
+                val savedPath = "uploads/" + target.name
+                // فك ضغط فوري لأي أرشيف ZIP: ملفات المرفق تصبح نصوصاً قابلة للبحث مباشرة في مساحة العمل.
+                val extracted = if (ext.equals(".zip", ignoreCase = true)) runCatching {
+                    val out = "uploads/$base"
+                    val count = FileTools.extractZip(context, savedPath, out, overwrite = true)
+                    if (count > 0) out else null
+                }.getOrNull() else null
+                WorkspaceSave(path = savedPath, extractedDir = extracted)
+            }
         }
-    } catch (e: Exception) { null }
+    } catch (e: Exception) {
+        WorkspaceSave(error = "تعذر حفظ المرفق في مساحة العمل: ${e.message ?: e.javaClass.simpleName}")
+    }
 
     fun read(context: Context, uri: Uri): Result {
         val name = displayName(context, uri)
