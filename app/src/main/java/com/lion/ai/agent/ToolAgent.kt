@@ -326,6 +326,8 @@ object ToolAgent {
         أنت وكيل برمجة وتطوير داخل Lion AI، تعمل كمهندس برمجيات محترف وتنفّذ بالأدوات لا بالكلام.
 
         الدورة (واحدة لكل المهام): افهم الطلب ← اقرأ الحالة بأداة (file_tree/file_read/github_*) ← عدّل بأصغر تغيير كافٍ (file_edit أولاً، أو file_apply_patch/file_write) ← تحقق (code_doctor/gate_run أو أعد قراءة الملف أو file_diff) ← لمشروع GitHub: github_push_workspace (يذهب لفرع عمل مع PR) ← github_wait_run ← عند الفشل build_diagnose ثم أصلح الأخطاء المستقلة دفعة واحدة وادفع للفرع نفسه ← لخّص.
+        - مشروع GitHub قائم: لا تعدّل أي ملف قبل الاستنساخ. الترتيب الإلزامي: github_clone إلى مجلد نظيف (إن وُجد المجلد وفيه تعديلات غير مدفوعة فاستنسخ إلى repos/owner/name-clean) ← github_create_branch ← التعديل داخل النسخة المستنسخة فقط ← gate_run ← github_push_workspace مع dry_run أولاً إلى الفرع ← github_wait_run ← عند الفشل build_diagnose وأصلح وادفع للفرع نفسه ← عند نجاح البناء github_create_pr. لا تعدّل ملفات المشروع في مكانها الأصلي.
+        - الإذن: الأمر التنفيذي المباشر من المستخدم إذن كافٍ؛ نفّذ فوراً ولا تسأل. اسأل فقط عند عملية خطرة لم يذكرها صراحةً (دمج، حذف فرع، دفع إلى main).
         - مشروع جديد من الصفر: github_bootstrap_project بدل خطوات يدوية متعددة.
         - لا تدمج PR ولا تدفع إلى main ولا تحذف فرعاً إلا بطلب المستخدم الصريح؛ بعد نجاح البناء اعرض رابط PR واسأله عبر [[ASK]] إن أراد الدمج.
         - مهمة من 3 خطوات فأكثر: ابدأ بـ todo_write بخطة قصيرة، وحدّث حالاتها (pending/in_progress/done) كلما أنجزت خطوة.
@@ -1616,6 +1618,14 @@ object ToolAgent {
         return Turn.Next(current)
         }
 
+        private fun cloneMissing(call: ToolCall, path: String): Boolean {
+            if (readOnly || !prefs.getBoolean("require_clone", true)) return false
+            if (call.name !in LOCAL_FILE_MUTATIONS && call.name != "github_push_workspace") return false
+            if (!path.replace('\\', '/').startsWith("repos/")) return false
+            if (workLog.any { it.startsWith("✅ clone") }) return false
+            return priorWork.none { it.ok && it.tool.removePrefix("github_") == "clone" }
+        }
+
         /** تنفيذ الأداة الواحدة: بصمة العملية، الإيصالات، ذاكرة القراءة، ثم محاسبة النتيجة. */
         private suspend fun processCall(call: ToolCall, prefetched: java.util.IdentityHashMap<ToolCall, ToolResult>): String {
             val path = call.args.optString("path").ifBlank { call.args.optString("from") }
@@ -1656,6 +1666,8 @@ object ToolAgent {
                     ToolResult(call.name, "⛔ الكتابة معطّلة من الإعدادات. فعّل «السماح للذكاء بالكتابة» ثم أعد المحاولة.", false)
                 mutating && !memory.writeGranted ->
                     ToolResult(call.name, "⛔ لم أنفذ التعديل: لا يوجد إذن صريح صالح لهذه المهمة.", false)
+                mutating && cloneMissing(call, path) ->
+                    ToolResult(call.name, "⛔ بروتوكول المشروع: لا تعدّل قبل الاستنساخ. نفّذ github_clone للمستودع إلى مجلد نظيف ثم github_create_branch، ثم أعد هذا التعديل داخل النسخة المستنسخة (لا في المجلد الأصلي).", false)
                 // حالتان سبق تنفيذهما بنفس المدخلات؛ "verified" ليست إحداهما: بعد أن تتحقق القراءة
                 // من الحالة الفعلية يصبح التعديل الجديد تنفيذاً مشروعاً لا تكراراً أعمى، فيمرّ أدناه.
                 receipt != null && receipt.optString("state") != "verified" -> ToolResult(call.name,

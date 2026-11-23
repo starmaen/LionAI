@@ -82,6 +82,7 @@ object WriteIntent {
     /** فعل تعديل/حذف/كتابة/تشغيل بصيغة الأمر في أي موضع (لا «تعدل» المنفية): يعني أن الطلب ليس قراءة فقط. */
     private val MUTATION_WORD = Regex(
         "(?:^|[\\s،,.:؛;(\\[\"'])(?:احذف|انشئ|اكتب|عدل|غير|اصلح|شغل|نفذ|ارفع|اضف|ادمج|ابن|انسخ|انقل|امسح|" +
+            "ادفع|ادفعها|ادفعه|انشر|deploy|" +
             "delete|create|write|edit|modify|run|dispatch|push|merge|remove|build)(?![\\p{L}\\p{N}])",
         RegexOption.IGNORE_CASE
     )
