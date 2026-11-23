@@ -65,6 +65,28 @@ class AgentGateTest {
         assertFalse(shouldForceExecution(ChatMode.CODE, TaskKind.GENERAL, false, "شكراً"))
         assertFalse(shouldForceExecution(ChatMode.CODE, TaskKind.GENERAL, false, "راجع الرسالة قبل الإرسال"))
     }
+
+    @Test
+    fun capabilityQuestionWithOpenWorkSessionStaysDirect() {
+        // الحالة الحقيقية من التطبيق: تعديلات مقترحة ثم «هل تستطيع تنفيذها؟ اجب بنعم اولا» —
+        // سؤال استفساري جوابه كلمة، فلا تُفتح أدوات التطوير ولا يُفرض استدعاء أداة
+        // حتى مع وجود مهمة/جلسة عمل مفتوحة (hasWork = true).
+        val cases = listOf(
+            "هل تستطيع تنفيذها اجب بنعم اولا",
+            "هل تستطيع تنفيذها؟",
+            "هل تستطيع تطبيقها؟",
+            "هل بامكانك انشاء مجلدات وملفات وضغطها وقراءة ملف pdf"
+        )
+        for (c in cases) {
+            assertFalse("يجب أن يُجاب مباشرة بلا أدوات: $c", AgentGate.shouldUseAgent(c, true, ChatMode.CODE))
+            assertFalse("يجب ألا يُفرض استدعاء أداة: $c", shouldForceExecution(ChatMode.CODE, TaskKind.DEV, true, c))
+        }
+        // الهدف المحدد يبقى طلباً تنفيذياً حتى بصيغة «هل تستطيع…؟» ومع مهمة مفتوحة.
+        assertTrue(AgentGate.shouldUseAgent("هل تستطيع إصلاح الملف Main.kt", true, ChatMode.CODE))
+        // أمر التنفيذ الصريح بعد الجواب يفتح الأدوات ويُفرض عليها كما كان.
+        assertTrue(AgentGate.shouldUseAgent("نفذ", true, ChatMode.CODE))
+        assertTrue(shouldForceExecution(ChatMode.CODE, TaskKind.DEV, true, "نفذ"))
+    }
 }
 
 class ImplicitIntentTest {

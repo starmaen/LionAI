@@ -97,10 +97,14 @@ internal object AgentGate {
         if (text.isBlank()) return false
         // المجاملة تُجاب مباشرة حتى لو كانت هناك جلسة عمل مفتوحة.
         if (isTrivial(text) && !WriteIntent.isContinuation(prompt)) return false
+        val intent = UserIntent.classify(text)
+        // سؤال القدرة/الاستفسار («هل تستطيع تنفيذها؟ اجب بنعم أولاً») جوابه كلمة: يُجاب مباشرة
+        // حتى لو كانت هناك جلسة عمل مفتوحة، فلا تُشغَّل أدوات التطوير لسؤال لا يحتاجها.
+        // الهدف المحدد («هل تستطيع إصلاح الملف Main.kt») يعيده UserIntent إلى REQUEST أصلاً.
+        if (intent == UserIntent.Kind.CAPABILITY) return false
         if (hasWork) return true
         val projectRef = projectReference(text, chatMode)
         // سؤال/قدرة: جواب مباشر، إلا سؤالاً عن مشروع أو خطأ فعلي.
-        val intent = UserIntent.classify(text)
         if (intent != UserIntent.Kind.REQUEST) {
             // سؤال تقني في «المطوّر» لا يُجاب من الذاكرة وحدها: تُفتح الأدوات (الوكيل يقرر أيها يلزم).
             // أسئلة القدرة («هل تستطيع…؟») والأسئلة غير التقنية تبقى مباشرة.
