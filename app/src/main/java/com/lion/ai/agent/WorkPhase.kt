@@ -27,6 +27,14 @@ internal class PhaseTracker {
     private var verified = true
     private var ciMissing = false
     private var changed = false
+    private var unverifiedPush = false
+    private var buildBroken = false
+
+    /** دُفعت تعديلات ولم يتأكد نجاح بنائها بعد (ولا يوجد ما يدل أن المستودع بلا CI). يبقى صحيحاً حتى لو عُدّلت ملفات بعد الدفع. */
+    val awaitingCi: Boolean get() = unverifiedPush && !ciMissing
+
+    /** آخر نتيجة بناء حقيقية فاشلة ولم تُستبدل بنتيجة أحدث (الفشل الأقدم من دفعتنا لا يُحسب). */
+    val buildFailed: Boolean get() = buildBroken
 
     /** المرحلة التي تغيّرت منذ آخر استدعاء (للسجل الحي)، أو null. */
     fun takeChange(): Phase? = if (changed) { changed = false; phase } else null
@@ -40,8 +48,8 @@ internal class PhaseTracker {
             tool == "clone" -> { cloned = true; go(Phase.CLONED) }
             tool == "create_branch" -> { branched = true; go(Phase.BRANCHED) }
             tool == "create_pr" -> prOpened = true
-            tool == "merge_pr" -> go(Phase.MERGED)
-            tool in PUSH && !dryRun -> { verified = true; ciMissing = false; go(Phase.PUSHED) }
+            tool == "merge_pr" -> { unverifiedPush = false; go(Phase.MERGED) }
+            tool in PUSH && !dryRun -> { verified = true; unverifiedPush = true; go(Phase.PUSHED) }
             localMutation -> { verified = false; go(Phase.EDITING) }
             verifyTool -> { verified = true; if (phase == Phase.EDITING) go(Phase.VERIFIED) }
         }
@@ -49,9 +57,10 @@ internal class PhaseTracker {
 
     /** نتيجة بناء حقيقية: [stale] = فشل أقدم من آخر دفعة لنا (لا يخصّنا). */
     fun onBuild(passed: Boolean, failed: Boolean, noRun: Boolean, stale: Boolean = false) {
+        buildBroken = failed && !stale && !noRun
         when {
             noRun -> ciMissing = true
-            passed -> go(Phase.BUILD_OK)
+            passed -> { unverifiedPush = false; go(Phase.BUILD_OK) }
             failed && !stale -> go(Phase.BUILD_FAILED)
         }
     }
