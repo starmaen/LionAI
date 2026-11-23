@@ -1,0 +1,75 @@
+package com.lion.ai
+
+import com.lion.ai.agent.PhaseTracker
+import com.lion.ai.agent.PhaseTracker.Phase
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PhaseTrackerTest {
+    @Test fun fullCycleAdvancesInOrder() {
+        val t = PhaseTracker()
+        t.onTool("github_clone", true); assertEquals(Phase.CLONED, t.phase)
+        t.onTool("github_create_branch", true); assertEquals(Phase.BRANCHED, t.phase)
+        t.onTool("file_edit", true, localMutation = true); assertEquals(Phase.EDITING, t.phase)
+        t.onTool("code_doctor", true, verifyTool = true); assertEquals(Phase.VERIFIED, t.phase)
+        t.onTool("github_push_workspace", true); assertEquals(Phase.PUSHED, t.phase)
+        t.onBuild(passed = true, failed = false, noRun = false); assertEquals(Phase.BUILD_OK, t.phase)
+        t.onTool("github_create_pr", true)
+        t.onTool("github_merge_pr", true); assertEquals(Phase.MERGED, t.phase)
+    }
+
+    @Test fun mergeBlockedUntilBuildPasses() {
+        val t = PhaseTracker()
+        t.onTool("github_push_workspace", true)
+        assertNotNull(t.blockReason("github_merge_pr"))
+        t.onBuild(passed = false, failed = true, noRun = false)
+        assertNotNull(t.blockReason("github_merge_pr"))
+        t.onTool("github_push_workspace", true)
+        t.onBuild(passed = true, failed = false, noRun = false)
+        assertNull(t.blockReason("github_merge_pr"))
+    }
+
+    @Test fun repoWithoutCiIsNotBlocked() {
+        val t = PhaseTracker()
+        t.onTool("github_push_workspace", true)
+        t.onBuild(passed = false, failed = false, noRun = true)
+        assertNull(t.blockReason("github_merge_pr"))
+        assertEquals("", t.directive())
+    }
+
+    @Test fun staleFailureAndDryRunDoNotChangePhase() {
+        val t = PhaseTracker()
+        t.onTool("github_push_workspace", true, dryRun = true)
+        assertEquals(Phase.UNDERSTAND, t.phase)
+        t.onTool("github_push_workspace", true)
+        t.onBuild(passed = false, failed = true, noRun = false, stale = true)
+        assertEquals(Phase.PUSHED, t.phase)
+    }
+
+    @Test fun failedToolNeverAdvances() {
+        val t = PhaseTracker()
+        t.onTool("github_clone", false)
+        assertEquals(Phase.UNDERSTAND, t.phase)
+        assertTrue(!t.cloned)
+    }
+
+    @Test fun directiveFollowsActualState() {
+        val t = PhaseTracker()
+        t.onTool("file_edit", true, localMutation = true)
+        assertTrue(t.directive().contains("تحقّق"))
+        t.onTool("github_push_workspace", true)
+        assertTrue(t.directive().contains("github_wait_run"))
+        t.onBuild(passed = false, failed = true, noRun = false)
+        assertTrue(t.directive().contains("build_diagnose"))
+    }
+
+    @Test fun changeIsReportedOnce() {
+        val t = PhaseTracker()
+        t.onTool("github_clone", true)
+        assertEquals(Phase.CLONED, t.takeChange())
+        assertNull(t.takeChange())
+    }
+}
