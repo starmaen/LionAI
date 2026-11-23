@@ -301,6 +301,24 @@ internal suspend fun AiTools.aiRunGithub(
                 val zip = File(File(FileTools.root(ctx.context), "downloads"), "$repo.zip")
                 val file = GitHubClient.downloadRepoZip(token, owner, repo, args.optString("ref"), zip)
                 val target = args.optString("target").ifBlank { "repos/$owner/$repo" }
+                // الاستخراج فوق مجلد قديم يترك فيه ملفات حُذفت/نُقلت في المستودع (مثل ما بعد تقسيم الحزم)،
+                // فيراها الدفع «ملفات جديدة» (185 ملفاً) ويسبّب كلاسات مكررة. نُخلي المجلد أولاً بنسخة احتياطية.
+                var cleanNote = ""
+                if (args.optBoolean("clean", true)) {
+                    val dir = resolveWorkspace(ctx, target)
+                    val wsRoot = FileTools.root(ctx.context).canonicalFile
+                    if (dir != wsRoot && dir.isDirectory && (dir.list()?.isNotEmpty() == true)) {
+                        val backups = File(wsRoot, ".lion-backup").also { it.mkdirs() }
+                        backups.listFiles { f -> f.name.startsWith("clone-$repo-") }
+                            ?.sortedBy { it.name }?.dropLast(1)?.forEach { it.deleteRecursively() }
+                        val stamp = java.text.SimpleDateFormat("MMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
+                        val backup = File(backups, "clone-$repo-$stamp")
+                        val moved = dir.renameTo(backup) ||
+                            (runCatching { dir.copyRecursively(backup, overwrite = true) }.getOrDefault(false) && dir.deleteRecursively())
+                        if (moved) cleanNote = "\nℹ️ كان المجلد موجوداً: نُقلت نسخته السابقة إلى .lion-backup/${backup.name} " +
+                            "(إن كانت فيها تعديلات غير مدفوعة فانسخها منها)، والنسخة الجديدة نظيفة تطابق المستودع."
+                    }
+                }
                 val count = FileTools.extractZip(
                     ctx.context,
                     FileTools.relative(ctx.context, file),
@@ -308,7 +326,7 @@ internal suspend fun AiTools.aiRunGithub(
                     args.optBoolean("overwrite", true),
                     stripRoot = true
                 )
-                "✅ نُسخ $owner/$repo إلى $target ($count ملفاً)"
+                "✅ نُسخ $owner/$repo إلى $target ($count ملفاً)$cleanNote"
             }
             "github_commit_files" -> {
                 val (owner, repo) = repoOf(ctx, args)
@@ -410,7 +428,8 @@ internal suspend fun AiTools.aiRunGithub(
                     )
                 }
                 val dry = args.optBoolean("dry_run", false)
-                val prep = if (dry) BranchFlow.Prep(args.optString("branch"), "")
+                // التجربة تقارن بالفرع الذي سيُكتب عليه فعلاً (فرع العمل النشط) لا بالافتراضي، وإلا خرجت أرقامها مضللة.
+                val prep = if (dry) BranchFlow.Prep(args.optString("branch").ifBlank { BranchFlow.current(ctx.prefs, ctx, owner, repo) }, "")
                     else BranchFlow.prepare(ctx, token, owner, repo, args.optString("branch"))
                 val pushed = GitHubClient.commitWorkspace(
                     token, owner, repo,

@@ -1488,7 +1488,16 @@ object GitHubClient {
         val codeChanged = changed.count { (p, _) ->
             p.substringAfterLast('.', "").lowercase() in LARGE_PUSH_CODE_EXTS
         }
-        largePushGuard(brandNew, codeChanged, confirmLarge)?.let { throw IllegalArgumentException(it) }
+        largePushGuard(brandNew, codeChanged, confirmLarge)?.let { guard ->
+            val sample = changed.filter { it.first !in remote }.take(12).joinToString("\n") { "• " + it.first }
+            throw IllegalArgumentException(
+                guard + if (brandNew > 30 && sample.isNotBlank())
+                    "\nأمثلة على الملفات «الجديدة» (غير الموجودة في $targetBranch):\n$sample\n" +
+                        "السبب الأرجح: بقايا نسخة قديمة في المجلد (ملفات حُذفت أو نُقلت في المستودع). " +
+                        "الحل: أعد github_clone (ينظّف المجلد تلقائياً ويحفظ نسخة احتياطية) ثم أعد تطبيق تعديلك، ولا تمرّر confirm_large."
+                else ""
+            )
+        }
         if (changed.size + deleted.size > maxFiles.coerceIn(1, 500)) {
             throw IllegalArgumentException("عدد الملفات المتغيرة كبير جداً (${changed.size + deleted.size})")
         }
