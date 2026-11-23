@@ -3,7 +3,7 @@
 
 لماذا: أسماء الأدوات ومفاتيح الوسائط تُكتب في التطبيق مرة واحدة. أي تدريب على قائمة قديمة
 يعلّم النموذج استدعاءات لا يعرفها التطبيق (أو مفاتيح خاطئة) فتفشل الأدوات. هذا السكربت يقرأ
-`app/src/main/java/com/lion/ai/AiTools.kt` ويولّد:
+`app/src/main/java/com/lion/ai/tools/AiTools.kt` ويولّد:
 
   data/tools.json          قائمة الأسماء فقط (متوافقة مع eval_lion.py والنسخ القديمة)
   data/tools_catalog.json  الاسم + المجموعة + وسائط نموذجية + الوصف + هل هي أداة كتابة
@@ -20,7 +20,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
-AI_TOOLS = os.path.join(ROOT, "app", "src", "main", "java", "com", "lion", "ai", "AiTools.kt")
+AI_TOOLS = os.path.join(ROOT, "app", "src", "main", "java", "com", "lion", "ai", "tools", "AiTools.kt")
 
 # Def("name", ToolGroup.GROUP, \"""{"k":"v"}\"""", "وصف", [true])
 # الحقول الإضافية بعد الوصف قد تكون موضعية أو مسماة:
