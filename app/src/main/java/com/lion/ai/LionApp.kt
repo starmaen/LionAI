@@ -187,6 +187,9 @@ internal fun shouldForceExecution(chatMode: ChatMode, kind: TaskKind, hasWork: B
     // سؤال القدرة/الاستفسار («هل تستطيع تنفيذها؟ اجب بنعم») لا يُفرض عليه استدعاء أداة حتى مع مهمة
     // مفتوحة: جوابه كلمة، والإجبار يدفعه لتشغيل أدوات التطوير لسؤال استفساري. التنفيذ يأتي بأمر لاحق.
     if (prompt != null && UserIntent.classify(prompt.trim().lowercase()) == UserIntent.Kind.CAPABILITY) return false
+    // سؤال التعليل الموجّه للمزوّد نفسه («لماذا لم تستطع قراءة الملفات؟») يُجاب شرحاً مباشراً:
+    // لا إجبار على استدعاء أداة حتى مع مهمة/جلسة عمل مفتوحة، فلا يبدأ التنفيذ قبل أن يُجاب السؤال.
+    if (prompt != null && AgentGate.isSelfDirectedWhyQuestion(prompt.trim().lowercase())) return false
     if (kind == TaskKind.DEV || hasWork) return true
     if (chatMode != ChatMode.CODE) return false
     return prompt == null || ACTION_REQUEST.containsMatchIn(prompt.trim().lowercase()) ||

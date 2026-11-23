@@ -67,6 +67,31 @@ class AgentGateTest {
     }
 
     @Test
+    fun selfDirectedWhyQuestionsStayDirectEvenWithOpenWork() {
+        // الحالة الحقيقية من التطبيق: بعد تحميل نسخة جديدة سأل المستخدم
+        // «لماذا لم تستطع قراءة الملفات؟» فبدأ المزوّد القراءة والرفع بدل الجواب.
+        // سؤال التعليل الموجّه للمزوّد نفسه جوابه شرح من السياق: لا أدوات ولا إجبار
+        // على استدعاء أداة، حتى مع وجود مهمة/جلسة عمل مفتوحة (hasWork = true).
+        val cases = listOf(
+            "لماذا لم تستطع قراءة الملفات؟",
+            "لماذا لم تستطع قراءة الملفات",
+            "لماذا لم تقرأ الملفات المرفقة؟",
+            "لماذا بدأت بالقراءة والرفع بدل الجواب؟",
+            "لماذا رفعت التعديلات قبل أن تجيب؟",
+            "why didn't you read the files?"
+        )
+        for (c in cases) {
+            assertFalse("يجب أن يُجاب مباشرة بلا أدوات: $c", AgentGate.shouldUseAgent(c, true, ChatMode.CODE))
+            assertFalse("يجب ألا يُفرض استدعاء أداة: $c", shouldForceExecution(ChatMode.CODE, TaskKind.DEV, true, c))
+        }
+        // أمر تنفيذي صريح بعد السؤال يفتح الأدوات كالمعتاد.
+        assertTrue(AgentGate.shouldUseAgent("لماذا لم تستطع قراءة الملفات؟ اقرأ الملفات الآن", true, ChatMode.CODE))
+        // سؤال التعليل التقني عن الواقع يبقى قراءةً للواقع بالأدوات (سلوك مقفول عمداً).
+        assertTrue(AgentGate.shouldUseAgent("لماذا فشل البناء؟", false, ChatMode.CODE))
+        assertTrue(AgentGate.shouldUseAgent("لماذا يظهر exception في gradle؟", false, ChatMode.CODE))
+    }
+
+    @Test
     fun capabilityQuestionWithOpenWorkSessionStaysDirect() {
         // الحالة الحقيقية من التطبيق: تعديلات مقترحة ثم «هل تستطيع تنفيذها؟ اجب بنعم اولا» —
         // سؤال استفساري جوابه كلمة، فلا تُفتح أدوات التطوير ولا يُفرض استدعاء أداة
