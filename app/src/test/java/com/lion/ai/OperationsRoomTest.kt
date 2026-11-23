@@ -2,6 +2,13 @@ package com.lion.ai
 
 import org.junit.Assert.*
 import org.junit.Test
+import com.lion.ai.agent.ChatMode
+import com.lion.ai.agent.OperationsRoom
+import com.lion.ai.agent.OpsCandidate
+import com.lion.ai.agent.Route
+import com.lion.ai.agent.TaskKind
+import com.lion.ai.tools.ToolGroup
+import com.lion.ai.web.WebChatRuntime
 
 class OperationsRoomTest {
     private fun prefs() = FakePrefs().also {

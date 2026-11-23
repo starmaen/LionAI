@@ -8,6 +8,10 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import com.lion.ai.agent.NetworkFailure
+import com.lion.ai.agent.TaskRequestStore
+import com.lion.ai.connectors.GitHubClient
+import com.lion.ai.connectors.GitHubException
 
 class CiRecoveryTest {
     /** رد GitHub الحقيقي لملاحظات بناء فاشل: مصفوفة مباشرة، وفيها خطأ الترجمة بملفه وسطره وعموده. */

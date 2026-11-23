@@ -13,6 +13,15 @@ import org.junit.Assert.fail
 import org.junit.Test
 import java.net.ServerSocket
 import java.util.concurrent.CopyOnWriteArrayList
+import com.lion.ai.agent.AgentSession
+import com.lion.ai.agent.ChatMode
+import com.lion.ai.agent.LiveStream
+import com.lion.ai.agent.ToolAgent
+import com.lion.ai.data.CheckpointStore
+import com.lion.ai.providers.LlmClient
+import com.lion.ai.providers.LlmException
+import com.lion.ai.providers.callOpenAiTools
+import com.lion.ai.tools.ToolGroup
 
 /**
  * سيناريوهات حيّة بخادم HTTP حقيقي على الجهاز (بلا مفاتيح خارجية): الوكيل الحقيقي + مُحلّل SSE الحقيقي.

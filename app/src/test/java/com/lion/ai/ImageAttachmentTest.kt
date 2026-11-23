@@ -3,6 +3,7 @@ package com.lion.ai
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import com.lion.ai.data.ImageAttachment
 
 class ImageAttachmentTest {
     private fun img(n: String) = ImageAttachment(n, "image/png", "QUJD")

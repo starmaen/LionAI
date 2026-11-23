@@ -3,6 +3,8 @@ package com.lion.ai
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.providers.PROVIDERS
+import com.lion.ai.providers.ProviderRemoval
 
 class ProviderRemovalTest {
     @Test fun parseAndSerializeRoundTrip() {

@@ -3,6 +3,7 @@ package com.lion.ai
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import com.lion.ai.data.LibraryAudit
 
 class LibraryAuditTest {
 

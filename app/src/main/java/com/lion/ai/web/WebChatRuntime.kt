@@ -1,6 +1,14 @@
-package com.lion.ai
-
+package com.lion.ai.web
 import android.content.SharedPreferences
+import com.lion.ai.agent.Channel
+import com.lion.ai.agent.Route
+import com.lion.ai.agent.SmartRouter
+import com.lion.ai.providers.LlmClient
+import com.lion.ai.providers.PROVIDERS
+import com.lion.ai.providers.ProviderGroup
+import com.lion.ai.providers.ProviderInfo
+import com.lion.ai.providers.providerEnabled
+import com.lion.ai.providers.providerInfo
 
 /** Direct browser-session providers. Never route a web identity to an API backend. */
 object WebChatRuntime {

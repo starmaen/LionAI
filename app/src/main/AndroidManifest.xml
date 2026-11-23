@@ -72,7 +72,7 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|density|fontScale|uiMode" />
 
         <service
-            android:name=".WebSessionService"
+            android:name="com.lion.ai.web.WebSessionService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 

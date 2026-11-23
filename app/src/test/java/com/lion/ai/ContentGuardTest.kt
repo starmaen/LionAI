@@ -3,6 +3,7 @@ package com.lion.ai
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
+import com.lion.ai.core.ContentGuard
 
 class ContentGuardTest {
     private val big = "fun x() {}\n".repeat(400)

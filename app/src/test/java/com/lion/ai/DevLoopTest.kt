@@ -4,6 +4,16 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.agent.ChatMode
+import com.lion.ai.agent.ContextProfiles
+import com.lion.ai.agent.DevTask
+import com.lion.ai.agent.TaskKind
+import com.lion.ai.agent.ToolAgent
+import com.lion.ai.tools.AiTools
+import com.lion.ai.tools.ToolGroup
+import com.lion.ai.ui.LionApp
+import com.lion.ai.ui.shouldForceExecution
+import com.lion.ai.ui.shouldUseAgentForPrompt
 
 class DevLoopTest {
     @Test fun toolLoopIsNotCappedAtSixSteps() {

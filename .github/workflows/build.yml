@@ -137,8 +137,16 @@ jobs:
         python model/eval_lion.py data model/data/train.jsonl model/data/val.jsonl
 
     # تحليل ثابت يفشل على أي مخالفة جديدة (maxIssues: 0 في config/detekt/detekt.yml)
+    # 3 محاولات: تنزيلات Maven أحياناً تُخنق بـ 429 من Maven Central مهما كانت المرايا.
     - name: Static analysis (detekt)
-      run: ./gradlew detekt --stacktrace
+      run: |
+        status=1
+        for i in 1 2 3; do
+          ./gradlew detekt --stacktrace && status=0 && break
+          status=$?
+          echo "محاولة detekt $i فشلت — إعادة بعد 30 ثانية"; sleep 30
+        done
+        exit $status
 
     # يتأكد أن اختبارات الجهاز (androidTest) تُترجم دائماً؛ تشغيلها على محاكي في android-test.yml.
     - name: Compile androidTest sources

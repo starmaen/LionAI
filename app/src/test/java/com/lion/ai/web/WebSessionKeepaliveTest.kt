@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.web.WebSessionTransport
 
 class WebSessionKeepaliveTest {
     private class FakeHost(private val extendMs: Long, private val replyAfterMs: Long) : WebSessionTransport.Host {

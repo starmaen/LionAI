@@ -3,6 +3,7 @@ package com.lion.ai
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import com.lion.ai.tools.AiTools
 
 class NativeToolsTest {
 

@@ -1,5 +1,4 @@
-package com.lion.ai
-
+package com.lion.ai.web
 import java.net.URI
 
 /** Pure navigation state. A requested URL is not proof that its document has loaded. */

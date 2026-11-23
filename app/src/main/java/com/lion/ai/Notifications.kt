@@ -1,5 +1,4 @@
 package com.lion.ai
-
 import android.app.Notification
 import android.app.RemoteInput
 import android.content.ComponentName
@@ -17,6 +16,7 @@ import androidx.core.app.NotificationCompat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.lion.ai.data.SecurePrefs
 
 /** إعدادات والتحقق من صلاحية «الوصول إلى الإشعارات». */
 object NotificationAccess {

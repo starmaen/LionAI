@@ -5,6 +5,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.core.LionKnowledge
+import com.lion.ai.core.LionLearn
 
 class LionLearnTest {
     private val goodAnswer = "الكوروتين في كوتلن هو وحدة تنفيذ خفيفة تسمح بكتابة كود غير متزامن بشكل متسلسل، " +

@@ -8,6 +8,12 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.net.ServerSocket
 import java.util.concurrent.CopyOnWriteArrayList
+import com.lion.ai.agent.AgentSession
+import com.lion.ai.agent.ChatMode
+import com.lion.ai.agent.ToolAgent
+import com.lion.ai.data.CheckpointStore
+import com.lion.ai.providers.LlmClient
+import com.lion.ai.tools.ToolGroup
 
 /** Real ToolAgent + HTTP parsing + tool dispatch; synthetic backend, no external credentials. */
 class AgentContinuityIntegrationTest {

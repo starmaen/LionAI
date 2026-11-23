@@ -3,6 +3,8 @@ package com.lion.ai
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.agent.FindingsLedger
+import com.lion.ai.core.ContextDigest
 
 class ContextDigestTest {
     @Test

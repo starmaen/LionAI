@@ -6,6 +6,12 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.tools.BuildManifest
+import com.lion.ai.tools.ControlPlane
+import com.lion.ai.tools.ManifestFile
+import com.lion.ai.tools.ManifestTask
+import com.lion.ai.tools.ProjectSnapshot
+import com.lion.ai.tools.TestIntegrity
 
 class ControlPlaneTest {
 

@@ -4,6 +4,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.agent.WriteIntent
+import com.lion.ai.web.WebSessionTransport
+import com.lion.ai.web.intentFallbackUrl
+import com.lion.ai.web.isAppStoreUrl
 
 class WebBridgeFixesTest {
     @Test fun intentFallbackUrlIsFollowedOnlyWhenHttps() {

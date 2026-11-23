@@ -5,6 +5,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.agent.ToolCall
+import com.lion.ai.connectors.GitHubClient
+import com.lion.ai.core.PermissionReason
+import com.lion.ai.core.RiskPolicy
 
 /**
  * يقفل إصلاح 404 في github_push_workspace: تمرير مسار مساحة عمل مثل repos/owner/repo

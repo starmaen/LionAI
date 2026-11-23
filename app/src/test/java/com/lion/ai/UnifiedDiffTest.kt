@@ -3,6 +3,7 @@ package com.lion.ai
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import com.lion.ai.core.UnifiedDiff
 
 class UnifiedDiffTest {
     @Test

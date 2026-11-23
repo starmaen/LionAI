@@ -1,5 +1,4 @@
-package com.lion.ai
-
+package com.lion.ai.web
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.SharedPreferences
@@ -37,6 +36,9 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONTokener
 import org.json.JSONObject
+import com.lion.ai.agent.ActiveChat
+import com.lion.ai.providers.providerEnabled
+import com.lion.ai.providers.providerInfo
 
 /** Activity-owned browser sessions. No JavascriptInterface and no remote cookie/token forwarding. */
 internal class AndroidWebSessionHost(

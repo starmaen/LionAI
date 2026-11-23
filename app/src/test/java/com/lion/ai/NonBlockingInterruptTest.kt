@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.agent.AgentInterrupt
 
 class NonBlockingInterruptTest {
     private val chat = "chat-nb-1"

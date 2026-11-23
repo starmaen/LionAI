@@ -3,6 +3,12 @@ package com.lion.ai
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.agent.TaskContinuity
+import com.lion.ai.tools.BuildManifest
+import com.lion.ai.tools.ControlPlane
+import com.lion.ai.tools.ManifestFile
+import com.lion.ai.tools.ManifestPolicy
+import com.lion.ai.tools.ProjectSnapshot
 
 /**
  * تقفل إصلاح «البوابة تمنع كل بناء»: مشروع قائم بلا Manifest لا يُفشل البوابة أبداً،

@@ -1,5 +1,4 @@
-package com.lion.ai
-
+package com.lion.ai.web
 import android.view.View
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
@@ -17,6 +16,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
+import com.lion.ai.data.SecurePrefs
 
 /** One chat surface. Browser stays attached BEHIND it at full viewport size.
  * Only an explicit session-open action raises the browser above chat for login/manual use.

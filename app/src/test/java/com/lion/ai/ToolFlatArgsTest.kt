@@ -3,6 +3,8 @@ package com.lion.ai
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.agent.ToolCallCodec
+import com.lion.ai.tools.AiTools
 
 class ToolFlatArgsTest {
     @Test fun flatArgsAreRecovered() {

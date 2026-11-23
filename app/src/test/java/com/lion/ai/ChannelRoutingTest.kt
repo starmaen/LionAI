@@ -4,6 +4,18 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.agent.AnswerMode
+import com.lion.ai.agent.CentralBrain
+import com.lion.ai.agent.Channel
+import com.lion.ai.agent.ChatMode
+import com.lion.ai.agent.LastRoute
+import com.lion.ai.agent.Route
+import com.lion.ai.agent.RoutePolicy
+import com.lion.ai.agent.SmartRouter
+import com.lion.ai.agent.TaskKind
+import com.lion.ai.ui.HubCategory
+import com.lion.ai.ui.hubKindOf
+import com.lion.ai.web.WebGateway
 
 /**
  * اختبارات قنوات التنفيذ (مباشر / خادم خارجي / خادم محلي):

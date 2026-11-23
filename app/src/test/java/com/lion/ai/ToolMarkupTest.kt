@@ -4,6 +4,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.agent.ChatMode
+import com.lion.ai.agent.TaskContinuity
+import com.lion.ai.agent.ToolAgent
+import com.lion.ai.agent.ToolMarkup
+import com.lion.ai.agent.WriteIntent
+import com.lion.ai.ui.shouldUseAgentForPrompt
 
 class ToolMarkupTest {
     @Test fun stripsWellFormedMalformedAndUnclosedBlocks() {

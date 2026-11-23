@@ -1,5 +1,4 @@
-package com.lion.ai
-
+package com.lion.ai.web
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf

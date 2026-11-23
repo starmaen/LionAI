@@ -1,5 +1,4 @@
 package com.lion.ai
-
 import android.Manifest
 import android.app.AlarmManager
 import android.app.PendingIntent
@@ -127,6 +126,10 @@ import androidx.compose.material3.DropdownMenuItem
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.lion.ai.agent.PendingAction
+import com.lion.ai.ui.LionApp
+import com.lion.ai.web.WebSessionPanel
+import com.lion.ai.web.WebSource
 
 data class Message(
     val text: String,

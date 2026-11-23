@@ -2,6 +2,9 @@ package com.lion.ai
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import com.lion.ai.agent.AgentStep
+import com.lion.ai.agent.WorkVisualState
+import com.lion.ai.agent.buildWorkVisuals
 
 class WorkTimelineTest {
     @Test

@@ -4,6 +4,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.agent.NativeToolRoutes
+import com.lion.ai.agent.QuotaGuard
+import com.lion.ai.providers.LlmClient
+import com.lion.ai.providers.LlmException
 
 /** يقفل سياسة الرجوع للبروتوكول النصي: لا طلب مكرر عند حد/مفتاح/مهلة/سياق، ويبقى الرجوع عند رفض الأدوات. */
 class NativeFallbackPolicyTest {

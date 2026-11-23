@@ -1,5 +1,4 @@
-package com.lion.ai
-
+package com.lion.ai.web
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject

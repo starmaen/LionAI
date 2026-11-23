@@ -8,6 +8,10 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.agent.ToolCall
+import com.lion.ai.agent.ToolMarkup
+import com.lion.ai.tools.AiTools
+import com.lion.ai.web.WebToolBridge
 
 class ToolArgsAndDsmlTest {
 

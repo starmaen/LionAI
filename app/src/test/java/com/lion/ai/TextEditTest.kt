@@ -4,6 +4,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import com.lion.ai.agent.TaskContinuity
+import com.lion.ai.ui.TextEdit
 
 class TextEditTest {
     private val src = "function visible(n) {\n  if (!n) return false;\n  return true;\n}\nfunction other() {\n  return 1;\n}\n"

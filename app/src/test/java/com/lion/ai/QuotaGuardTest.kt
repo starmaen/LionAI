@@ -6,6 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import com.lion.ai.agent.QuotaGuard
 
 class QuotaGuardTest {
     private var now = 1_000_000L

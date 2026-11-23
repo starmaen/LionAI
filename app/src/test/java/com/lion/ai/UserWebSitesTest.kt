@@ -5,6 +5,13 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import com.lion.ai.data.UserWebSites
+import com.lion.ai.providers.PROVIDERS
+import com.lion.ai.providers.ProviderGroup
+import com.lion.ai.providers.ProviderRemoval
+import com.lion.ai.web.WebChatRuntime
+import com.lion.ai.web.WebSiteAdapters
+import com.lion.ai.web.supportsAppChat
 
 /**
  * إضافة صفحات الويب يدوياً بالرابط: التطبيع والمعرّفات والحذف والكشف التلقائي وربط الجسر.

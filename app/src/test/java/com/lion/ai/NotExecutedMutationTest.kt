@@ -4,6 +4,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.agent.TaskContinuity
+import com.lion.ai.tools.ToolResult
 
 class NotExecutedMutationTest {
     /** أداة رُفضت قبل التنفيذ (مثل code_run بوسائط خاطئة) لا تترك عملية «غير مؤكدة» تطلب التحقق لاحقاً. */

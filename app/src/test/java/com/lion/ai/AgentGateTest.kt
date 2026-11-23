@@ -3,6 +3,13 @@ package com.lion.ai
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.agent.AgentGate
+import com.lion.ai.agent.ChatMode
+import com.lion.ai.agent.IntentSense
+import com.lion.ai.agent.TaskKind
+import com.lion.ai.agent.ToolAgent
+import com.lion.ai.tools.ShellTools
+import com.lion.ai.ui.shouldForceExecution
 
 class AgentGateTest {
     @Test

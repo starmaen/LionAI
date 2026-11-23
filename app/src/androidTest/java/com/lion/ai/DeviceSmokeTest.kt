@@ -9,6 +9,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import com.lion.ai.agent.LiveStream
+import com.lion.ai.agent.ToolCall
+import com.lion.ai.tools.AiTools
 
 /** اختبارات على جهاز/محاكي حقيقي: org.json الفعلي من أندرويد، ومخزن الإشعارات SQLite، وتحقق وسائط الأدوات. */
 @RunWith(AndroidJUnit4::class)

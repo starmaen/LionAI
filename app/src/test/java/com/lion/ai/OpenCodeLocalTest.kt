@@ -3,6 +3,8 @@ package com.lion.ai
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import com.lion.ai.providers.OpenCodeLocal
+import com.lion.ai.providers.PROVIDERS
 
 class OpenCodeLocalTest {
     @Test fun `provider and model ids are separated only at first slash`() {

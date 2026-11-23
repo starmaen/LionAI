@@ -3,6 +3,11 @@ package com.lion.ai
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.data.ManifestStore
+import com.lion.ai.data.PipelinePhase
+import com.lion.ai.data.PipelineState
+import com.lion.ai.data.PipelineStore
+import com.lion.ai.tools.BuildManifest
 
 /** يقفل إصلاح «لا يوجد Manifest / لا يمكن تجاوز البوابة» في المشاريع القائمة. */
 class PipelineWriteGateTest {

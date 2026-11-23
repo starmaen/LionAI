@@ -5,6 +5,11 @@ import org.junit.After
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import com.lion.ai.providers.ChatTurn
+import com.lion.ai.providers.LlmClient
+import com.lion.ai.web.WebChatRuntime
+import com.lion.ai.web.WebGateway
+import com.lion.ai.web.WebSessionTransport
 
 /** Browser broker tests. DOM execution is covered separately by scripts/test-web-session.cjs. */
 class WebChatTransportTest {

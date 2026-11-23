@@ -6,6 +6,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.agent.ToolCall
+import com.lion.ai.tools.AiTools
+import com.lion.ai.tools.ToolGroup
 
 /** tools_schema: group الإلزامي لا يُسقط الاستدعاء بخطأ؛ والقيم الخاطئة الصريحة تبقى خطأً. */
 class ToolSchemaGroupTest {

@@ -4,6 +4,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.agent.TaskKind
+import com.lion.ai.web.WebGrounding
+import com.lion.ai.web.WebSource
 
 class WebGroundingTest {
 
