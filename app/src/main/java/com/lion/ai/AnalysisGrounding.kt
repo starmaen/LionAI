@@ -19,6 +19,22 @@ internal object AnalysisGrounding {
         CITATION.findAll(text).map { it.groupValues[1] + ":" + it.groupValues[2] }.distinct().toList()
 
     /**
+     * مراجع لملف قُرئ لكن سطرها خارج ما قُرئ منه أو خارج الملف كله ([coverage]: اسم الملف ← (آخر سطر قُرئ، الإجمالي)).
+     */
+    fun lineIssues(reply: String, coverage: Map<String, Pair<Int, Int>>): List<String> {
+        if (coverage.isEmpty()) return emptyList()
+        return citations(reply).mapNotNull { cite ->
+            val line = cite.substringAfterLast(':').toIntOrNull() ?: return@mapNotNull null
+            val (shown, total) = coverage[baseName(cite.substringBeforeLast(':'))] ?: return@mapNotNull null
+            when {
+                total > 0 && line > total -> "$cite (الملف فيه $total سطراً فقط)"
+                line > shown -> "$cite (المقروء حتى السطر $shown فقط)"
+                else -> null
+            }
+        }
+    }
+
+    /**
      * مراجع لملفات لم تُقرأ ([read])، ولا ظهر اسمها مع رقم سطر في [corpus] (نتائج بحث، أخطاء، أو كلام المستخدم).
      */
     fun ungrounded(reply: String, read: Collection<String>, corpus: String): List<String> {

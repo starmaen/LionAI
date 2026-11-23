@@ -775,13 +775,16 @@ object ToolAgent {
             if (!analysisRequest || answerOnly || groundingNudges >= 1 || System.currentTimeMillis() + 45_000 >= deadline) return null
             val corpus = historyBuffer.joinToString("\n") { it.content } + "\n" + userRequest + "\n" + contextText
             val unseen = AnalysisGrounding.ungrounded(reply, readFiles + writtenFiles, corpus)
-            if (unseen.isEmpty()) return null
+            val outside = AnalysisGrounding.lineIssues(reply, ledger.coverageByName())
+            if (unseen.isEmpty() && outside.isEmpty()) return null
             groundingNudges++
-            session?.recordNote("فحص الأدلة: ${unseen.size} مرجع لم يُقرأ")
+            session?.recordNote("فحص الأدلة: ${unseen.size} مرجع لم يُقرأ، ${outside.size} خارج المقروء")
             historyBuffer.add(ChatTurn("user", current))
             historyBuffer.add(ChatTurn("assistant", reply))
-            current = "⛔ في تحليلك مراجع لم أجد أنك قرأتَها في هذه المهمة: " + unseen.take(6).joinToString("، ") +
-                ". تحقق منها الآن بأداة قراءة (file_read بنطاق الأسطر أو github_read_file)، ثم صحّح أو احذف أي مرجع " +
+            current = "⛔ " +
+                (if (unseen.isNotEmpty()) "في تحليلك مراجع لم أجد أنك قرأتَها في هذه المهمة: " + unseen.take(6).joinToString("، ") + ". " else "") +
+                (if (outside.isNotEmpty()) "ومراجع أرقام أسطرها خارج ما قُرئ: " + outside.take(6).joinToString("، ") + ". " else "") +
+                "تحقق منها الآن بأداة قراءة (file_read بنطاق الأسطر أو github_read_file)، ثم صحّح أو احذف أي مرجع " +
                 "لا تؤكده الأداة، وأعد الإجابة النهائية."
             return Turn.Next(current)
         }
@@ -820,8 +823,7 @@ object ToolAgent {
                 val turn = historyBuffer[index]
                 if (!turn.content.startsWith(TOOL_RESULT_TURN_PREFIX)) continue
                 if (turn.content.length <= 400) continue
-                val head = turn.content.lineSequence().take(2).joinToString(" ").take(200)
-                val short = head + " … [مخرج قديم مضغوط توفيراً للسياق]"
+                val short = EvidenceDigest.compress(turn.content)
                 saved += turn.content.length - short.length
                 historyBuffer[index] = ChatTurn(turn.role, short)
             }
