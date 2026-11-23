@@ -1618,6 +1618,14 @@ object ToolAgent {
         return Turn.Next(current)
         }
 
+        /**
+         * رفض صريح من الخادم (GitHub 401/403/404/409/422): الطلب لم يُطبَّق، فالفشل حاسم لا «غير مؤكد».
+         * أما انقطاع الشبكة والمهلة و5xx فتبقى غير مؤكدة لأنها قد تكون نُفذت فعلاً. هذا يكسر حلقة
+         * «نتيجة محاولة سابقة غير مؤكدة» بعد كل 404.
+         */
+        private fun serverRejected(r: ToolResult): Boolean =
+            !r.ok && Regex("^\\s*(?:❌\\s*)?GitHub (401|403|404|409|422)\\b").containsMatchIn(r.output.take(60))
+
         private fun cloneMissing(call: ToolCall, path: String): Boolean {
             if (readOnly || !prefs.getBoolean("require_clone", true)) return false
             if (call.name !in LOCAL_FILE_MUTATIONS && call.name != "github_push_workspace") return false
@@ -1688,7 +1696,7 @@ object ToolAgent {
                     }
                     AiTools.execute(toolContext, call).also {
                         // رفض قبل التنفيذ (وسائط/إذن): لا أثر له، فلا يُسجَّل «غير مؤكد» ولا يُمنع تكراره بعد التصحيح.
-                        if (it.executed) memory.recordMutation(fingerprint, it.output, it.ok, call.name in LOCAL_FILE_MUTATIONS, path)
+                        if (it.executed) memory.recordMutation(fingerprint, it.output, it.ok, call.name in LOCAL_FILE_MUTATIONS || serverRejected(it), path)
                         else memory.discardMutation(fingerprint)
                     }
                 }

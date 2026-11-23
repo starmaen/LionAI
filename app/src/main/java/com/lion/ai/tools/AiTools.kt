@@ -1372,9 +1372,36 @@ object AiTools {
         return result
     }
 
+    private val LOCAL_COPY_SUFFIX = Regex("(-clone|-clean)$", RegexOption.IGNORE_CASE)
+    private val aliasCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+    /**
+     * اسم مجلد النسخة المحلية (مثل LionAI-clone أو LionAI-clean) ليس مستودعاً على GitHub. إن وصلت أداة github_*
+     * بهذا الاسم ولم يوجد مستودع بهذا الاسم فعلاً، نستخدم المستودع الأصلي بدل فشل 404 يحيّر النموذج.
+     */
+    internal fun resolveLocalCopyAlias(ctx: ToolContext, owner: String, repo: String): Pair<String, String> {
+        if (!LOCAL_COPY_SUFFIX.containsMatchIn(repo)) return owner to repo
+        val base = repo.replace(LOCAL_COPY_SUFFIX, "")
+        if (base.isBlank()) return owner to repo
+        val token = token(ctx.prefs)
+        val key = "$owner/$repo".lowercase()
+        val exists = aliasCache.getOrPut(key) { runCatching { GitHubClient.repoExists(token, owner, repo) }.getOrDefault(true) }
+        return if (exists) owner to repo else owner to base
+    }
+
+    /** يحذف بادئة مجلد مساحة العمل (repos/owner/name[-clone]/) من مسار ملف يُرسل إلى GitHub: المسار داخل المستودع نسبي لجذره. */
+    internal fun remoteFilePath(path: String): String {
+        val clean = path.trim().replace('\\', '/').removePrefix("./").removePrefix("/")
+        val m = Regex("^repos/[^/]+/[^/]+/(.+)$").find(clean) ?: return clean
+        return m.groupValues[1]
+    }
+
     internal fun repoOf(ctx: ToolContext, args: JSONObject): Pair<String, String> {
         val full = args.optString("repo").trim()
-        if (full.contains("/")) return GitHubClient.parseFullName(full)
+        if (full.contains("/")) {
+            val parsed = GitHubClient.parseFullName(full)
+            return resolveLocalCopyAlias(ctx, parsed.first, parsed.second)
+        }
         val fallback = (ctx.prefs.getString("github_default_repo", "") ?: "").trim()
         val owner = args.optString("owner").trim().ifBlank { fallback.substringBefore('/', "") }
         val repo = full.ifBlank { fallback.substringAfter('/', "") }

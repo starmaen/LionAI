@@ -897,13 +897,52 @@ object GitHubClient {
         target: File
     ): File {
         val branch = ref.ifBlank { getRepo(token, owner, repo).defaultBranch }
-        return downloadTo(
-            "/repos/${encode(owner)}/${encode(repo)}/zipball/${encode(branch)}",
-            token,
-            target,
-            200L * 1024 * 1024
+        // تنزيل GET آمن للتكرار: انقطاع الشبكة في منتصف الملف («Software caused connection abort») لا يعني
+        // فشل المهمة. نعيد من الصفر مع تأخير متصاعد، ونحذف الملف الناقص قبل كل محاولة.
+        val delays = longArrayOf(1_500L, 3_000L, 6_000L)
+        var last: Throwable? = null
+        for (attempt in 0..delays.size) {
+            try {
+                target.delete()
+                return downloadTo(
+                    "/repos/${encode(owner)}/${encode(repo)}/zipball/${encode(branch)}",
+                    token,
+                    target,
+                    200L * 1024 * 1024
+                )
+            } catch (e: GitHubException) {
+                if (e.status in 400..499 && e.status != 408 && e.status != 429) throw e
+                last = e
+            } catch (e: java.io.IOException) {
+                last = e
+            }
+            target.delete()
+            if (attempt < delays.size) Thread.sleep(delays[attempt])
+        }
+        throw IllegalStateException(
+            "انقطع تنزيل $owner/$repo بعد ${delays.size + 1} محاولات (${last?.message.orEmpty().take(90)}). " +
+                "المشكلة في الشبكة لا في المستودع: لا تعدّل شيئاً الآن؛ أعد github_clone مرة واحدة بعد قليل، " +
+                "وإن تكرر فاقرأ الملفات المطلوبة فقط بـ github_read_file / github_list_tree دون استنساخ كامل."
         )
     }
+
+    /** هل الفرع موجود؟ 404 = غير موجود؛ أي خطأ آخر يُرمى كما هو ولا يُفسَّر خطأً على أنه «موجود». */
+    fun branchExists(token: String, owner: String, repo: String, branch: String): Boolean =
+        try {
+            request("/repos/${encode(owner)}/${encode(repo)}/git/ref/heads/${encode(branch)}", token)
+            true
+        } catch (e: GitHubException) {
+            if (e.status == 404) false else throw e
+        }
+
+    /** هل المستودع موجود؟ تُستعمل لتمييز اسم مجلد محلي («repo-clone») عن مستودع حقيقي. */
+    fun repoExists(token: String, owner: String, repo: String): Boolean =
+        try {
+            request("/repos/${encode(owner)}/${encode(repo)}", token)
+            true
+        } catch (e: GitHubException) {
+            if (e.status == 404) false else throw e
+        }
 
     private fun safeRepoPath(path: String): String {
         val clean = path.trim().removePrefix("/")
