@@ -60,10 +60,10 @@ android {
         release {
             signingConfig = if (hasReleaseCredentials) signingConfigs.getByName("lion")
                             else signingConfigs.getByName("debug")
-            // R8 مفعّل: يقلص المكتبات غير المستخدمة ويشوش الهندسة العكسية.
-            // كود التطبيق يبقى كاملاً عبر -keep في proguard-rules.pro (الأدوات الحساسة
-            // بالتسمية والسلاسل لا تُكتم بدون تحليل كامل أولاً).
-            isMinifyEnabled = true
+            // R8 معطّل عمداً: تفعيله في PR #111 قلّص الـ APK من 40MB إلى 27MB وكسر تشغيل التطبيق، لأن المكتبات
+            // التي تعمل بالانعكاس/JNI (Compose، ONNX/ML، pdfbox، WebView، المكتبات الأصلية) بلا قواعد -keep كاملة.
+            // لا يُعاد تفعيله إلا بعد جرد قواعد كل مكتبة واختبار تشغيل فعلي على جهاز.
+            isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
         debug {
