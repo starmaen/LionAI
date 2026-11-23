@@ -20,6 +20,12 @@ class UserIntentTest {
         assertEquals(UserIntent.Kind.REQUEST, UserIntent.classify("ممكن تعدل app/src/Main.kt"))
     }
 
+    @Test fun selfDirectedAbilityQuestionIsCapability() {
+        assertEquals(UserIntent.Kind.CAPABILITY, UserIntent.classify("هل انت قادر على قراءة الملفات"))
+        assertEquals(UserIntent.Kind.CAPABILITY, UserIntent.classify("انت قادر على رفع الملفات"))
+        assertEquals(UserIntent.Kind.REQUEST, UserIntent.classify("هل انت قادر على اصلاح هذا الخطا"))
+    }
+
     @Test fun knowledgeQuestionsAndCommandsAreSeparated() {
         assertEquals(UserIntent.Kind.QUESTION, UserIntent.classify("ما هي عاصمة فرنسا"))
         assertEquals(UserIntent.Kind.QUESTION, UserIntent.classify("اشرح لي الفرق بين TCP وUDP"))

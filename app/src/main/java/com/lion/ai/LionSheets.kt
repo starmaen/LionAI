@@ -51,10 +51,35 @@ private fun platformKey(info: ProviderInfo): String =
 private fun platformName(key: String, members: List<ProviderInfo>): String =
     if (key == "opencode") "OpenCode" else members.first().label
 
-/** لون ثابت لكل منصة مشتق من اسمها، فتأخذ أي منصة مضافة لوناً مميزاً دون إعداد. */
-private fun platformColor(key: String): Color {
-    val hue = ((key.hashCode() % 360) + 360) % 360
-    return Color.hsv(hue.toFloat(), 0.55f, 1f)
+/** أقسام القائمة: لون واحد هادئ لكل تصنيف بدل لون عشوائي لكل منصة. */
+private enum class PickerSection(val icon: String, val title: String, val color: Color) {
+    LION("🦁", "Lion Chat", Color(0xFFFF8A3D)),
+    API("🔑", "مزودات API", Color(0xFF6FA8DC)),
+    WEB("🌐", "دردشات الويب", Color(0xFF7FBF8E)),
+    MEDIA("🎨", "الوسائط", Color(0xFFB39DDB))
+}
+
+private fun sectionOf(members: List<ProviderInfo>): PickerSection = when (members.first().group) {
+    ProviderGroup.LION -> PickerSection.LION
+    ProviderGroup.WEB -> PickerSection.WEB
+    ProviderGroup.MEDIA -> PickerSection.MEDIA
+    ProviderGroup.API -> PickerSection.API
+}
+
+@Composable
+private fun PickerSectionHeader(section: PickerSection, count: Int) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("${section.icon} ${section.title}", color = section.color, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.width(8.dp))
+        Text("$count", color = Color(0xFF7A7A7A), fontSize = 11.sp)
+        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.weight(1f).height(1.dp).background(section.color.copy(alpha = 0.25f)))
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -185,8 +210,15 @@ internal fun ModelPickerSheet(
                     )
                 }
             }
-            families.forEach { (key, members) ->
-                val color = platformColor(key)
+            val ordered = families.entries.sortedBy { sectionOf(it.value).ordinal }
+            var lastSection: PickerSection? = null
+            ordered.forEach { (key, members) ->
+                val section = sectionOf(members)
+                if (section != lastSection) {
+                    lastSection = section
+                    PickerSectionHeader(section, ordered.count { sectionOf(it.value) == section })
+                }
+                val color = section.color
                 val open = key in expanded
                 val selectedHere = !autoRoute && members.any { it.id == selectedProvider }
                 val rowsCount = members.sumOf { info ->
@@ -219,7 +251,7 @@ internal fun ModelPickerSheet(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 platformName(key, members),
-                                color = color,
+                                color = Color(0xFFEDEDED),
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,

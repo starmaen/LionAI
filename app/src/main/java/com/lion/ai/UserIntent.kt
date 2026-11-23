@@ -20,7 +20,8 @@ object UserIntent {
     private val SPECIFIC_TARGET = Regex(
         "[\\w-]+/[\\w./-]+|" +
             "[\\w-]+\\.(?:kt|kts|java|py|js|ts|tsx|json|xml|ya?ml|md|gradle|sh|zip|pdf|txt|apk)\\b|" +
-            "github\\.com|https?://"
+            "github\\.com|https?://|" +
+            "(?:^|\\s)(?:هذا|هذه|هذي|ذلك|تلك)(?:\\s|$)"
     )
 
     fun classify(text: String): Kind {
