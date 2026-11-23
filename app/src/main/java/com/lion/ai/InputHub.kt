@@ -40,6 +40,8 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -74,6 +76,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -944,50 +947,86 @@ internal fun LionComposer(
                                 Icon(Icons.Filled.Mic, null, tint = Color(0xFFCFCCC6), modifier = Modifier.size(20.dp))
                             }
                             Spacer(Modifier.weight(1f))
-                            Surface(
-                                color = Color(0xFF262624),
-                                shape = RoundedCornerShape(50),
-                                modifier = Modifier.clickable(onClick = onChooseModel)
+                            ChatOptionsBubble(mode, autoRoute, onOpenMode, onToggleAuto, onOpenSettings)
+                            Spacer(Modifier.width(2.dp))
+                            IconButton(
+                                onClick = onChooseModel,
+                                modifier = Modifier.size(34.dp).semantics { contentDescription = "اختيار المزود" }
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        providerLabel,
-                                        color = Color(0xFFE3E0DA),
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.widthIn(max = 90.dp)
-                                    )
-                                    if (providerModel.isNotBlank()) {
-                                        Text(
-                                            " · " + providerModel,
-                                            color = Color(0xFF8E8B85),
-                                            fontSize = 12.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.widthIn(max = 100.dp)
-                                        )
-                                    }
-                                    Icon(
-                                        Icons.Filled.ArrowDropDown,
-                                        "اختيار المزود",
-                                        tint = Color(0xFF8E8B85),
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
+                                Icon(Icons.Filled.ArrowDropDown, null, tint = Color(0xFF8E8B85), modifier = Modifier.size(24.dp))
                             }
-                            Spacer(Modifier.width(8.dp))
+                            Spacer(Modifier.width(4.dp))
                             SoftCircleButton(onClick = onAttachFile, description = "إرفاق صورة أو ملف") {
                                 Icon(Icons.Filled.Add, null, tint = Color(0xFFCFCCC6), modifier = Modifier.size(22.dp))
                             }
                         }
                     }
                 }
+                val providerLine = buildString {
+                    if (autoRoute) append("تلقائي · ")
+                    append(providerLabel)
+                    if (providerModel.isNotBlank()) append(" · ").append(providerModel)
+                    if (channelSummary.isNotBlank()) append("   ").append(channelSummary)
+                }
+                Text(
+                    providerLine,
+                    color = Color(0xFF8E8B85).copy(alpha = 0.85f),
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Light,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onChooseModel)
+                        .padding(horizontal = 18.dp, vertical = 3.dp)
+                )
             }
+        }
+    }
+}
+
+/** فقاعة دردشة شفافة بحدّ ناعم: تفتح قائمة (الوضع، تلقائي/يدوي، الإعدادات). */
+@Composable
+private fun ChatOptionsBubble(
+    mode: ChatMode,
+    autoRoute: Boolean,
+    onOpenMode: () -> Unit,
+    onToggleAuto: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    var open by remember { mutableStateOf(false) }
+    val tint = Color(mode.color)
+    val bubble = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomEnd = 18.dp, bottomStart = 5.dp)
+    Box {
+        Surface(
+            color = Color.Transparent,
+            shape = bubble,
+            modifier = Modifier
+                .height(36.dp)
+                .border(1.dp, tint.copy(alpha = 0.45f), bubble)
+                .clickable { open = true }
+                .semantics { contentDescription = "خيارات المحادثة" }
+        ) {
+            Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(mode.icon, fontSize = 14.sp)
+                Spacer(Modifier.width(6.dp))
+                Text(mode.short, color = tint.copy(alpha = 0.92f), fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+            }
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.background(Color(0xFF1E1E1E))) {
+            DropdownMenuItem(
+                text = { Text("${mode.icon} الوضع: ${mode.label} — تغيير", color = Color.White, fontSize = 13.sp) },
+                onClick = { open = false; onOpenMode() }
+            )
+            DropdownMenuItem(
+                text = { Text(if (autoRoute) "✋ التحويل إلى الاختيار اليدوي" else "🤖 التحويل إلى التلقائي", color = Color.White, fontSize = 13.sp) },
+                onClick = { open = false; onToggleAuto() }
+            )
+            DropdownMenuItem(
+                text = { Text("⚙️ إعدادات المحادثة", color = Color.White, fontSize = 13.sp) },
+                onClick = { open = false; onOpenSettings() }
+            )
         }
     }
 }

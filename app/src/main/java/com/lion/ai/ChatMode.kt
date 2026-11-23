@@ -246,7 +246,7 @@ object ModeGuard {
     )
     private val CODE_TARGET = Regex(
         "(تطبيق|موقع|مشروع|كود|سكربت|دالة|دوال|كلاس|واجهة|شاشة|ملف|مستودع|ريبو|" +
-            "apk|android|kotlin|java|python|javascript|typescript|react|flutter|gradle|github|" +
+            "apk|android|kotlin|java|python|javascript|typescript|react|flutter|gradle|github|غيت ?هاب|جيت ?هاب|" +
             "\\.kt\\b|\\.java\\b|\\.py\\b|\\.js\\b|\\.ts\\b|\\.tsx\\b|```)"
     )
 
@@ -279,7 +279,7 @@ object DevTask {
         RegexOption.IGNORE_CASE
     )
     private val TOPIC = Regex(
-        """(وحدة|وحده|ميزة|ميزه|تطبيق|مشروع|كود|سكربت|سكريبت|برنامج|مكتبة|إضافة|اضافة|بوت|ماجيسك|magisk|module|feature|app|apk|script|code|plugin|library|gradle|kotlin|python|\.kt|\.py|\.js|api|واجهة|دالة|class|function|github|مستودع|ريبو)""",
+        """(وحدة|وحده|ميزة|ميزه|تطبيق|مشروع|كود|سكربت|سكريبت|برنامج|مكتبة|إضافة|اضافة|بوت|ماجيسك|magisk|module|feature|app|apk|script|code|plugin|library|gradle|kotlin|python|\.kt|\.py|\.js|api|واجهة|دالة|class|function|github|غيت\s?هاب|جيت\s?هاب|غيت\s?هب|جيت\s?هب|مستودع|ريبو)""",
         RegexOption.IGNORE_CASE
     )
     fun matches(text: String): Boolean = text.length > 3 && VERB.containsMatchIn(text) && TOPIC.containsMatchIn(text)

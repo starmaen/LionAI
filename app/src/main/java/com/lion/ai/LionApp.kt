@@ -174,7 +174,7 @@ private val PROJECT_REFERENCE = Regex(
 
 /** إشارات صريحة إلى مستودع أو ملف مشروع في الدردشة العامة (أضيق من PROJECT_REFERENCE كي لا تُفتح الأدوات للكلام العادي). */
 private val GENERAL_REPO_REFERENCE = Regex(
-    "(مستودع|ريبو|repo\\b|repository|github|readme|" +
+    "(مستودع|ريبو|repo\\b|repository|github|غيت\\s?هاب|جيت\\s?هاب|readme|" +
         "\\.(?:kt|kts|java|py|js|ts|tsx|json|xml|ya?ml|md|gradle|sh)\\b)"
 )
 
@@ -1748,7 +1748,7 @@ fun LionApp() {
             }
             // LION-APP-1: ما بُثّ من الصفحة قبل انقطاع الرد يُحفظ في المحادثة بدل أن يختفي مع رسالة الخطأ.
             val streamedPartial = livePartial[chatId].orEmpty().trim()
-            if (!agentRequested && streamedPartial.length > 80 && LlmClient.isErrorReply(reply)) {
+            if (!agentRequested && streamedPartial.length > 80 && !sawFalseClaim && LlmClient.isErrorReply(reply)) {
                 reply = streamedPartial + "\n\n— انقطع الرد قبل اكتماله: " +
                     reply.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().removePrefix("⚠️").trim().take(160)
             }
