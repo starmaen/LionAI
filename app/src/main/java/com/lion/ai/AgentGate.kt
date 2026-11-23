@@ -1,0 +1,122 @@
+package com.lion.ai
+
+/**
+ * بوابة قرار الأدوات: الجواب المباشر هو الأصل.
+ * تُفتح دورة الأدوات فقط لعمل فعلي على ملف/مشروع/مستودع أو لأمر تنفيذي صريح،
+ * فلا تُستدعى الأدوات لسؤال تافه أو مجاملة أو كلام عادي يحتوي كلمة مثل «بناء» أو «سجل».
+ */
+internal object AgentGate {
+    private const val P = "(?<![\\p{L}])(?:و|ف)?"
+
+    /** ملف بامتداد، أو مسار مشروع معروف، أو مسار فيه اسم ملف. */
+    private val FILE_TARGET = Regex(
+        "[\\w-]+\\.(?:kt|kts|java|py|js|ts|tsx|json|xml|ya?ml|md|gradle|sh|zip|apk|txt|pdf)\\b|" +
+            "(?:^|[\\s(])(?:app|src|docs|scripts|model|\\.github|gradle)/[\\w./-]+|" +
+            "[\\w-]+/[\\w-]+\\.\\w{1,5}\\b"
+    )
+
+    /** مستودع أو مشروع المستخدم نفسه (لا كلمة «ملف» أو «كود» وحدها). */
+    private val REPO_TARGET = Regex(
+        "github\\.com|مستودع|ريبو|repo\\b|repository|readme|" +
+            "(?<![\\p{L}])(?:المشروع|مشروعي|مشروعنا|الملفات|المجلد|workflow)(?![\\p{L}])"
+    )
+
+    private val FAILURE = Regex("(?:فشل|فشلت|خطأ|خطا|أخطاء|اخطاء|error|failed|failure|crash|exception|stack\\s?trace)")
+    private val BUILD_CONTEXT = Regex("(?:بناء|build|workflow|gradle|compile|apk|اختبار|test|logs?|لوج|سجل)")
+
+    /** أفعال تنفيذية لا تحتاج هدفاً صريحاً في «المطوّر». */
+    private val STRONG_ACTION = Regex(
+        P + "(?:عدّل|عدل|أصلح|اصلح|أضف|اضف|ضيف|بدّل|بدل|غيّر|حدّث|حدث|صحّح|صحح|فعّل|فعل|عطّل|عطل|أزل|ازل|امسح|رتّب|رتب|حسّن|حسن|نفّذ|نفذ|شغّل|شغل|ثبّت|ثبت|احذف|أنشئ|انشئ|ابنِ|ابني|ادفع|اضغط|compress|extract|commit|push|build|install|execute)(?![\\p{L}])"
+    )
+
+    /** أفعال عامة تحتاج هدفاً (ملف/مستودع) كي لا تُفتح الأدوات لـ«اقرأ لي قصة». */
+    private val TARGETED_ACTION = Regex(
+        P + "(?:اقرأ|افحص|حلل|راجع|انسخ|انقل|احفظ|ارفع|اكتب|read|write|check|analyze)(?![\\p{L}])"
+    )
+
+    /** مادة نصية عادية: تعديل/كتابة نص لا ملف. */
+    private val TEXT_OBJECT = Regex(
+        "(?:الجملة|الفقرة|النص|الرسالة|الايميل|الإيميل|المقال|القصة|الترجمة|قصيدة|قصة|مقال|رسالة|إيميل|ايميل|تغريدة|منشور)"
+    )
+
+    private val GENERAL_REPO = Regex(
+        "(?:مستودع|ريبو|repo\\b|repository|github|readme|" +
+            "\\.(?:kt|kts|java|py|js|ts|tsx|json|xml|ya?ml|md|gradle|sh)\\b)"
+    )
+
+    /** مصطلحات برمجية صريحة: السؤال التقني في «المطوّر» يقرأ الواقع بالأدوات بدل جواب مباشر من الذاكرة. */
+    private val TECH_QUESTION = Regex(
+        "(?<![\\p{L}])(?:kotlin|java|python|gradle|android|compose|coroutines?|git|github|docker|api|sql|json|regex|" +
+            "exception|stack\\s?trace|bug|crash|manifest|apk|npm|linux|bash|كوتلن|جافا|بايثون|برمجة|برمجي|كود|الكود|دالة|" +
+            "اندرويد|أندرويد|كراش)(?![\\p{L}])"
+    )
+
+    /**
+     * أفعال عمل عامة (على النص المطبَّع: أ/إ→ا، ة→ه، بلا تشكيل). في «المطوّر» تفتح الأدوات
+     * حتى بلا ملف أو مستودع صريح («افحص الأدوات»، «اختبر البوابة»، «ابدء الاصلاح»)،
+     * فلا يضطر المستخدم لتكرار الطلب حتى تصيب صياغته قاعدة. تشمل الأخطاء الإملائية الشائعة.
+     */
+    private val WORK_VERB = Regex(
+        "(?<![\\p{L}])(?:و|ف)?(?:ابد[اءئ]|افحص|اختبر|جرب|تاكد|تحقق|دقق|راجع|شوف|شاهد|حلل|حسن|طور|اصلح|عدل|" +
+            "نفذ|انفذ|شغل|ثبت|طبق|كمل|اكمل|تابع|استمر|ابحث|اعرض|ادرس|اكتشف|رتب|نظف|صحح|اضف|ضيف|ابن|ابني|اعمل|سوي)" +
+            "(?![\\p{L}])"
+    )
+
+    /** هل الرسالة (في «المطوّر») أمر عمل يستوجب الأدوات؟ نص عادي («عدل الفقرة») يبقى مباشراً. */
+    fun isWorkCommand(text: String, chatMode: ChatMode): Boolean {
+        if (chatMode != ChatMode.CODE) return false
+        val n = TextNorm.forMatch(text)
+        if (!WORK_VERB.containsMatchIn(n)) return false
+        // TEXT_OBJECT/DevTask مكتوبتان بالإملاء الأصلي (ة/أ)، فتُفحصان على النص الخام لا المطبَّع.
+        val raw = text.trim().lowercase()
+        return !(TEXT_OBJECT.containsMatchIn(raw) && !hasTarget(raw) && !DevTask.matches(raw))
+    }
+
+    fun hasTarget(text: String): Boolean =
+        FILE_TARGET.containsMatchIn(text) || REPO_TARGET.containsMatchIn(text) || text.contains("github.com/")
+
+    /** إشارة إلى مشروع/خطأ فعلي تستوجب قراءة الواقع (أضيق من القديم: بلا كلمات عامة مفردة). */
+    fun projectReference(text: String, mode: ChatMode): Boolean {
+        if (text.contains("github.com/")) return true
+        return when (mode) {
+            ChatMode.CODE -> hasTarget(text) ||
+                (FAILURE.containsMatchIn(text) && BUILD_CONTEXT.containsMatchIn(text)) ||
+                Regex("(?:stack\\s?trace|gradle|commit)").containsMatchIn(text)
+            ChatMode.GENERAL -> GENERAL_REPO.containsMatchIn(text)
+        }
+    }
+
+    fun isTrivial(prompt: String): Boolean {
+        val t = prompt.trim()
+        if (t.length < 2) return true
+        return QuickReply.forText(t) != null || (t.length <= 40 && SmartRouter.isSmallTalk(t) && !hasTarget(t.lowercase()))
+    }
+
+    fun shouldUseAgent(prompt: String, hasWork: Boolean, chatMode: ChatMode): Boolean {
+        val text = prompt.trim().lowercase()
+        if (text.isBlank()) return false
+        // المجاملة تُجاب مباشرة حتى لو كانت هناك جلسة عمل مفتوحة.
+        if (isTrivial(text) && !WriteIntent.isContinuation(prompt)) return false
+        if (hasWork) return true
+        val projectRef = projectReference(text, chatMode)
+        // سؤال/قدرة: جواب مباشر، إلا سؤالاً عن مشروع أو خطأ فعلي.
+        val intent = UserIntent.classify(text)
+        if (intent != UserIntent.Kind.REQUEST) {
+            // سؤال تقني في «المطوّر» لا يُجاب من الذاكرة وحدها: تُفتح الأدوات (الوكيل يقرر أيها يلزم).
+            // أسئلة القدرة («هل تستطيع…؟») والأسئلة غير التقنية تبقى مباشرة.
+            return projectRef ||
+                (chatMode == ChatMode.CODE && intent == UserIntent.Kind.QUESTION && TECH_QUESTION.containsMatchIn(text)) ||
+                // فهم ضمني: شكوى/سؤال تقدم/إشارة لشيء من المشروع بلا أمر صريح.
+                IntentSense.impliesProjectWork(text, chatMode, TEXT_OBJECT.containsMatchIn(text) && !hasTarget(text))
+        }
+        val target = hasTarget(text)
+        // «عدّل الفقرة» / «اكتب رسالة»: نص عادي لا أدوات.
+        if (TEXT_OBJECT.containsMatchIn(text) && !target && !DevTask.matches(text)) return false
+        return (STRONG_ACTION.containsMatchIn(text) && (target || chatMode == ChatMode.CODE)) ||
+            (TARGETED_ACTION.containsMatchIn(text) && target) ||
+            WriteIntent.isDirectCommand(text) && (target || chatMode == ChatMode.CODE) ||
+            DevTask.matches(text) || projectRef || isWorkCommand(text, chatMode) ||
+            (chatMode == ChatMode.CODE && TECH_QUESTION.containsMatchIn(text)) ||
+            IntentSense.impliesProjectWork(text, chatMode, false)
+    }
+}

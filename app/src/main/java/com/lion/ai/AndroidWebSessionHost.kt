@@ -1,0 +1,964 @@
+package com.lion.ai
+
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.content.SharedPreferences
+import android.net.Uri
+import android.webkit.ValueCallback
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
+import android.graphics.Bitmap
+import android.net.http.SslError
+import android.webkit.SslErrorHandler
+import android.webkit.WebResourceError
+import android.webkit.WebResourceResponse
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewTreeObserver
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.activity.ComponentActivity
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
+import org.json.JSONTokener
+import org.json.JSONObject
+
+/** Activity-owned browser sessions. No JavascriptInterface and no remote cookie/token forwarding. */
+internal class AndroidWebSessionHost(
+    private val activity: ComponentActivity,
+    private val container: FrameLayout,
+    private val prefs: SharedPreferences,
+    private val display: (Boolean, String) -> Unit
+) : WebSessionTransport.Host {
+    private val main = Handler(Looper.getMainLooper())
+    private val pool = linkedMapOf<String, WebView>()
+    private val chatIds = mutableMapOf<String, String>()
+    private val loads = mutableMapOf<WebView, WebPageLoad>()
+    private var displayedProvider: String? = null
+    private val script = activity.assets.open("web-session.js").bufferedReader().use { it.readText() }
+    private var pending: Pending? = null
+    private var destroyed = false
+    private var chooserCallback: ValueCallback<Array<Uri>>? = null
+    private val chooserKey = "lion_web_files_" + System.identityHashCode(this)
+    private val chooserLauncher: ActivityResultLauncher<Intent>? = runCatching {
+        activity.activityResultRegistry.register(chooserKey, ActivityResultContracts.StartActivityForResult()) { res ->
+            val cb = chooserCallback
+            chooserCallback = null
+            cb?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(res.resultCode, res.data))
+        }
+    }.getOrNull()
+
+    /** بناء السكربت في مكان واحد. النص (prompt) يُستبدل آخراً كي لا تُحقن علامات استبدال من داخله. */
+    private fun render(adapter: WebSiteAdapter, token: String, action: String, prompt: String = "", files: String = "[]"): String =
+        script.replace("__LION_CONFIG__", adapter.json().toString())
+            .replace("__LION_TOKEN__", JSONObject.quote(token))
+            .replace("__LION_ACTION__", JSONObject.quote(action))
+            .replace("__LION_INTERACTIVE__", if (interactive) "true" else "false")
+            .replace("__LION_FILES__", files)
+            .replace("__LION_PROMPT__", JSONObject.quote(prompt))
+
+    private fun keepAlive(on: Boolean) { WebSessionKeepAlive.set(activity, on) }
+    private fun chatUrlKey(provider: String, chat: String) = "web_chat_url_${provider}_$chat"
+    private fun saveChatUrl(p: Pending) {
+        val url = p.view.url.orEmpty().substringBefore('#')
+        if (p.chatId.isBlank() || url == p.adapter.url || url.length > 400 || !p.adapter.accepts(url)) return
+        prefs.edit().putString(chatUrlKey(p.adapter.id, p.chatId), url).apply()
+    }
+    private fun level(provider: String, level: WebSessionStatus.Level, text: String) =
+        WebSessionStatus.set(provider, level, text)
+
+    private var interactive = false
+    /** يمنع عكس ما أرسله التطبيق نفسه إلى الشات مرة أخرى (حلقة لا نهائية). */
+    /** أول قراءة بعد فتح الجلسة تُبصم تاريخ الصفحة بدل بثّه كأنه جديد. */
+
+    private var inputLease: WebView? = null
+    private var previousFocus: View? = null
+
+    /** انعكاس محادثة الصفحة إلى الشات: فلتر بصمات لكل (موقع|محادثة) + دورة عكس دورية للجلسة المفتوحة. */
+    private val mirrors = mutableMapOf<String, WebMirrorFilter>()
+    private val captureTick = object : Runnable {
+        override fun run() {
+            if (destroyed || !interactive) return
+            if (pending == null) captureCurrent()
+            main.postDelayed(this, 3_500L)
+        }
+    }
+
+    private fun mirrorFor(provider: String, chatId: String): WebMirrorFilter =
+        mirrors.getOrPut("$provider|$chatId") { WebMirrorFilter() }
+
+    private fun setCaptureLoop(on: Boolean) {
+        if (on) main.postDelayed(captureTick, 3_000L) else main.removeCallbacks(captureTick)
+    }
+
+    /** هل كانت لوحة المفاتيح ظاهرة (بطلب المستخدم) قبل أن تأخذ الجلسة التركيز؟ */
+    private var imeShownBeforeLease = false
+    private var leaseReleasedAt = 0L
+
+    private fun imeVisible(): Boolean = runCatching {
+        ViewCompat.getRootWindowInsets(activity.window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+    }.getOrDefault(false)
+
+    /**
+     * حارس لوحة المفاتيح: صفحات الويب تعيد التركيز لحقلها أثناء الإرسال/الاستلام فتظهر اللوحة وتغطي الشاشة
+     * دون لمس المستخدم. نُخفيها فقط عندما (1) يكون التركيز لدى WebView الخلفية وليس حقل التطبيق، أو
+     * (2) خلال ثوانٍ من انتهاء الطلب إن لم تكن ظاهرة قبله. حقل الكتابة في التطبيق لا يتأثر.
+     */
+        private val imeGuard = ViewTreeObserver.OnGlobalLayoutListener {
+        if (destroyed || interactive) return@OnGlobalLayoutListener
+        // لا نخفي لوحة المفاتيح صراحة أثناء عمل الجسر إذا كان المستخدم يكتب في صندوق التطبيق
+        // إلا إذا كانت صفحة الويب قد سرقت التركيز أو طلبت الكيبورد من تلقاء نفسها بلا لمس حقيقي
+        if (!imeVisible()) return@OnGlobalLayoutListener
+        val webFocused = activity.currentFocus is SessionWebView
+        if (webFocused) hideKeyboardIfBackground()
+    }
+
+    init {
+        WebSessionStatus.hostAlive = true
+        runCatching { activity.window.decorView.viewTreeObserver.addOnGlobalLayoutListener(imeGuard) }
+    }
+
+    /** Allow programmatic editor focus without creating an IME connection behind chat. */
+    private class SessionWebView(activity: ComponentActivity) : WebView(activity) {
+        var manualInput = false
+        /** آخر لمسة مستخدم حقيقية (لمسات التطبيق الاصطناعية بلا مصدر شاشة لمس). */
+        @Volatile var userTouchAt = 0L
+        private fun imeAllowed() = manualInput && SystemClock.uptimeMillis() - userTouchAt < 20_000L
+        override fun onCheckIsTextEditor(): Boolean = imeAllowed() && super.onCheckIsTextEditor()
+        override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? =
+            if (imeAllowed()) super.onCreateInputConnection(outAttrs) else null
+    }
+
+    fun setInteractive(value: Boolean) {
+        val was = interactive
+        interactive = value
+        if (was != value) setCaptureLoop(value)
+        container.descendantFocusability = if (value || inputLease != null)
+            ViewGroup.FOCUS_AFTER_DESCENDANTS else ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        pool.values.forEach { view ->
+            (view as? SessionWebView)?.manualInput = value
+            val focusAllowed = value || view === inputLease
+            view.isFocusable = focusAllowed
+            view.isFocusableInTouchMode = focusAllowed
+            view.isClickable = focusAllowed
+            view.settings.javaScriptCanOpenWindowsAutomatically = value
+            if (!focusAllowed && view.hasFocus()) view.clearFocus()
+        }
+    }
+
+    private fun acquireEditorFocus(view: WebView) {
+        if (interactive || inputLease === view) return
+        previousFocus = activity.currentFocus
+        imeShownBeforeLease = imeVisible()
+        inputLease = view
+        setInteractive(false)
+        view.requestFocus()
+    }
+
+    private fun releaseEditorFocus() {
+        val leased = inputLease ?: return
+        val restore = previousFocus
+        val wasFocused = leased.hasFocus()
+        inputLease = null
+        previousFocus = null
+        leaseReleasedAt = SystemClock.uptimeMillis()
+        setInteractive(interactive)
+        if (!interactive && wasFocused && restore?.isAttachedToWindow == true) {
+            restore.requestFocus()
+            // استعادة التركيز لصندوق الكتابة تفتح لوحة المفاتيح من تلقاء نفسها؛ نخفيها صراحةً
+            // لأن التركيز كان مأخوذاً لجلسة الويب لا بطلب من المستخدم.
+            hideKeyboardIfBackground()
+        }
+    }
+    /** إخفاء صريح: بعض المواقع تعيد التركيز لحقلها بعد الإرسال فتظهر لوحة المفاتيح فوق الرد. */
+    private fun hideKeyboardIfBackground() {
+        if (interactive) return
+        runCatching {
+            val imm = activity.getSystemService(android.content.Context.INPUT_METHOD_SERVICE)
+                as android.view.inputmethod.InputMethodManager
+            imm.hideSoftInputFromWindow(container.windowToken ?: activity.window.decorView.windowToken, 0)
+        }
+    }
+
+    private data class Pending(
+        var request: WebSessionTransport.Request,
+        val adapter: WebSiteAdapter,
+        val view: WebView,
+        val done: (WebSessionTransport.Reply) -> Unit,
+        var deadline: Long,
+        val chatId: String = ActiveChat.id,
+        var stage: String = "probe",
+        var submitted: Boolean = false,
+        var lastStatus: String = "loading",
+        /** Track observed streaming text for an explicit incomplete-response error at timeout. */
+        var lastText: String = "",
+        /** Compact page diagnostics from the injected script, appended to timeout errors. */
+        var lastDiag: String = "",
+        var tapped: Boolean = false,
+        var enterTried: Boolean = false,
+        var lastTextAt: Long = 0L,
+        var hiddenTicks: Int = 0,
+        /** تأكيد الاكتمال: لحظة أول «complete» بنص ثابت (يمنع إقفال الرد وسط توقف مؤقت للموقع). */
+        var completeSeenAt: Long = 0L,
+        var completeText: String = "",
+        var outboundSent: Boolean = false,
+        /** الصفحة استُعيدت إلى رابط محادثة محفوظ: نتحقق أنها ما زالت تحمل المحادثة قبل الاعتماد عليها. */
+        var restored: Boolean = false,
+        var restoreChecked: Boolean = false,
+        val basePrompt: String = request.prompt,
+        var attachedAt: Long = 0L,
+        var busyTicks: Int = 0,
+        /** السقف المطلق للطلب مهما تجددت المهلة. */
+        val hardLimit: Long = System.currentTimeMillis() + 25 * 60_000L
+    )
+
+    /** الصفحة ما زالت حيّة (تكتب/تولّد): نجدّد مهلة الطلب بدل أن نقطع رداً قيد الكتابة. */
+    private fun bump(p: Pending) {
+        val next = minOf(System.currentTimeMillis() + 150_000L, p.hardLimit)
+        if (next > p.deadline) {
+            p.deadline = next
+            WebSessionTransport.extend(p.request.token, next)
+        }
+    }
+    override fun isUiThread(): Boolean = Looper.myLooper() == Looper.getMainLooper()
+
+    /** Dispatch a real touch so the page receives a trusted click (JS .click() is often ignored). */
+    private fun tapCss(view: WebView, cssX: Double, cssY: Double) {
+        if (cssX <= 0.0 || cssY <= 0.0 || view.width <= 0 || view.height <= 0) return
+        val scale = view.scale.toDouble().takeIf { it > 0.0 } ?: 1.0
+        val x = (cssX * scale).toFloat().coerceIn(1f, (view.width - 1).toFloat())
+        val y = (cssY * scale).toFloat().coerceIn(1f, (view.height - 1).toFloat())
+        view.requestFocus()
+        val downTime = SystemClock.uptimeMillis()
+        val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0)
+        val up = MotionEvent.obtain(downTime, downTime + 40L, MotionEvent.ACTION_UP, x, y, 0)
+        view.dispatchTouchEvent(down)
+        view.dispatchTouchEvent(up)
+        down.recycle()
+        up.recycle()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun viewFor(adapter: WebSiteAdapter): WebView {
+        displayedProvider = adapter.id
+        pool.remove(adapter.id)?.let { pool[adapter.id] = it; show(it); return it }
+        while (pool.size >= 3) {
+            val entry = pool.entries.first()
+            pool.remove(entry.key)
+            (entry.value.parent as? FrameLayout)?.removeView(entry.value)
+            entry.value.destroy()
+            loads.remove(entry.value)
+            chatIds.remove(entry.key)
+            mirrors.keys.removeAll { it.startsWith(entry.key + "|") }
+            WebToolBridge.resetPage(entry.key)
+        }
+        val view = SessionWebView(activity).apply { manualInput = interactive }
+        view.isFocusable = interactive
+        view.isFocusableInTouchMode = interactive
+        view.isClickable = interactive
+        view.setOnTouchListener { v, ev ->
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN && interactive &&
+                ev.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) {
+                (v as? SessionWebView)?.userTouchAt = SystemClock.uptimeMillis()
+            }
+            !(interactive || v === inputLease)
+        }
+        view.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            @Suppress("DEPRECATION")
+            databaseEnabled = true
+            loadsImagesAutomatically = true
+            cacheMode = WebSettings.LOAD_DEFAULT
+            textZoom = 100
+            allowFileAccess = false
+            allowContentAccess = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            useWideViewPort = true
+            loadWithOverviewMode = true
+                        setSupportMultipleWindows(false)
+            javaScriptCanOpenWindowsAutomatically = false
+            userAgentString = if (adapter.id == "copilot_web") desktopUserAgent() else mobileUserAgent(WebSettings.getDefaultUserAgent(activity))
+        }
+        try {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+                WebSettingsCompat.setRequestedWithHeaderOriginAllowList(view.settings, emptySet())
+            }
+        } catch (_: Throwable) { }
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(view, true)
+        val load = WebPageLoad()
+        loads[view] = load
+        view.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(
+                w: WebView, cb: ValueCallback<Array<Uri>>, params: FileChooserParams
+            ): Boolean {
+                val launcher = chooserLauncher
+                // أثناء قيادة التطبيق للصفحة لا نفتح منتقياً فجأة؛ في الجلسة اليدوية يعمل رفع الملفات والصور.
+                if (launcher == null || !interactive) { cb.onReceiveValue(null); return true }
+                chooserCallback?.onReceiveValue(null)
+                chooserCallback = cb
+                val intent = runCatching { params.createIntent() }.getOrNull()
+                    ?: Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                return runCatching { launcher.launch(intent); true }.getOrElse {
+                    chooserCallback = null
+                    cb.onReceiveValue(null)
+                    true
+                }
+            }
+        }
+        view.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(v: WebView, url: String, favicon: Bitmap?) {
+                load.start(url)
+                level(adapter.id, WebSessionStatus.Level.AMBER, "جارٍ تحميل الصفحة")
+                reportLoad(adapter, "جارٍ تحميل ${load.origin}")
+            }
+            override fun onPageCommitVisible(v: WebView, url: String) {
+                load.commit(url, adapter.accepts(url))
+                reportCommitted(adapter, load)
+            }
+            override fun onPageFinished(v: WebView, url: String) {
+                load.commit(url, adapter.accepts(url))
+                CookieManager.getInstance().flush()
+                reportCommitted(adapter, load)
+            }
+            override fun onReceivedError(v: WebView, request: WebResourceRequest, error: WebResourceError) {
+                // رابط تطبيق مخصص (ms-copilot:// وغيره) ليس فشل صفحة: شُطب في shouldOverrideUrlLoading.
+                if (error.errorCode == WebViewClient.ERROR_UNSUPPORTED_SCHEME) return
+                if (request.isForMainFrame) pageFailed(adapter, v, "${describeWebError(error.errorCode)} (رمز ${error.errorCode})")
+            }
+            override fun onReceivedHttpError(v: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                if (request.isForMainFrame) {
+                    val code = response.statusCode
+                    val hint = if (code == 401 || code == 403)
+                        " قد يحجب الموقع (Google/Microsoft) الصفحة حسب البلد أو الشبكة أو لأنها داخل تطبيق. جرّب «المتصفح» على الشبكة نفسها؛ إن فشلت هناك فالحجب من الخادم ولا يُحل من التطبيق."
+                    else " افتح الجلسة للتحقق أو أعد تحميلها."
+                    pageFailed(adapter, v, "رفض تحميل الصفحة: HTTP $code.$hint")
+                }
+            }
+            override fun onReceivedSslError(v: WebView, handler: SslErrorHandler, error: SslError) {
+                handler.cancel() // Never bypass certificate validation.
+                pageFailed(adapter, v, "فشل التحقق من شهادة HTTPS؛ لم يُرسل نص المحادثة.")
+            }
+            override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
+                // Login redirects remain interactive; execution checks the exact top-level origin again.
+                val target = request.url.toString()
+                if (isAppStoreUrl(target)) {
+                    level(adapter.id, WebSessionStatus.Level.AMBER, "تجاهلتُ تحويلاً إلى متجر التطبيقات")
+                    return true
+                }
+                if (request.url.scheme == "https") return false
+                // مواقع مثل Copilot تحاول فتح تطبيقها (intent:// أو ms-copilot://): نتبع الرابط الاحتياطي
+                // إن وُجد ونتجاهل البقية بصمت بدل شاشة «رابط غير مدعوم».
+                val fb = intentFallbackUrl(target)
+                if (fb != null) v.loadUrl(fb)
+                else level(adapter.id, WebSessionStatus.Level.AMBER, "تجاهلتُ رابط تطبيق (${request.url.scheme}://)")
+                return true
+            }
+            override fun onRenderProcessGone(v: WebView, detail: RenderProcessGoneDetail): Boolean {
+                level(adapter.id, WebSessionStatus.Level.RED, "توقفت عملية المتصفح")
+                pending?.takeIf { it.view === v }?.let { fail(it, "توقفت عملية المتصفح. افتح الجلسة مجدداً.") }
+                pool.remove(adapter.id)
+                loads.remove(v)
+                (v.parent as? FrameLayout)?.removeView(v)
+                v.destroy()
+                return true
+            }
+        }
+        pool[adapter.id] = view
+        show(view)
+        load.start(adapter.url)
+        view.loadUrl(adapter.url)
+        chatIds[adapter.id] = ActiveChat.id
+        return view
+    }
+    private fun show(view: WebView) {
+        if (view.parent === container) return
+        container.removeAllViews()
+        (view.parent as? FrameLayout)?.removeView(view)
+        container.addView(view, FrameLayout.LayoutParams(-1, -1))
+        view.onResume()
+        view.resumeTimers()
+    }
+    private fun reportLoad(adapter: WebSiteAdapter, text: String) {
+        prefs.edit().putString("web_session_load_${adapter.id}", text)
+            .putString("web_session_status_${adapter.id}", text).apply()
+        if (displayedProvider == adapter.id) display(false, text)
+    }
+    private fun reportCommitted(adapter: WebSiteAdapter, load: WebPageLoad) {
+        val message = when (load.phase) {
+            WebPageLoad.Phase.READY -> "حُمّلت صفحة ${providerInfo(adapter.id).shortName}؛ لم يُختبر الإرسال بعد"
+            WebPageLoad.Phase.REDIRECT -> "تحويل إلى ${load.origin}؛ أكمل الدخول من الجلسة ثم أعد المحاولة"
+            WebPageLoad.Phase.FAILED -> load.error
+            else -> return
+        }
+        when (load.phase) {
+            WebPageLoad.Phase.READY -> level(adapter.id, WebSessionStatus.Level.GREEN, "الصفحة جاهزة")
+            WebPageLoad.Phase.REDIRECT -> level(adapter.id, WebSessionStatus.Level.AMBER, "تحتاج تسجيل دخول")
+            else -> level(adapter.id, WebSessionStatus.Level.RED, load.error)
+        }
+        reportLoad(adapter, message)
+    }
+    private fun pageFailed(adapter: WebSiteAdapter, view: WebView, message: String) {
+        loads[view]?.fail(message)
+        level(adapter.id, WebSessionStatus.Level.RED, message)
+        reportLoad(adapter, "⚠️ $message")
+        prefs.edit().putBoolean("web_session_verified_${adapter.id}", false).apply()
+        pending?.takeIf { it.view === view }?.let { fail(it, message) }
+    }
+    /** Reload only the page; never replay a message and never erase login cookies. */
+    fun reloadCurrent() {
+        if (pending != null) {
+            display(false, "ألغِ الطلب أو انتظر انتهاءه قبل إعادة تحميل الجلسة")
+            return
+        }
+        val id = displayedProvider ?: return
+        val adapter = WebSiteAdapters.get(id, prefs) ?: return
+        val existing = pool[id]
+        if (existing == null) { viewFor(adapter); return }
+        val url = existing.url?.takeIf { it.startsWith("https://") } ?: adapter.url
+        loads[existing]?.start(url)
+        existing.loadUrl(url)
+    }
+    override fun open(provider: String) {
+        main.post {
+            if (destroyed) return@post
+            val busy = pending
+            if (busy != null && busy.adapter.id != provider) {
+                display(false, "الجلسة مشغولة برد جارٍ من ${providerInfo(busy.adapter.id).shortName}؛ انتظر انتهاءه أو أوقفه ثم بدّل الموقع")
+                return@post
+            }
+            val adapter = WebSiteAdapters.get(provider, prefs) ?: return@post
+            viewFor(adapter)
+            display(true, "${providerInfo(provider).shortName} • سجّل الدخول هنا عند الحاجة")
+            // فور فتح الجلسة: انعكس ما هو موجود في الصفحة من محادثة سابقة إلى الشات.
+            scheduleCapture(adapter, ActiveChat.id, 4_000L)
+        }
+    }
+    /** يفتح الصفحة الحالية في المتصفح العادي (تسجيل الدخول والتحقق يعملان فيه أفضل من WebView). */
+    fun openCurrentInBrowser() {
+        val id = displayedProvider ?: return
+        val url = pool[id]?.url?.takeIf { it.startsWith("https://") }
+            ?: WebSiteAdapters.get(id, prefs)?.url ?: return
+        runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)) }
+    }
+
+    fun canGoBack(): Boolean = displayedProvider?.let { pool[it]?.canGoBack() } == true
+    fun goBack() { displayedProvider?.let { pool[it]?.takeIf { v -> v.canGoBack() }?.goBack() } }
+
+    override fun inspect(provider: String) {
+        main.post {
+            if (destroyed || pending != null) return@post
+            val adapter = WebSiteAdapters.get(provider, prefs) ?: return@post
+            // امسح أي تقرير قديم حتى لا يُنسخ بالخطأ قبل اكتمال التقرير الجديد.
+            prefs.edit().remove("web_session_dom_$provider").apply()
+            val view = viewFor(adapter)
+            display(false, "${providerInfo(provider).shortName} • جارٍ تحميل الصفحة قبل التشخيص")
+            runInspection(provider, adapter, view, System.currentTimeMillis() + 30_000L)
+        }
+    }
+
+    /** Diagnose only after the page has really loaded; a fresh WebView is still about:blank. */
+    private fun runInspection(provider: String, adapter: WebSiteAdapter, view: WebView, deadline: Long, settledAt: Long = 0L) {
+        if (destroyed || pending != null) return
+        val phase = loads[view]?.phase
+        val settled = phase == WebPageLoad.Phase.READY || phase == WebPageLoad.Phase.REDIRECT ||
+            phase == WebPageLoad.Phase.FAILED
+        if (!settled && System.currentTimeMillis() < deadline) {
+            main.postDelayed({ runInspection(provider, adapter, view, deadline) }, 700)
+            return
+        }
+        // تطبيقات الصفحة الواحدة (Gemini) ترسم حقل الكتابة بعد اكتمال التحميل؛ ننتظر حتى 8 ثوانٍ كي لا يخرج التقرير فارغاً.
+        val first = if (settledAt == 0L) System.currentTimeMillis() else settledAt
+        if (phase == WebPageLoad.Phase.READY && System.currentTimeMillis() - first < 8_000L) {
+            main.postDelayed({ runInspection(provider, adapter, view, deadline, first) }, 700)
+            return
+        }
+        run {
+            val js = render(adapter, "diagnostic", "diagnose")
+            view.evaluateJavascript(js) { raw ->
+                val text = runCatching { JSONTokener(raw).nextValue() as? String }.getOrNull()
+                val diagnostic = runCatching { JSONObject(text ?: "{}") }.getOrElse { JSONObject() }
+                diagnostic.put("reportVersion", 2).put("generatedAt", System.currentTimeMillis())
+                diagnostic.put("navigation", JSONObject().put("requestedOrigin", WebPageLoad.originOf(view.url.orEmpty()))
+                    .put("phase", loads[view]?.phase?.name ?: "UNKNOWN")
+                    .put("loadError", loads[view]?.error.orEmpty()))
+                diagnostic.put("android", JSONObject().put("width", view.width).put("height", view.height)
+                    .put("shown", view.isShown).put("windowFocus", view.hasWindowFocus())
+                    .put("focusable", view.isFocusable).put("manual", interactive))
+                prefs.edit().putString("web_session_dom_$provider", diagnostic.toString()).apply()
+                display(false, "${providerInfo(provider).shortName} • تقرير البنية جاهز للنسخ من إعدادات Lion Chat")
+            }
+        }
+    }
+    /** طلبات وصلت أثناء انشغال الجلسة: تنتظر دورها بدل الرفض الفوري (سبب «تعمل أحياناً ولا تعمل أحياناً»). */
+    private val queued = ArrayDeque<Pair<WebSessionTransport.Request, (WebSessionTransport.Reply) -> Unit>>()
+
+    override fun start(request: WebSessionTransport.Request, done: (WebSessionTransport.Reply) -> Unit) {
+        main.post { launch(request, done) }
+    }
+
+    private fun launch(request: WebSessionTransport.Request, done: (WebSessionTransport.Reply) -> Unit) {
+        run {
+            if (destroyed) {
+                done(WebSessionTransport.Reply("⚠️ جلسة الويب غير متاحة.", false))
+                return@run
+            }
+            val busy = pending
+            if (busy != null) {
+                // طلب عالق تجاوز مهلته بأكثر من 10 ثوانٍ: ننهيه ليبدأ هذا الطلب.
+                if (System.currentTimeMillis() > busy.deadline + 10_000L) fail(busy, "انتهت مهلة الطلب السابق العالق.")
+                else {
+                    queued.addLast(request to done)
+                    return@run
+                }
+            }
+            val adapter = WebSiteAdapters.get(request.provider, prefs)
+            if (adapter == null) {
+                done(WebSessionTransport.Reply("⚠️ لا يوجد موصّل لهذا الموقع.", false))
+                return@run
+            }
+            val view = viewFor(adapter)
+            var reloaded = false
+            // معرّف المحادثة من الطلب نفسه: ActiveChat متغير عام يتبدل مع علامة التبويب فكان يعيد تحميل الصفحة ويضيّع السياق.
+            val chat = request.chatId.ifBlank { ActiveChat.id }
+            var restored = false
+            if (request.fresh || chatIds[adapter.id] != chat || loads[view]?.phase == WebPageLoad.Phase.FAILED) {
+                // نعود إلى رابط محادثة هذا التبويب المحفوظ (إن وُجد) بدل بدء محادثة جديدة فارغة في الموقع.
+                val saved = if (request.fresh) "" else prefs.getString(chatUrlKey(adapter.id, chat), "").orEmpty()
+                val target = saved.takeIf { it.isNotBlank() && adapter.accepts(it) } ?: adapter.url
+                restored = target != adapter.url
+                loads[view]?.start(target)
+                view.loadUrl(target)
+                chatIds[adapter.id] = chat
+                reloaded = true
+                if (restored) WebToolBridge.resetMode(adapter.id) else WebToolBridge.resetPage(adapter.id)
+            }
+            // صفحة جديدة لا تعرف شيئاً: نُلحق سياق المحادثة. صفحة قائمة/مستعادة: ما فاتها فقط (يُتحقق منها لاحقاً).
+            val recap = if (reloaded && !restored) request.recapFull else request.recapDelta
+            // بعد إعادة التحميل فقد الموقع بروتوكول الأدوات: نعيد الترويسة مع رسائل الاستكمال
+            // وإلا توقفت الأدوات عند أول خطوة بعد التحديث. ونُقيّد حجم الرسالة المجمّعة كي لا
+            // يرفضها حقل الموقع أو يُفعّل حدود المعدل بعد رسالتين.
+            val shapedPrompt = if (reloaded) WebToolBridge.rehydrate(request.prompt) else request.prompt
+            val recapCapped = if (recap.length + shapedPrompt.length > 30_000)
+                recap.take(12_000) + "\n…[اقتُطع جزء من ملخص السياق]…\n" else recap
+            val effective = if (recapCapped.isBlank()) request.copy(prompt = shapedPrompt)
+                else request.copy(prompt = recapCapped + "\n\n" + shapedPrompt)
+            val p = Pending(effective, adapter, view, done, System.currentTimeMillis() + request.timeoutMs,
+                chatId = chat, restored = restored, basePrompt = shapedPrompt)
+            pending = p
+            keepAlive(true)
+            level(adapter.id, WebSessionStatus.Level.GREEN, "يعمل الآن")
+            // ربط كامل مع الشات: النص الحرفي الذي ستكتبه الصفحة يُبث فوراً، وبصمته محفوظة
+            // كي لا ينعكس دور المستخدم في الصفحة كأنه رسالة جديدة.
+            mirrorFor(request.provider, p.chatId).markOwn(effective.prompt)
+            WebSessionMirror.outbound(p.chatId, request.provider, effective.prompt)
+            status(p, "جارٍ تجهيز جلسة الموقع؛ لا حاجة لمفتاح API")
+            WebSessionMirror.stage(p.chatId, request.provider, "📡 اتصال بصفحة ${providerInfo(request.provider).shortName}")
+            display(false, "${providerInfo(request.provider).shortName} • اتصال بصفحة الويب")
+            tick(p)
+        }
+    }
+        private var lastStreamNoteAt = 0L
+    /** ملاحظة قصيرة أثناء البث: النص الكامل يذهب عبر WebSessionMirror لا عبر القرص المشفّر. */
+    private fun streamNote(p: Pending, chars: Int) {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastStreamNoteAt < 1500L) return
+        lastStreamNoteAt = now
+        status(p, "✍️ يصل الرد مباشرة من الصفحة ($chars حرفاً)")
+    }
+    private fun status(p: Pending, text: String) {
+        prefs.edit().putString("web_session_status_${p.adapter.id}", text)
+            .putLong("web_session_checked_${p.adapter.id}", System.currentTimeMillis())
+            .putString("web_session_event_chat", p.chatId)
+            .putString("web_session_event", "${providerInfo(p.adapter.id).shortName} • $text").apply()
+        WebSessionMirror.stage(p.chatId, p.adapter.id, "${providerInfo(p.adapter.id).shortName} • $text")
+    }
+    private fun fail(p: Pending, message: String) {
+        finish(p, WebSessionTransport.Reply("⚠️ $message" +
+            (if (p.submitted) " قد أُرسلت الرسالة؛ لن تُعاد تلقائياً." else ""), false, p.submitted))
+    }
+    private fun finish(p: Pending, reply: WebSessionTransport.Reply) {
+        if (pending !== p) return
+        pending = null
+        releaseEditorFocus()
+        hideKeyboardIfBackground()
+        status(p, if (reply.success) "✅ استُقبل رد جديد من صفحة الموقع" else reply.text)
+        if (reply.success) {
+            prefs.edit().putBoolean("web_session_verified_${p.adapter.id}", true).apply()
+            saveChatUrl(p)
+            level(p.adapter.id, WebSessionStatus.Level.GREEN, "وصل الرد من الصفحة")
+            display(false, "${providerInfo(p.adapter.id).shortName} • وصل الرد من الصفحة")
+            // بصمة الرد كي لا ينعكس من الصفحة مكرراً، ثم استخراج أي أدوار جديدة ظهرت بعد الاكتمال.
+            mirrorFor(p.adapter.id, p.chatId).markOwn(reply.text)
+            if (p.lastText.isNotBlank()) mirrorFor(p.adapter.id, p.chatId).markOwn(p.lastText)
+            scheduleCapture(p.adapter, p.chatId, 1_200L)
+        } else {
+            prefs.edit().putBoolean("web_session_verified_${p.adapter.id}", false).apply()
+            level(p.adapter.id, WebSessionStatus.Level.RED, reply.text.take(120))
+            display(false, reply.text)
+            // مهلة/فشل بعد إرسال الرسالة: الصفحة غالباً ما زالت تولّد الرد. نلتقطه لاحقاً إلى المحادثة بدل أن يضيع في الصفحة.
+            scheduleCapture(p.adapter, p.chatId, 25_000L)
+            scheduleCapture(p.adapter, p.chatId, 75_000L)
+            scheduleCapture(p.adapter, p.chatId, 160_000L)
+        }
+        CookieManager.getInstance().flush()
+        p.done(reply)
+        main.post {
+            if (!destroyed && pending == null) {
+                val next = queued.removeFirstOrNull()
+                if (next != null) launch(next.first, next.second) else keepAlive(false)
+            }
+        }
+    }
+    private fun tick(p: Pending) {
+        if (pending !== p || destroyed) return
+        if (!WebChatRuntime.enabled(prefs, p.adapter.id) || !providerEnabled(prefs, p.adapter.id)) {
+            fail(p, "تم تعطيل المزود.")
+            return
+        }
+        if (System.currentTimeMillis() >= p.deadline) {
+            // Send already happened and a new answer was captured — return it rather
+            // than dropping a reply that is sitting on the page.
+            if (p.submitted && p.lastText.isNotBlank() &&
+                p.lastStatus in setOf("streaming", "waiting", "sent", "complete")
+            ) {
+                val cut = if (p.lastStatus == "streaming")
+                    "\n\n⚠️ انتهت مهلة الانتظار والموقع ما زال يكتب؛ قد يكون الرد ناقصاً. افتح الجلسة لرؤية بقيته." else ""
+                finish(p, WebSessionTransport.Reply(p.lastText.trim() + cut, true, true))
+                return
+            }
+            val message = when (p.lastStatus) {
+                "needs_input", "origin", "loading" ->
+                    if (p.adapter.id == "gemini_web")
+                        "Gemini لم يفتح الدردشة في هذه الجلسة (وضع الضيف قد يعتمد على البلد أو على تسجيل الدخول، وجوجل تقيّد الدخول داخل WebView). استخدم مزود «Google Gemini (API)» المجاني من AI Studio بدلاً منه."
+                    else "لم يظهر حقل الدردشة. أكمل تسجيل الدخول/التحقق يدوياً أو حدّث محدد حقل الإدخال."
+                "needs_send" -> "لم يُعثر على زر إرسال جاهز. حدّث محدد زر الإرسال."
+                "awaiting_ack", "clicked" -> "نُقر الإرسال لكن الموقع لم يؤكد استقبال الرسالة. لم أعِد الإرسال." +
+                    (if (p.lastDiag.isNotBlank()) " [" + p.lastDiag + "]" else "")
+                "streaming", "waiting" -> "لم يتم تأكيد اكتمال جواب جديد. افتح الجلسة وتأكد أن الموقع أجاب ولا يطلب تحققاً." +
+                    (if (p.lastDiag.isNotBlank()) " [" + p.lastDiag + "]" else "")
+                else -> "انتهت مهلة الموقع (${p.lastStatus})."
+            }
+            fail(p, message)
+            return
+        }
+        val load = loads[p.view]
+        when (load?.phase) {
+            WebPageLoad.Phase.FAILED -> { fail(p, load.error); return }
+            WebPageLoad.Phase.REDIRECT -> {
+                fail(p, "الصفحة الحالية ${load.origin} ليست صفحة الدردشة؛ أكمل تسجيل الدخول يدويًا من الجلسة.")
+                return
+            }
+            WebPageLoad.Phase.READY -> Unit
+            else -> {
+                p.lastStatus = "loading"
+                if (load?.loadExpired(System.currentTimeMillis()) == true) {
+                    fail(p, "لم يكتمل تحميل صفحة الموقع خلال 30 ثانية. افتح الجلسة واضغط تحديث؛ لم يُرسل النص.")
+                } else main.postDelayed({ tick(p) }, 700)
+                return
+            }
+        }
+        if (!p.adapter.accepts(p.view.url.orEmpty())) {
+            fail(p, "تغير عنوان الصفحة إلى ${WebPageLoad.originOf(p.view.url.orEmpty())}. لم أكتب الرسالة خارج الموقع المحدد.")
+            return
+        }
+        val filesJson = if (p.stage == "attach") org.json.JSONArray().also { arr ->
+            p.request.files.forEach { f ->
+                arr.put(JSONObject().put("name", f.name).put("type", f.mime).put("b64", f.base64))
+            }
+        }.toString() else "[]"
+        val js = render(p.adapter, p.request.token, p.stage, p.request.prompt, filesJson)
+        if (p.stage == "attach" || p.stage == "prepare" || p.stage == "submit" || p.stage == "locate" || p.stage == "enter") {
+            acquireEditorFocus(p.view)
+        }
+        p.view.evaluateJavascript(js) { raw ->
+            if (pending !== p || destroyed) return@evaluateJavascript
+            val decoded = runCatching { JSONTokener(raw).nextValue() as? String }.getOrNull()
+            val result = runCatching { JSONObject(decoded ?: "{}") }.getOrNull()
+            if (result?.optString("token") != p.request.token) {
+                p.lastStatus = "loading"
+            } else {
+                val state = result.optString("status")
+                p.lastStatus = state
+                // الصفحة تولّد (زر إيقاف ظاهر) حتى لو لم يظهر نص بعد (تفكير/بحث): لا نقطع الانتظار.
+                if (p.submitted && result.optBoolean("generating", false)) bump(p)
+                result.optString("diag").takeIf { it.isNotBlank() }?.let { p.lastDiag = it }
+                when (state) {
+                    "origin" -> {
+                        val actual = result.optString("actualOrigin", "unknown")
+                        prefs.edit().putString("web_session_actual_origin_${p.adapter.id}", actual).apply()
+                        fail(p, "الوثيقة الحالية $actual لا تطابق موقع الدردشة. افتح الجلسة وأعد تحميلها؛ لم تُرسل الرسالة.")
+                        return@evaluateJavascript
+                    }
+                    "ready" -> {
+                        if (p.restored && !p.restoreChecked) {
+                            p.restoreChecked = true
+                            // الصفحة المستعادة بلا أي رد ظاهر = فقدت المحادثة: نعيد السياق كاملاً بدل الاعتماد عليها.
+                            if (result.optInt("turns", -1) == 0 && p.request.recapFull.isNotBlank()) {
+                                val full = p.request.recapFull.take(12_000) + "\n\n" + p.basePrompt
+                                p.request = p.request.copy(prompt = full)
+                                mirrorFor(p.adapter.id, p.chatId).markOwn(full)
+                                status(p, "الصفحة بلا المحادثة السابقة؛ أعدتُ السياق كاملاً")
+                            }
+                        }
+                        p.stage = if (p.request.files.isNotEmpty() && p.attachedAt == 0L) "attach" else "prepare"
+                    }
+                    "attached" -> {
+                        p.attachedAt = System.currentTimeMillis()
+                        p.stage = "attach_wait"
+                        status(p, "أُرفق الملف؛ بانتظار اكتمال رفعه في الموقع")
+                    }
+                    "attach_busy" -> {
+                        if (System.currentTimeMillis() - p.attachedAt > 30_000L) p.stage = "prepare"
+                    }
+                    "attach_ready" -> {
+                        if (System.currentTimeMillis() - p.attachedAt >= 2_500L) p.stage = "prepare"
+                    }
+                    "attach_failed" -> {
+                        fail(p, "تعذّر إرفاق الملف/الصورة آلياً في هذا الموقع. أرفقه يدوياً من «الجلسة» ثم أعد المحاولة؛ لم تُرسل الرسالة.")
+                        return@evaluateJavascript
+                    }
+                    "prepared" -> {
+                        p.stage = "locate"
+                        status(p, "وصل النص إلى حقل الموقع؛ جارٍ الإرسال")
+                    }
+                    "located" -> {
+                        p.submitted = true
+                        if (!p.tapped) {
+                            p.tapped = true
+                            tapCss(p.view, result.optDouble("x"), result.optDouble("y"))
+                        }
+                        p.stage = "poll"
+                        releaseEditorFocus()
+                        status(p, "نُقر زر الإرسال من التطبيق؛ ننتظر تأكيد الموقع")
+                    }
+                    "entered" -> {
+                        p.submitted = true
+                        p.enterTried = true
+                        p.stage = "poll"
+                        releaseEditorFocus()
+                        status(p, "أُرسل Enter إلى حقل الموقع؛ ننتظر تأكيد الاستقبال")
+                    }
+                    "needs_send" -> {
+                        p.submitted = false
+                        when {
+                            p.stage == "locate" && !p.enterTried -> p.stage = "enter"
+                            p.stage == "enter" && !p.tapped -> p.stage = "submit"
+                            else -> Unit
+                        }
+                    }
+                    "clicked" -> {
+                        p.submitted = true
+                        p.stage = "poll"
+                        releaseEditorFocus()
+                        status(p, "نُقر زر الإرسال؛ ننتظر تأكيد الموقع، لا إعادة إرسال")
+                    }
+                    "awaiting_ack" -> status(p, "لم يؤكد الموقع استقبال الرسالة بعد")
+                    "send_unconfirmed" -> {
+                        fail(p, "تمت محاولة النقر لكن الموقع لم يؤكد الإرسال خلال 45 ثانية. لم أعِد المحاولة ولم أستخدم API.")
+                        return@evaluateJavascript
+                    }
+                    "site_busy" -> {
+                        // الموقع ما زال يولّد ردًا سابقًا: ننتظر انتهاءه بدل إنهاء الخطوة فوراً،
+                        // وإلا تقطعت سلسلة أدوات الوكيل بعد أول تبادلين.
+                        p.submitted = false
+                        p.busyTicks++
+                        if (p.busyTicks > 100) {
+                            fail(p, "بقي الموقع يولّد ردًا سابقًا لأكثر من 25 ثانية. أوقفه من الجلسة ثم أعد المحاولة؛ لم تُرسل الرسالة.")
+                            return@evaluateJavascript
+                        }
+                        status(p, "الموقع يولّد ردًا سابقًا؛ ننتظر انتهاءه قبل كتابة رسالتك")
+                    }
+                    "sent" -> {
+                        p.submitted = true
+                        p.stage = "poll"
+                        releaseEditorFocus()
+                        status(p, "أُرسلت الرسالة إلى الصفحة؛ بانتظار جواب جديد")
+                    }
+                                        "streaming" -> {
+                        // الصفحة عادت للكتابة: أبطل أي تأكيد اكتمال سابق.
+                        p.completeSeenAt = 0L
+                        p.completeText = ""
+                                        val streamed = result.optString("text")
+                        if (streamed.isNotBlank()) {
+                            if (streamed != p.lastText) {
+                                bump(p)
+                                p.lastText = streamed
+                                p.lastTextAt = System.currentTimeMillis()
+                                // بث حي: النص كاملاً كما في الصفحة، فقاعة تنمو لحظة بلحظة.
+                                WebSessionMirror.partial(p.chatId, p.adapter.id, streamed)
+                            }
+                            streamNote(p, streamed.length)
+                        }
+                    }
+                                        "complete" -> {
+                                        val text = result.optString("text").trim()
+                        if (text.isBlank()) {
+                            fail(p, "عاد جواب فارغ.")
+                            return@evaluateJavascript
+                        }
+                        // مواقع بلا زر إيقاف/نسخ مقروء تُعدّ مكتملة بعد ثانيتين سكون؛ وقد تتوقف وسط
+                        // التفكير/البحث ثم تكمل. نمهل قبل الإقفال، وأي نمو يعيدنا للبث.
+                        // مع علامة إيقاف مؤكدة تكفي مهلة قصيرة فلا يتأخر الرد.
+                        val confirmed = result.optBoolean("observedStop", false)
+                        val grace = if (confirmed) 400L else 1800L
+                        val now = System.currentTimeMillis()
+                        if (p.completeText != text) { p.completeText = text; p.completeSeenAt = now }
+                        if (text != p.lastText) {
+                            p.lastText = text
+                            p.lastTextAt = now
+                            WebSessionMirror.partial(p.chatId, p.adapter.id, text)
+                        }
+                        if (now - p.completeSeenAt >= grace) {
+                            finish(p, WebSessionTransport.Reply(text, true, true))
+                            return@evaluateJavascript
+                        }
+                    }
+                    "input_rejected" -> {
+                        p.submitted = false
+                        fail(p, "لم يقبل محرر الموقع النص. افتح الجلسة ثم تشخيص الصفحة وأرسل التقرير؛ لم تُرسل الرسالة.")
+                        return@evaluateJavascript
+                    }
+                    "input_disabled" -> {
+                        p.submitted = false
+                        fail(p, "حقل الموقع معطّل أو للقراءة فقط. أكمل تسجيل الدخول أو انتظر انتهاء الطلب السابق.")
+                        return@evaluateJavascript
+                    }
+                    "draft", "draft_changed" -> {
+                        p.submitted = false
+                        fail(p, "يوجد نص في حقل الموقع. لم أستبدله. امسحه أو أرسله يدويًا ثم أعد المحاولة.")
+                        return@evaluateJavascript
+                    }
+                    "page_hidden" -> {
+                        // Just re-attached or backgrounded: wake the renderer and wait for visibility, don't type blind.
+                        p.hiddenTicks++
+                        p.view.onResume()
+                        p.view.resumeTimers()
+                        p.view.requestLayout()
+                        status(p, "الصفحة ما زالت مخفية؛ أنتظر ظهورها قبل الكتابة")
+                        if (p.hiddenTicks > 40) {
+                            fail(p, "بقيت صفحة الموقع مخفية فلم أكتب فيها. افتح الجلسة من الإعدادات ثم أعد المحاولة.")
+                            return@evaluateJavascript
+                        }
+                    }
+                    "site_error" -> {
+                        fail(p, "أعاد الموقع رسالة خطأ بدل الجواب: ${result.optString("text")}")
+                        return@evaluateJavascript
+                    }
+                    "selector_error" -> {
+                        fail(p, "محدد CSS غير صالح: ${result.optString("error")}")
+                        return@evaluateJavascript
+                    }
+                    "lost", "not_sent" -> {
+                        fail(p, "تغيّرت الصفحة وفُقد سياق الطلب. لم أكرر الإرسال.")
+                        return@evaluateJavascript
+                    }
+                }
+            }
+            val delayMs = when (p.stage) {
+                "poll" -> 220L
+                "attach", "attach_wait", "prepare", "locate", "enter", "submit" -> 280L
+                else -> 450L
+            }
+            main.postDelayed({ tick(p) }, delayMs)
+        }
+    }
+    /** استخراج محادثة الصفحة بعد جاهزيتها؛ إعادة محاولة حتى deadline إن لم تكتمل أحمال الصفحة. */
+    private fun scheduleCapture(adapter: WebSiteAdapter, chatId: String, delayMs: Long) {
+        if (destroyed || chatId.isBlank()) return
+        val view = pool[adapter.id] ?: return
+        main.postAtTime(
+            { runCapture(adapter, view, chatId, System.currentTimeMillis() + 12_000L) },
+            SystemClock.uptimeMillis() + delayMs
+        )
+    }
+
+    private fun runCapture(adapter: WebSiteAdapter, view: WebView, chatId: String, deadline: Long) {
+        if (destroyed || chatId.isBlank() || pending != null) return
+        if (pool[adapter.id] !== view) return
+        val load = loads[view]
+        if (load?.phase != WebPageLoad.Phase.READY) {
+            if (System.currentTimeMillis() < deadline && load?.phase != WebPageLoad.Phase.FAILED) {
+                main.postDelayed({ runCapture(adapter, view, chatId, deadline) }, 900)
+            }
+            return
+        }
+        if (!adapter.accepts(view.url.orEmpty())) return
+        val js = render(adapter, "capture", "capture")
+        view.evaluateJavascript(js) { raw ->
+            if (destroyed || pending != null) return@evaluateJavascript
+            val decoded = runCatching { JSONTokener(raw).nextValue() as? String }.getOrNull()
+            val obj = runCatching { JSONObject(decoded ?: "{}") }.getOrNull() ?: return@evaluateJavascript
+            if (obj.optString("status") != "captured") return@evaluateJavascript
+            val turns = obj.optJSONArray("turns") ?: return@evaluateJavascript
+            val mirror = mirrorFor(adapter.id, chatId)
+            var delivered = 0
+            for (i in 0 until turns.length()) {
+                val t = turns.optJSONObject(i) ?: continue
+                val role = t.optString("role")
+                val text = t.optString("text").trim()
+                if ((role != "user" && role != "assistant") || text.isBlank()) continue
+                // ما كتبه التطبيق في الصفحة (رسالة أو رد مكتمل) معلوم مسبقاً؛ الجديد فقط ينعكس للشات.
+                if (mirror.admit(text)) {
+                    WebSessionMirror.capturedTurn(chatId, adapter.id, role, text)
+                    delivered++
+                }
+            }
+            if (delivered > 0 && interactive) {
+                display(false, "${providerInfo(adapter.id).shortName} • انعكست $delivered رسالة جديدة من الصفحة إلى الشات")
+            }
+        }
+    }
+
+    /** زر «ما في الصفحة» والعكس الدوري للجلسة المفتوحة: يعكس آخر تفاعل في الصفحة إلى الشات. */
+    fun captureCurrent() {
+        val id = displayedProvider ?: return
+        val adapter = WebSiteAdapters.get(id, prefs) ?: return
+        val view = pool[id] ?: return
+        val chatId = chatIds[id]?.takeIf { it.isNotBlank() } ?: ActiveChat.id
+        if (pending != null) return
+        runCapture(adapter, view, chatId, System.currentTimeMillis() + 12_000L)
+    }
+
+    override fun cancel(token: String) {
+        main.post {
+            queued.removeAll { it.first.token == token }
+            pending?.takeIf { it.request.token == token }?.let { fail(it, "أُلغي الطلب.") }
+        }
+    }
+    fun cancelCurrent() { pending?.let { fail(it, "أُلغي الانتظار. يمكنك إيقاف التوليد من الصفحة.") } }
+    fun destroy() {
+        destroyed = true
+        keepAlive(false)
+        chooserCallback?.onReceiveValue(null)
+        chooserCallback = null
+        runCatching { chooserLauncher?.unregister() }
+        WebSessionStatus.markAllClosed("أُغلقت جلسة الويب")
+        setCaptureLoop(false)
+        runCatching { activity.window.decorView.viewTreeObserver.removeOnGlobalLayoutListener(imeGuard) }
+        pending?.let { fail(it, "أُغلقت واجهة التطبيق.") }
+        while (queued.isNotEmpty()) queued.removeFirst().second(WebSessionTransport.Reply("⚠️ أُغلقت واجهة التطبيق.", false))
+        main.removeCallbacksAndMessages(null)
+        container.removeAllViews()
+        pool.values.forEach { it.stopLoading(); it.destroy() }
+        pool.clear()
+        loads.clear()
+        WebSessionTransport.detach(this)
+    }
+}
