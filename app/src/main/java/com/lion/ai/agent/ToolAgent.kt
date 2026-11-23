@@ -1294,7 +1294,10 @@ object ToolAgent {
                         "ثم أكمل المهمة: إن لم يُطبَّق التعديل فنفّذه بـ file_edit، وإن طُبّق فتابع الخطوة التالية."
                     return Turn.Next(current)
                 }
-                return Turn.Done(finish("توجد عملية تعديل سابقة غير مؤكدة النتيجة. يجب التحقق من حالتها قبل إعلان الاكتمال أو إعادة تنفيذها.", false, "نتيجة تعديل غير مؤكدة"))
+                // بعد ثلاث محاولات تحقق لا نُنهي المهمة فاشلة: العملية قد تكون نُفذت أو لا، ولا قراءة تحسمها. نسجّل ذلك
+                // في سجل العمل ونتابع الختام الصادق (الملخص يذكر أن الأثر لم يُحسم) بدل إيقاف مهمة سليمة.
+                session?.recordNote("عملية تعديل بقيت غير مؤكدة بعد التحقق؛ تُذكر في الملخص ولا توقف المهمة")
+                memory.resolveUncertain("")
             }
             if (AnswerGuard.claimsCompletedAction(reply) && okMutations == 0 && !memory.hasConfirmedMutation()) {
                 return Turn.Done(finish("رفضت إعلان تعديل أو رفع بلا نتيجة أداة تؤكده. لم أعتبر المهمة مكتملة.", false, "لا دليل على تنفيذ التعديل"))
@@ -1698,7 +1701,7 @@ object ToolAgent {
                     }
                     AiTools.execute(toolContext, call).also {
                         // رفض قبل التنفيذ (وسائط/إذن): لا أثر له، فلا يُسجَّل «غير مؤكد» ولا يُمنع تكراره بعد التصحيح.
-                        if (it.executed) memory.recordMutation(fingerprint, it.output, it.ok, call.name in LOCAL_FILE_MUTATIONS || serverRejected(it), path)
+                        if (it.executed) memory.recordMutation(fingerprint, it.output, it.ok, call.name in LOCAL_FILE_MUTATIONS || serverRejected(it), path, remote = call.name.startsWith("github_"))
                         else memory.discardMutation(fingerprint)
                     }
                 }
@@ -1742,6 +1745,7 @@ object ToolAgent {
             if (result.ok && call.name == "file_zip_create") {
                 call.args.optString("target").trim().takeIf { it.isNotBlank() }?.let { presented.add(it) }
             }
+            if (result.ok && call.name in REMOTE_VERIFY_READS) memory.resolveUncertainRemote()
             if (result.ok) {
                 if (mutating) okMutations++
                 okCount++
@@ -1787,7 +1791,11 @@ object ToolAgent {
                             (if (sample.isNotBlank()) " — مثال من آخر قراءة ناجحة: $sample" else "")
                     }
                 }
-                if (times >= 4) failStopKey = failKey
+                // انقطاع شبكة/مهلة/5xx عابر: لا يُحتسب فشلاً متكرراً يوقف المهمة بعد 4 مرات؛ نمهله حتى 10 ثم نوقف.
+                val transientNet = TRANSIENT_NET.containsMatchIn(result.output.take(300))
+                if (transientNet && times in 2..9) failHint = "⚠️ ${call.name} فشلت بسبب الشبكة (مرات: $times)، لا بسبب مدخلاتك. " +
+                    "انتظر لحظة وأعد الاستدعاء نفسه كما هو (لا تغيّر المسار ولا المستودع)، أو تابع بأداة قراءة أخرى."
+                else if (times >= (if (transientNet) 10 else 4)) failStopKey = failKey
                 else if (times >= 2) failHint = "⚠️ الأداة ${call.name} فشلت $times مرات بنفس السبب («${errLine.take(80)}»). " +
                     "لا تُعد نفس المحاولة: اقرأ الملف/الحالة الفعلية من جديد (مع refresh=true)، أو استخدم أداة أخرى، أو اشرح للمستخدم العائق بوضوح."
                 failedSteps.add(call.name.removePrefix("github_") + if (target.isBlank()) "" else " ($target)")
@@ -1962,6 +1970,15 @@ object ToolAgent {
     }
 
     /** LION-AGENT-1: أدوات تُعدّ فحصاً للكود بعد التعديل. */
+    /** أدوات قراءة GitHub الناجحة التي تُثبت سلامة الاتصال وتحسم عمليات الكتابة البعيدة المعلّقة. */
+    private val REMOTE_VERIFY_READS = setOf(
+        "github_list_branches", "github_list_tree", "github_read_file", "github_repo_overview",
+        "github_get_repo", "github_list_commits", "github_get_run", "github_wait_run", "github_latest_run"
+    )
+    private val TRANSIENT_NET = Regex(
+        "(connection abort|connection reset|timed? ?out|unable to resolve host|SocketException|failed to connect|" +
+            "unexpected end of stream|انقطع|انتهت المهلة|GitHub 5\\d\\d)", RegexOption.IGNORE_CASE
+    )
     private val VERIFY_TOOLS = setOf(
         "code_doctor", "gate_run", "build_diagnose", "code_analyze_file", "code_project_analyze",
         "android_build", "code_run", "github_wait_run"
