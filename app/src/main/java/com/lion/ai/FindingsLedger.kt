@@ -28,6 +28,12 @@ internal class FindingsLedger {
         if (facts.size > 40) facts.removeAt(0)
     }
 
+    /** اسم الملف (بأحرف صغيرة) ← (آخر سطر قُرئ، إجمالي الأسطر): يكشف مراجع «ملف:سطر» خارج ما قُرئ أو خارج الملف. */
+    fun coverageByName(): Map<String, Pair<Int, Int>> =
+        coverage.entries.associate { (path, c) ->
+            path.replace('\\', '/').substringAfterLast('/').lowercase() to (c.shown to c.total)
+        }
+
     fun render(): String {
         if (coverage.isEmpty() && facts.isEmpty() && problems.isEmpty()) return ""
         val sb = StringBuilder("\n\n**ما توصّل إليه الفحص حتى الآن**\n")
