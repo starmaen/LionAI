@@ -7,6 +7,7 @@ import com.lion.ai.data.LibraryAudit
 import com.lion.ai.data.ManifestStore
 import com.lion.ai.data.WorkspaceSnapshot
 import com.lion.ai.web.WebTools
+import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.UUID
 

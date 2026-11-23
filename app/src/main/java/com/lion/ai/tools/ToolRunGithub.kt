@@ -4,6 +4,7 @@ import com.lion.ai.connectors.GitHubClient
 import com.lion.ai.core.ContentGuard
 import com.lion.ai.core.ContextBuilder
 import com.lion.ai.data.FileDelivery
+import org.json.JSONObject
 import java.io.File
 
 // أدوات GitHub — انتُزعت من موزّع AiTools.run الأصلي كدالة امتدادية على الكائن نفسه

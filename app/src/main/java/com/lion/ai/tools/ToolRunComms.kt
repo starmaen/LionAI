@@ -5,6 +5,8 @@ import com.lion.ai.NotificationStore
 import com.lion.ai.connectors.ConnectorAuth
 import com.lion.ai.connectors.TelegramClient
 import com.lion.ai.connectors.WhatsAppClient
+import org.json.JSONArray
+import org.json.JSONObject
 
 // أدوات الاتصالات (تيليجرام/واتساب/جيميل/تقويم/Notion/Slack) — انتُزعت من موزّع AiTools.run الأصلي كدالة امتدادية على الكائن نفسه
 // للحفاظ على سلوك التنفيذ حرفياً (الوصول إلى نفس الدوال المساعدة عبر المستقبِل).

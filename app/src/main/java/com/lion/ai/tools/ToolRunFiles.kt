@@ -5,6 +5,7 @@ import com.lion.ai.core.UnifiedDiff
 import com.lion.ai.data.FileDelivery
 import com.lion.ai.ui.TextEdit
 import com.lion.ai.core.orNullLogged
+import org.json.JSONObject
 
 // أدوات الملفات والصور وPDF — انتُزعت من موزّع AiTools.run الأصلي كدالة امتدادية على الكائن نفسه
 // للحفاظ على سلوك التنفيذ حرفياً (الوصول إلى نفس الدوال المساعدة عبر المستقبِل).

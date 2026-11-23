@@ -3,6 +3,7 @@ import com.lion.ai.connectors.ConnectorAuth
 import com.lion.ai.connectors.Connectors
 import com.lion.ai.web.WebGrounding
 import com.lion.ai.web.WebTools
+import org.json.JSONObject
 
 // أدوات الموصلات والويب — انتُزعت من موزّع AiTools.run الأصلي كدالة امتدادية على الكائن نفسه
 // للحفاظ على سلوك التنفيذ حرفياً (الوصول إلى نفس الدوال المساعدة عبر المستقبِل).
