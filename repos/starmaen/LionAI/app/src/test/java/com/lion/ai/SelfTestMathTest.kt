@@ -7,7 +7,7 @@ class SelfTestMathTest {
     @Test
     fun testAddAll() {
         val math = SelfTestMath()
-        assertEquals(7, math.addAll(listOf(1, 2, 3)))
+        assertEquals(6, math.addAll(listOf(1, 2, 3)))
         assertEquals(0, math.addAll(emptyList()))
     }
 }
