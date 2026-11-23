@@ -2,6 +2,12 @@ package com.lion.ai
 
 import org.junit.Assert.*
 import org.junit.Test
+import com.lion.ai.agent.ChatMode
+import com.lion.ai.agent.ModeGuard
+import com.lion.ai.agent.TaskKind
+import com.lion.ai.agent.ToolAgent
+import com.lion.ai.agent.UserIntent
+import com.lion.ai.ui.shouldUseAgentForPrompt
 
 class UserIntentTest {
     @Test fun capabilityQuestionWithoutQuestionMarkIsAnsweredDirectly() {

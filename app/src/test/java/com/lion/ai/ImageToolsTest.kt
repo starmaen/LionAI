@@ -5,6 +5,8 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.tools.ImageToText
+import com.lion.ai.tools.ImageTools
 
 class ImageToolsTest {
     private fun bytes(vararg v: Int) = ByteArray(v.size) { v[it].toByte() }

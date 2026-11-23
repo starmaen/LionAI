@@ -3,6 +3,11 @@ package com.lion.ai
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.agent.ChatMode
+import com.lion.ai.agent.ContextProfiles
+import com.lion.ai.agent.ToolAgent
+import com.lion.ai.tools.AiTools
+import com.lion.ai.tools.ToolGroup
 
 class ToolBudgetTest {
     @Test

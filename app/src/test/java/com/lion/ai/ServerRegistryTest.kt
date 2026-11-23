@@ -5,6 +5,10 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.agent.Channel
+import com.lion.ai.agent.RoutePolicy
+import com.lion.ai.tools.ServerRegistry
+import com.lion.ai.web.WebGateway
 
 class ServerRegistryTest {
     private fun configuredPrefs(): FakePrefs {

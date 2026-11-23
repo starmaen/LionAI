@@ -4,6 +4,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.web.describeWebError
+import com.lion.ai.web.hostOf
+import com.lion.ai.web.isWebUrl
+import com.lion.ai.web.mobileUserAgent
 
 /** اختبارات للمنطق الصرف في المتصفح المدمج (بلا Android). */
 class WebBrowserTest {

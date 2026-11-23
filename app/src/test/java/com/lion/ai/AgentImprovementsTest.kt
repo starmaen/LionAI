@@ -6,6 +6,15 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.agent.AgentAsk
+import com.lion.ai.agent.AgentSession
+import com.lion.ai.agent.ChatMode
+import com.lion.ai.agent.ToolAgent
+import com.lion.ai.connectors.GitHubClient
+import com.lion.ai.providers.AGENT_HARD_MAX_STEPS
+import com.lion.ai.providers.AGENT_MAX_STEPS
+import com.lion.ai.tools.AiTools
+import com.lion.ai.tools.ToolGroup
 
 /**
  * اختبارات التحسينات الستة:

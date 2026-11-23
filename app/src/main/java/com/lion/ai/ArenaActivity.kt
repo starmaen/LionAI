@@ -1,5 +1,4 @@
 package com.lion.ai
-
 import android.os.Bundle
 import android.webkit.WebChromeClient
 import androidx.activity.ComponentActivity
@@ -7,6 +6,8 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import com.lion.ai.web.LionWebController
+import com.lion.ai.web.LionWebScreen
 
 /**
  * النشاط الذي يستضيف الـ WebView لدردشات الويب (Arena، Gemini، DeepSeek، ChatGPT…).

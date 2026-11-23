@@ -1,8 +1,12 @@
-package com.lion.ai
-
+package com.lion.ai.web
 import android.content.SharedPreferences
 import java.net.URI
 import org.json.JSONObject
+import com.lion.ai.Message
+import com.lion.ai.data.UserWebSites
+import com.lion.ai.providers.PROVIDERS
+import com.lion.ai.providers.ProviderGroup
+import com.lion.ai.providers.ProviderInfo
 
 /** DOM adapters are NOT API mappings. Selectors are version-sensitive and never imply a verified site. */
 data class WebSiteAdapter(

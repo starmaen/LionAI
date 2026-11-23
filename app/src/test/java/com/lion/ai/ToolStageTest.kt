@@ -2,6 +2,10 @@ package com.lion.ai
 
 import org.junit.Assert.*
 import org.junit.Test
+import com.lion.ai.agent.ToolAgent
+import com.lion.ai.tools.AiTools
+import com.lion.ai.tools.ToolGroup
+import com.lion.ai.tools.ToolPhase
 
 /**
  * اختبارات الجولة 5: تصنيف الأدوات حسب مرحلة دورة العمل (استكشاف ← تعديل ← تحقق ← نشر)،

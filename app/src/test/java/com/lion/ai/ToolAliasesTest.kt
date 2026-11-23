@@ -4,6 +4,10 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.agent.ToolAliases
+import com.lion.ai.agent.ToolCall
+import com.lion.ai.agent.ToolCallCodec
+import com.lion.ai.tools.AiTools
 
 class ToolAliasesTest {
     private val known = setOf(

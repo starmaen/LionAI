@@ -5,6 +5,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.providers.DeepAi
+import com.lion.ai.providers.LlmException
 
 class DeepAiTest {
     @Test fun defaultModelIsTextToImage() {

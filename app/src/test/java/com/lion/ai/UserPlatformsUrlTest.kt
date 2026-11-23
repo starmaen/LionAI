@@ -2,6 +2,7 @@ package com.lion.ai
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import com.lion.ai.providers.UserPlatforms
 
 class UserPlatformsUrlTest {
     @Test fun `dashboard and trailing slash are cleaned`() {

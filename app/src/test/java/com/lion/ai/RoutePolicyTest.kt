@@ -3,6 +3,9 @@ package com.lion.ai
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.agent.Route
+import com.lion.ai.agent.RoutePolicy
+import com.lion.ai.providers.providerInfo
 
 /** اختبارات سياسة التوجيه المشتركة بين شاشة المحادثة والخادم المحلي. */
 class RoutePolicyTest {

@@ -4,6 +4,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.providers.ChatTurn
+import com.lion.ai.tools.ToolGroup
+import com.lion.ai.web.WebToolBridge
 
 class WebToolBridgeTest {
     private val agentSystem = "أنت الآن وكيل برمجة وتطوير داخل Lion AI، وتعمل بأسلوب مهندس."

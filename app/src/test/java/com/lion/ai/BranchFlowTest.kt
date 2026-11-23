@@ -4,6 +4,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.agent.ToolAgent
+import com.lion.ai.agent.ToolCall
+import com.lion.ai.core.AnswerGuard
+import com.lion.ai.core.RiskPolicy
+import com.lion.ai.tools.ControlPlane
+import com.lion.ai.tools.ProjectSnapshot
+import com.lion.ai.tools.ShellTools
 
 class BranchFlowTest {
     @Test

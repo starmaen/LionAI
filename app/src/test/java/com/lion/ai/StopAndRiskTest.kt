@@ -3,6 +3,14 @@ package com.lion.ai
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import com.lion.ai.agent.AgentInterrupt
+import com.lion.ai.agent.TaskContinuity
+import com.lion.ai.agent.ToolAgent
+import com.lion.ai.agent.ToolCall
+import com.lion.ai.core.CompletionGuard
+import com.lion.ai.core.Glyphs
+import com.lion.ai.core.RiskPolicy
+import com.lion.ai.providers.LLM_SYSTEM_PROMPT
 
 class StopAndRiskTest {
     @Test fun explicitStopAndDenialsAreHardStops() {

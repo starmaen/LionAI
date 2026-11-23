@@ -2,6 +2,13 @@ package com.lion.ai
 
 import org.junit.Assert.*
 import org.junit.Test
+import com.lion.ai.agent.AgentSession
+import com.lion.ai.agent.ProviderStick
+import com.lion.ai.agent.Route
+import com.lion.ai.agent.RoutePolicy
+import com.lion.ai.agent.TaskKind
+import com.lion.ai.agent.ToolCall
+import com.lion.ai.tools.AiTools
 
 class ContinuityRoutingTest {
     private fun prefs() = FakePrefs().also { it.edit().putBoolean("auto_route",true)

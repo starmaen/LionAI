@@ -2,6 +2,7 @@ package com.lion.ai
 
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.agent.UnderstandingEcho
 
 class UnderstandingEchoTest {
     @Test

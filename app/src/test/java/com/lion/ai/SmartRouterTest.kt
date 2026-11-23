@@ -4,6 +4,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.agent.AnswerMode
+import com.lion.ai.agent.ImageIntent
+import com.lion.ai.agent.RepeatFmt
+import com.lion.ai.agent.SmartRouter
+import com.lion.ai.agent.TaskKind
+import com.lion.ai.agent.TextNorm
 
 /**
  * اختبارات وحدة للعقل المركزي والتطبيع النصي — تعمل على JVM دون أندرويد.

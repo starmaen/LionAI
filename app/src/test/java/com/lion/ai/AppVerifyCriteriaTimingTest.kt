@@ -6,6 +6,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.agent.AcceptanceCriteria
+import com.lion.ai.agent.RoundStats
+import com.lion.ai.tools.CodeRunner
 
 class AcceptanceCriteriaTest {
     @Test fun parsesSequentialNumberedSteps() {

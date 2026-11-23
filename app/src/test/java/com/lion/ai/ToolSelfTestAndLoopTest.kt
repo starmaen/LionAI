@@ -7,6 +7,10 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.agent.ToolAgent
+import com.lion.ai.agent.ToolSelfTest
+import com.lion.ai.tools.ToolResult
+import com.lion.ai.web.WebPreSubmitRecovery
 
 class ToolSelfTestAndLoopTest {
 

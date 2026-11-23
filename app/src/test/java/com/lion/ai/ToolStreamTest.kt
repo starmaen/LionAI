@@ -6,6 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.agent.ToolStreamAccumulator
 
 /** مُجمّع تدفق tool_calls: يجب أن يعيد نفس رسالة المساعد التي يعيدها الرد غير المتدفق. */
 class ToolStreamTest {

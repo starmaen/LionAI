@@ -5,6 +5,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.After
 import org.junit.Test
+import com.lion.ai.web.WebMirrorFilter
+import com.lion.ai.web.WebSessionMirror
 
 /** ربط شات التطبيق بصفحات مزودات الويب: الأحداث الحية والفلتر الذي يمنع تكرار ما أرسله التطبيق. */
 class WebSessionMirrorTest {

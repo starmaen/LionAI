@@ -4,6 +4,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.agent.ToolCall
+import com.lion.ai.tools.AiTools
+import com.lion.ai.tools.CodeRunner
 
 class CodeRunnerTest {
     @Test

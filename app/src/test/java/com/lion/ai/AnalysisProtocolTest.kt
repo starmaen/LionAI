@@ -4,6 +4,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.agent.ToolAgent
+import com.lion.ai.core.AnalysisGrounding
+import com.lion.ai.core.AnalysisProtocol
+import com.lion.ai.tools.CodeRunner
+import com.lion.ai.ui.LionApp
 
 class AnalysisProtocolTest {
     @Test fun analysisRequestsAreRecognised() {

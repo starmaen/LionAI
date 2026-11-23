@@ -1,6 +1,6 @@
-package com.lion.ai
-
+package com.lion.ai.web
 import java.util.concurrent.ConcurrentLinkedQueue
+import com.lion.ai.agent.ToolAgent
 
 /**
  * مركز أحداث الانعكاس الحيّ بين صفحات مزودات الويب وشات التطبيق.

@@ -1,0 +1,1921 @@
+package com.lion.ai.tools
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.security.MessageDigest
+import java.util.UUID
+import com.lion.ai.LionNotificationListener
+import com.lion.ai.MainActivity
+import com.lion.ai.NotificationAccess
+import com.lion.ai.NotificationStore
+import com.lion.ai.agent.AgentSessions
+import com.lion.ai.agent.ArgCoercion
+import com.lion.ai.agent.BranchFlow
+import com.lion.ai.agent.BuildDiagnose
+import com.lion.ai.agent.ChatMode
+import com.lion.ai.agent.TextNorm
+import com.lion.ai.agent.TodoPlan
+import com.lion.ai.agent.ToolAliases
+import com.lion.ai.agent.ToolCall
+import com.lion.ai.agent.ToolCallCodec
+import com.lion.ai.connectors.ConnectorAuth
+import com.lion.ai.connectors.Connectors
+import com.lion.ai.connectors.GitHubClient
+import com.lion.ai.connectors.GitHubErrorHint
+import com.lion.ai.connectors.GitHubException
+import com.lion.ai.connectors.TelegramClient
+import com.lion.ai.connectors.WhatsAppClient
+import com.lion.ai.core.ContentGuard
+import com.lion.ai.core.ContextBuilder
+import com.lion.ai.core.LionEngine
+import com.lion.ai.core.PermissionReason
+import com.lion.ai.core.UnifiedDiff
+import com.lion.ai.data.CheckpointStore
+import com.lion.ai.data.DependencyAudit
+import com.lion.ai.data.FileDelivery
+import com.lion.ai.data.LibraryAudit
+import com.lion.ai.data.LinuxEnv
+import com.lion.ai.data.ManifestStore
+import com.lion.ai.data.PipelinePhase
+import com.lion.ai.data.PipelineState
+import com.lion.ai.data.PipelineStore
+import com.lion.ai.data.ProjectMemory
+import com.lion.ai.data.WorkspaceSnapshot
+import com.lion.ai.ui.TextEdit
+import com.lion.ai.web.WebGrounding
+import com.lion.ai.web.WebTools
+
+enum class ToolGroup(val id: String, val label: String, val icon: String) {
+    GITHUB("github", "GitHub", "🐙"),
+    WEB("web", "الويب", "🌐"),
+    FILES("files", "الملفات", "📁"),
+    DATABASE("database", "قواعد البيانات", "🗄️"),
+    FIREBASE("firebase", "Firebase", "🔥"),
+    CODE("code", "محلل الكود", "🔍"),
+    UTIL("util", "أدوات مساعدة", "🧰"),
+    CONNECTORS("connectors", "الموصلات", "🔌"),
+    COMMS("comms", "الاتصالات", "💬"),
+    SHELL("shell", "التنفيذ والبناء", "⚡"),
+    QUALITY("quality", "بوابات الجودة", "✅"),
+    CONTROL("control", "الحوكمة والمخطط", "🛡️"),
+    MEMORY("memory", "الذاكرة ونقاط الاستئناف", "🧠"),
+    MCP("mcp", "خوادم MCP", "🔗"),
+    META("meta", "إدارة الأدوات", "🧭")
+}
+
+/**
+ * مراحل دورة العمل: كل أداة تنتمي إلى وقتها ومكانها (استكشاف ← تعديل ← تحقق ← نشر).
+ * تُرتَّب قائمة الأدوات في تعليمات المزود حسب المرحلة الحالية للمهمة،
+ * فتراه الأدوات الأقرب لعمله الآن أولاً بدل 242 أداة بلا ترتيب منهجي.
+ */
+enum class ToolPhase(val label: String) {
+    DISCOVERY("الاستكشاف والقراءة"),
+    EDIT("التعديل والكتابة"),
+    VERIFY("التحقق والفحص"),
+    PUBLISH("النشر إلى GitHub"),
+    SUPPORT("المرافق")
+}
+
+/**
+ * [executed] = false: رُفضت الأداة قبل أي تنفيذ (وسائط ناقصة، إذن كتابة، حوكمة، أداة مجهولة) فلم يتغير شيء.
+ * لا تُسجَّل عندئذٍ كعملية «غير مؤكدة»، وإلا طالب التطبيق بالتحقق من تعديل لم يحدث أصلاً.
+ */
+data class ToolResult(val name: String, val output: String, val ok: Boolean, val executed: Boolean = true)
+
+data class ToolAuditEntry(
+    val at: Long,
+    val name: String,
+    val ok: Boolean,
+    val summary: String
+)
+
+/** سجل مختصر لآخر عمليات الأدوات لعرضه في شاشة أدوات المطوّر. */
+object ToolAudit {
+    private const val LIMIT = 60
+    private val entries = ArrayDeque<ToolAuditEntry>()
+
+    fun add(name: String, ok: Boolean, output: String) {
+        synchronized(entries) {
+            entries.addFirst(
+                ToolAuditEntry(
+                    System.currentTimeMillis(),
+                    name,
+                    ok,
+                    output.replace(Regex("\\s+"), " ").trim().take(220)
+                )
+            )
+            while (entries.size > LIMIT) entries.removeLast()
+        }
+    }
+
+    fun recent(limit: Int = 20): List<ToolAuditEntry> = synchronized(entries) {
+        entries.take(limit.coerceIn(1, LIMIT))
+    }
+
+    fun clear() = synchronized(entries) { entries.clear() }
+}
+
+class ToolContext(
+    val context: Context,
+    val prefs: SharedPreferences,
+    val allowWrite: Boolean,
+    val chatId: String = "",
+    val mode: ChatMode = ChatMode.CODE,
+    /** مزود الذكاء النشط وبياناته: تستخدمها أدوات الترجمة التي تحتاج نداء نموذجاً. */
+    val provider: String = "",
+    val model: String = "",
+    val apiKey: String = "",
+    val accountId: String = "",
+    val writeAuthorized: Boolean = true
+)
+
+/** سجل الأدوات + بروتوكول استدعاء موحّد يعمل مع جميع مزودات API. */
+object AiTools {
+    internal data class Def(
+        val name: String,
+        val group: ToolGroup,
+        val signature: String,
+        val description: String,
+        val write: Boolean = false,
+        val connector: String? = null
+    )
+
+    internal val defs = listOf(
+        // GitHub
+        Def("github_whoami", ToolGroup.GITHUB, "{}", "حساب GitHub الحالي"),
+        Def("github_list_repos", ToolGroup.GITHUB, """{"per_page":30}""", "مستودعات الحساب"),
+        Def("github_get_repo", ToolGroup.GITHUB, """{"repo":"owner/name"}""", "بيانات مستودع"),
+        Def("github_repo_overview", ToolGroup.GITHUB, """{"repo":"owner/name"}""", "نظرة شاملة: بيانات + لغات + README + شجرة + آخر commits"),
+        Def("github_create_repo", ToolGroup.GITHUB, """{"name":"repo","description":"","private":true}""", "إنشاء مستودع جديد", true),
+        Def("github_list_tree", ToolGroup.GITHUB, """{"repo":"owner/name","branch":"main","prefix":"app/src/test","count_suffix":"Test.kt","max_entries":300}""", "شجرة الملفات (prefix لتضييق المجلد، وcount_suffix يعيد عدداً محسوباً بدقة؛ لا تعدّ بنفسك)"),
+        Def("github_list_dir", ToolGroup.GITHUB, """{"repo":"owner/name","path":"","branch":""}""", "محتويات مجلد"),
+        Def("github_read_file", ToolGroup.GITHUB, """{"repo":"owner/name","path":"README.md","branch":"","start_line":1,"end_line":120}""", "قراءة ملف؛ مع start_line/end_line تُقرأ الأسطر المطلوبة فقط"),
+        Def("github_latest_run", ToolGroup.GITHUB, """{"repo":"owner/name","branch":"","conclusion":"success"}""", "آخر عملية بناء بالحالة المطلوبة (success أو failure أو any) في استدعاء واحد مع رقمها ورابطها وcommit"),
+        Def("github_write_file", ToolGroup.GITHUB, """{"repo":"owner/name","path":"file.txt","content":"...","message":"...","branch":""}""", "إنشاء أو تعديل ملف (commit)", true),
+        Def("github_delete_file", ToolGroup.GITHUB, """{"repo":"owner/name","path":"file.txt","message":"...","branch":""}""", "حذف ملف", true),
+        Def("github_list_branches", ToolGroup.GITHUB, """{"repo":"owner/name"}""", "الفروع"),
+        Def("github_create_branch", ToolGroup.GITHUB, """{"repo":"owner/name","branch":"feature","from":"main"}""", "إنشاء فرع", true),
+        Def("github_list_commits", ToolGroup.GITHUB, """{"repo":"owner/name","branch":"","path":""}""", "آخر التغييرات"),
+        Def("github_list_issues", ToolGroup.GITHUB, """{"repo":"owner/name","state":"open"}""", "Issues"),
+        Def("github_create_issue", ToolGroup.GITHUB, """{"repo":"owner/name","title":"...","body":"...","labels":["bug"]}""", "إنشاء Issue", true),
+        Def("github_comment_issue", ToolGroup.GITHUB, """{"repo":"owner/name","number":1,"body":"..."}""", "تعليق على Issue/PR", true),
+        Def("github_list_prs", ToolGroup.GITHUB, """{"repo":"owner/name","state":"open"}""", "Pull Requests"),
+        Def("github_create_pr", ToolGroup.GITHUB, """{"repo":"owner/name","title":"...","head":"feature","base":"main","body":""}""", "إنشاء Pull Request", true),
+        Def("github_search_repos", ToolGroup.GITHUB, """{"query":"kotlin android","per_page":10}""", "بحث المستودعات"),
+        Def("github_search_code", ToolGroup.GITHUB, """{"query":"repo:owner/name keyword"}""", "بحث داخل الكود"),
+        Def("github_workflow_runs", ToolGroup.GITHUB, """{"repo":"owner/name","per_page":10}""", "أحدث عمليات GitHub Actions"),
+        Def("github_list_workflows", ToolGroup.GITHUB, """{"repo":"owner/name"}""", "ملفات workflows ومعرّفاتها"),
+        Def("github_workflow_jobs", ToolGroup.GITHUB, """{"repo":"owner/name","run_id":123}""", "وظائف وخطوات عملية بناء"),
+        Def("github_job_log", ToolGroup.GITHUB, """{"repo":"owner/name","job_id":456,"max_chars":12000}""", "سجل وظيفة بناء لمعرفة سبب الفشل"),
+        Def("github_rerun", ToolGroup.GITHUB, """{"repo":"owner/name","run_id":123}""", "إعادة تشغيل عملية بناء", true),
+        Def("github_cancel", ToolGroup.GITHUB, """{"repo":"owner/name","run_id":123}""", "إلغاء عملية بناء جارية", true),
+        Def("github_dispatch", ToolGroup.GITHUB, """{"repo":"owner/name","workflow_id":123,"ref":"main","inputs":{}}""", "بدء workflow يدوياً (بناء الآن)", true),
+        Def("github_list_artifacts", ToolGroup.GITHUB, """{"repo":"owner/name","run_id":123}""", "مخرجات البناء (APK وغيرها)"),
+        Def("github_download_artifact", ToolGroup.GITHUB, """{"repo":"owner/name","artifact_id":123,"name":"LionAI.zip"}""", "تنزيل مخرج بناء إلى مساحة العمل", true),
+        Def("github_clone", ToolGroup.GITHUB, """{"repo":"owner/name","ref":"main","target":"repos/owner/name"}""", "تنزيل المستودع كامل وفك ضغطه في مساحة العمل", true),
+        Def("github_commit_files", ToolGroup.GITHUB, """{"repo":"owner/name","branch":"","message":"...","files":[{"path":"a.kt","content":"..."}],"delete":["old.txt"]}""", "commit واحد لعدة ملفات (تعديل/إنشاء/حذف). اترك branch فارغاً فيُستخدم فرع العمل النشط تلقائياً", true),
+        Def("github_bootstrap_project", ToolGroup.GITHUB, """{"name":"my-app","description":"","private":true,"base":"main","branch":"feature/setup","files":[{"path":"README.md","content":"# ..."}],"gitignore":"Kotlin","license":"mit","open_pr":false}""", "إنشاء مشروع GitHub كامل: مستودع + ملفات أولية + فرع + Pull Request اختياري", true),
+        Def("github_create_repo_from_template", ToolGroup.GITHUB, """{"template":"owner/template-repo","name":"my-app","description":"","private":true}""", "إنشاء مستودع من قالب GitHub جاهز", true),
+
+        // Web
+        Def("web_fetch", ToolGroup.WEB, """{"url":"https://...","links":true,"max_chars":12000}""", "جلب صفحة واستخراج النص والروابط والصور"),
+        Def("web_search", ToolGroup.WEB, """{"query":"..."}""", "بحث ويب سريع بمصادر"),
+        Def("web_api", ToolGroup.WEB, """{"url":"https://...","method":"GET","body":"","content_type":"application/json"}""", "استدعاء API وإرجاع JSON/نص"),
+        Def("web_download", ToolGroup.WEB, """{"url":"https://...","name":"file.bin"}""", "تنزيل ملف إلى مساحة العمل"),
+
+        // Files
+        Def("file_list", ToolGroup.FILES, """{"path":""}""", "عرض ملفات مساحة العمل"),
+        Def("file_search", ToolGroup.FILES, """{"query":"TODO","path":"","max_results":50}""", "بحث نصي في مساحة العمل (اسم/مسار/محتوى)"),
+        Def("file_read", ToolGroup.FILES, """{"path":"src/Main.kt","start_line":1,"end_line":120}""", "قراءة ملف من مساحة العمل؛ الملف الكبير يُعرض على صفحات: التذييل يخبرك بآخر سطر عُرض فتابع بـ start_line التالي؛ max_chars لصفحة أكبر (حتى 60000)"),
+        Def("repo_map", ToolGroup.FILES, """{"path":"","max_files":200,"max_chars":12000}""", "خريطة المشروع: الملفات مع تواقيع الأصناف والدوال فقط بلا أجسام؛ ابدأ بها ثم اقرأ نطاق أسطر محدداً"),
+        Def("boot_info", ToolGroup.FILES, """{"path":"uploads/boot.img"}""", "تحليل ترويسة boot/recovery.img (إصدار، أحجام، cmdline)"),
+        Def("boot_unpack", ToolGroup.FILES, """{"path":"uploads/boot.img","out_dir":"boot_unpacked"}""", "فك boot/recovery.img: kernel وramdisk (إلى مجلد) وdtb وheader.json", true),
+        Def("boot_repack", ToolGroup.FILES, """{"dir":"boot_unpacked","target":"deliverables/boot-new.img"}""", "إعادة تركيب boot/recovery.img من مجلد الفك بعد التعديل (غير موقّعة)", true),
+        Def("image_info", ToolGroup.FILES, """{"path":"uploads/photo.jpg"}""", "معلومات صورة أو PDF: الصيغة الحقيقية من المحتوى، الأبعاد، الحجم، اتجاه EXIF، الجهاز والتاريخ، وتحذير GPS"),
+        Def("image_read", ToolGroup.FILES, """{"path":"uploads/screenshot.png","mode":"auto","question":"","more":[],"pages":"1","engine":"auto","max_chars":12000}""", "قراءة وتحليل صورة (أو صفحات PDF ممسوحة) بأي صيغة وإرجاعها كنص حتى لو كان مزودك لا يرى الصور: mode=auto|ocr|describe|ui|table|error؛ more=صور إضافية (حتى 6)؛ question لتركيز التحليل؛ engine=auto|vision|local"),
+        Def("pdf_info", ToolGroup.FILES, """{"path":"uploads/a.pdf"}""", "عدد صفحات PDF وبياناته"),
+        Def("pdf_read", ToolGroup.FILES, """{"path":"uploads/a.pdf","pages":"1-5","max_chars":12000}""", "قراءة نص PDF (كل الصفحات أو نطاق)"),
+        Def("pdf_merge", ToolGroup.FILES, """{"paths":["uploads/a.pdf","uploads/b.pdf"],"target":"deliverables/merged.pdf"}""", "دمج عدة ملفات PDF في ملف واحد", true),
+        Def("pdf_split", ToolGroup.FILES, """{"path":"uploads/a.pdf","pages":"1-3,7","target":"deliverables/part.pdf"}""", "استخراج صفحات محددة من PDF", true),
+        Def("pdf_create", ToolGroup.FILES, """{"text":"...","target":"deliverables/doc.pdf"}""", "إنشاء PDF من نص (يدعم العربية)", true),
+        Def("file_read_many", ToolGroup.FILES, """{"paths":["src/Main.kt","README.md"],"max_chars":6000}""", "قراءة عدة ملفات في طلب واحد"),
+        Def("file_stat", ToolGroup.FILES, """{"path":"src"}""", "حجم/نوع/أسطر ملف أو إحصاء مجلد"),
+        Def("file_write", ToolGroup.FILES, """{"path":"src/Main.kt","content":"..."}""", "إنشاء/تعديل ملف", true),
+        Def("file_delete", ToolGroup.FILES, """{"path":"old.txt","recursive":false}""", "حذف ملف/مجلد", true),
+        Def("file_mkdir", ToolGroup.FILES, """{"path":"src"}""", "إنشاء مجلد", true),
+        Def("file_zip_list", ToolGroup.FILES, """{"path":"project.zip"}""", "محتويات أرشيف ZIP"),
+        Def("file_zip_read", ToolGroup.FILES, """{"path":"project.zip","entry":"README.md"}""", "قراءة مدخل من ZIP"),
+        Def("file_present", ToolGroup.FILES, """{"path":"dist/app.zip"}""", "تسليم ملف أو مجلد للمستخدم كبطاقة تنزيل في الشات (المجلد يُضغط ZIP تلقائياً). استدعِها بعد إنشاء أي ملف مطلوب"),
+        Def("file_zip_create", ToolGroup.FILES, """{"target":"project.zip","sources":["src","README.md"]}""", "إنشاء ZIP", true),
+        Def("file_unzip", ToolGroup.FILES, """{"path":"project.zip","target":"project","overwrite":false}""", "فك ضغط ZIP داخل مساحة العمل", true),
+        Def("file_append", ToolGroup.FILES, """{"path":"notes.txt","content":"..."}""", "إضافة نص إلى نهاية ملف", true),
+        Def("file_move", ToolGroup.FILES, """{"from":"old.txt","to":"new.txt","overwrite":false}""", "نقل/إعادة تسمية ملف أو مجلد", true),
+        Def("file_copy", ToolGroup.FILES, """{"from":"a.kt","to":"b.kt","overwrite":false}""", "نسخ ملف أو مجلد", true),
+        Def("file_tree", ToolGroup.FILES, """{"path":"","max_files":300,"count_suffix":".kt"}""", "شجرة ملفات المشروع (count_suffix يعيد عدداً محسوباً بدقة؛ لا تعدّ بنفسك)", ),
+        Def("file_checksum", ToolGroup.FILES, """{"path":"app.apk","algorithm":"sha256"}""", "بصمة MD5/SHA1/SHA256 لملف"),
+        Def("file_verify", ToolGroup.FILES, """{"path":"","algorithm":"sha256","baseline":"integrity-baseline.json","max_files":5000}""", "فحص سلامة المشروع: بصمات كل الملفات، الفارغة، المكررة، والمقارنة بخط أساس"),
+        Def("file_integrity_save", ToolGroup.FILES, """{"path":"","output":"integrity-baseline.json","algorithm":"sha256"}""", "حفظ خط أساس لبصمات ملفات المشروع للتحقق لاحقاً", true),
+        Def("file_diff", ToolGroup.FILES, """{"first":"old.kt","second":"new.kt"}""", "مقارنة ملفين وإظهار الفروق"),
+        Def("read_file", ToolGroup.FILES, """{"path":"src/Main.kt","max_chars":12000}""", "قراءة ملف من مساحة العمل (اسم متوافق مع OpenCode)"),
+        Def("write_file", ToolGroup.FILES, """{"path":"src/Main.kt","content":"..."}""", "إنشاء/تعديل ملف داخل مساحة العمل", true),
+        Def("list_dir", ToolGroup.FILES, """{"path":""}""", "استعراض محتويات مجلد في مساحة العمل"),
+
+        // Database
+        Def("db_list", ToolGroup.DATABASE, "{}", "قواعد SQLite الموجودة"),
+        Def("db_schema", ToolGroup.DATABASE, """{"db":"app"}""", "مخطط الجداول"),
+        Def("db_query", ToolGroup.DATABASE, """{"db":"app","sql":"SELECT * FROM t LIMIT 20"}""", "تنفيذ استعلام SQL"),
+        Def("db_import_json", ToolGroup.DATABASE, """{"db":"app","table":"items","json":"[{\\"name\\":\\"A\\"}]","replace":false}""", "استيراد JSON إلى جدول", true),
+        Def("db_export_json", ToolGroup.DATABASE, """{"db":"app","table":"items"}""", "تصدير جدول JSON"),
+        Def("db_delete", ToolGroup.DATABASE, """{"db":"old"}""", "حذف قاعدة بيانات", true),
+
+        // Firebase عبر REST (Firestore + Storage)
+        Def("firebase_status", ToolGroup.FIREBASE, "{}", "حالة إعداد Firebase (Project/API key/Token) دون كشف الأسرار"),
+        Def("firestore_get", ToolGroup.FIREBASE, """{"path":"users/uid"}""", "قراءة مستند Firestore"),
+        Def("firestore_query", ToolGroup.FIREBASE, """{"collection":"users","limit":20,"page_token":""}""", "سرد مستندات مجموعة Firestore"),
+        Def("firestore_set", ToolGroup.FIREBASE, """{"path":"users/uid","data":{"name":"A"},"merge":true}""", "كتابة/تحديث مستند Firestore", true),
+        Def("storage_list", ToolGroup.FIREBASE, """{"bucket":"my-app.appspot.com","prefix":"","limit":20}""", "سرد ملفات Firebase Storage"),
+        Def("secret_scan", ToolGroup.QUALITY, """{"path":""}""", "فحص مساحة العمل بحثاً عن مفاتيح/أسرار قبل الدفع"),
+        Def("site_probe", ToolGroup.WEB, """{"url":"https://example.com"}""", "فحص موقع/API: الحالة والرؤوس الأمنية ومتطلبات المصادقة"),
+
+        // Code
+        Def("code_analyze", ToolGroup.CODE, """{"name":"Main.kt","code":"..."}""", "تحليل كود نصي: مقاييس/تعقيد/TODO/اعتماديات"),
+        Def("code_analyze_file", ToolGroup.CODE, """{"path":"src/Main.kt"}""", "تحليل ملف من مساحة العمل"),
+        Def("code_project_analyze", ToolGroup.CODE, """{"path":"","max_files":80}""", "تحليل مشروع كامل في مساحة العمل"),
+        Def("code_patch", ToolGroup.CODE, """{"path":"Main.kt","find":"...","replace":"...","all":false}""", "تعديل دقيق: استبدال نص داخل ملف (مع نسخة احتياطية)", true),
+        Def("code_review", ToolGroup.CODE, """{"path":"","max_files":30}""", "مراجعة آلية سريعة للمشروع واكتشاف المخاطر"),
+        Def("code_translate", ToolGroup.CODE, """{"path":"Main.kt","text":"","name":"","to":"Kotlin","notes":""}""", "ترجمة ملف/كود إلى لغة أخرى عبر النموذج النشط (معاينة دون حفظ)"),
+        Def("code_translate_save", ToolGroup.CODE, """{"path":"a.py","text":"","name":"","to":"Kotlin","out":"","notes":""}""", "ترجمة كود إلى لغة أخرى وحفظ الناتج داخل مساحة العمل", true),
+        Def("dependency_audit", ToolGroup.CODE, """{"path":"","online":true,"max_files":5000}""", "تدقيق المكتبات: Gradle/Maven/npm/Python/Dart/Rust/Go + ثغرات OSV + تعارض الإصدارات"),
+        Def("library_versions", ToolGroup.CODE, """{"path":"","name":"react","ecosystem":"npm","current_version":"18.0.0","max":12,"online":true}""", "أحدث إصدار وترخيص للمكتبات + مقارنة المثبّت (تقفّي الترقيات)"),
+        Def("build_diagnose", ToolGroup.CODE, """{"repo":"owner/name","run_id":0,"file":"","text":""}""", "تشخيص فشل البناء: يجلب سجل آخر عملية فاشلة (أو run_id أو ملف سجل أو نص) ويستخرج المهمة والسبب والأخطاء ملف:سطر مع مقتطف الكود"),
+        Def("code_doctor", ToolGroup.CODE, """{"path":"","online":false,"max_files":3000}""", "تقرير جاهزية شامل: بنية، صحة كود، اختبارات، سلسلة بناء، اعتماديات، وحكم نهائي"),
+
+        // Utilities
+        Def("util_json", ToolGroup.UTIL, """{"text":"{...}","indent":2}""", "تنسيق/التحقق من JSON"),
+        Def("util_base64", ToolGroup.UTIL, """{"text":"...","mode":"encode|decode"}""", "Base64"),
+        Def("util_hash", ToolGroup.UTIL, """{"text":"...","algorithm":"sha256|md5|sha1"}""", "تجزئة Hash"),
+        Def("util_url", ToolGroup.UTIL, """{"text":"...","mode":"encode|decode"}""", "URL encode/decode"),
+        Def("util_regex", ToolGroup.UTIL, """{"pattern":"\\\\d+","text":"...","ignore_case":false}""", "اختبار تعبير نمطي"),
+        Def("util_uuid", ToolGroup.UTIL, "{}", "UUID جديد"),
+        Def("util_timestamp", ToolGroup.UTIL, "{}", "الوقت الحالي Unix/ISO"),
+        Def("util_jwt", ToolGroup.UTIL, """{"token":"..."}""", "فك JWT وقراءة الحقول والانتهاء (بدون تحقق)"),
+        Def("util_cron", ToolGroup.UTIL, """{"cron":"0 9 * * *"}""", "شرح تعبير Cron وتوقع التنفيذ القادم"),
+        Def("util_diff", ToolGroup.UTIL, """{"first":"...","second":"..."}""", "مقارنة نصين وإظهار الفروق"),
+        Def("util_csv", ToolGroup.UTIL, """{"text":"a,b\n1,2","query":"SELECT * LIMIT 10"}""", "تحليل CSV واستعلام بسيط"),
+        Def("util_slug", ToolGroup.UTIL, """{"text":"..."}""", "إنشاء slug آمن من نص"),
+        Def("util_color", ToolGroup.UTIL, """{"color":"#FFB800"}""", "تحويل لون HEX إلى RGB/HSL"),
+        Def("util_regex_replace", ToolGroup.UTIL, """{"pattern":"\\d+","text":"a1b2","replacement":"#","ignore_case":false}""", "استبدال بتعبير نمطي"),
+
+        // Connectors
+        Def("connectors_status", ToolGroup.CONNECTORS, "{}", "حالة الموصلات والحسابات المربوطة"),
+        Def("connectors_test", ToolGroup.CONNECTORS, "{}", "اختبار فعلي لصلاحية كل الموصلات المربوطة"),
+        Def("drive_search", ToolGroup.CONNECTORS, """{"query":"تقرير","max":10}""", "بحث في ملفات Google Drive", connector = "google_drive"),
+        Def("drive_open", ToolGroup.CONNECTORS, """{"url_or_id":"https://drive.google.com/drive/folders/...","max_chars":12000}""", "فتح رابط/معرّف ملف أو مجلد Drive وعرض محتواه", connector = "google_drive"),
+        Def("drive_list", ToolGroup.CONNECTORS, """{"max":50,"folder_id":""}""", "أحدث ملفات Drive أو محتويات مجلد", connector = "google_drive"),
+        Def("drive_read", ToolGroup.CONNECTORS, """{"file_id":"...","max_chars":12000}""", "قراءة محتوى ملف نصي من Drive", connector = "google_drive"),
+        Def("drive_download", ToolGroup.CONNECTORS, """{"file_id":"...","name":"file.pdf"}""", "تنزيل ملف من Drive إلى مساحة العمل", true, "google_drive"),
+        Def("drive_upload", ToolGroup.CONNECTORS, """{"name":"report.txt","path":"","content":"...","mime":"text/plain","folder_id":""}""", "رفع ملف/نص إلى Drive", true, "google_drive"),
+        Def("drive_update", ToolGroup.CONNECTORS, """{"file_id":"...","content":"...","path":"","mime":"text/plain"}""", "تعديل محتوى ملف نصي موجود", true, "google_drive"),
+        Def("drive_mkdir", ToolGroup.CONNECTORS, """{"name":"مجلد","folder_id":""}""", "إنشاء مجلد في Drive", true, "google_drive"),
+        Def("drive_move", ToolGroup.CONNECTORS, """{"file_id":"...","folder_id":"...","name":""}""", "نقل ملف إلى مجلد آخر", true, "google_drive"),
+        Def("drive_rename", ToolGroup.CONNECTORS, """{"file_id":"...","name":"الاسم الجديد"}""", "إعادة تسمية ملف", true, "google_drive"),
+        Def("drive_copy", ToolGroup.CONNECTORS, """{"file_id":"...","name":"نسخة","folder_id":""}""", "نسخ ملف", true, "google_drive"),
+        Def("drive_trash", ToolGroup.CONNECTORS, """{"file_id":"...","permanent":false}""", "نقل ملف إلى السلة أو حذفه نهائياً", true, "google_drive"),
+        Def("drive_meta", ToolGroup.CONNECTORS, """{"file_id":"..."}""", "بيانات ملف Drive والمالك والصلاحيات", connector = "google_drive"),
+        Def("gmail_search", ToolGroup.CONNECTORS, """{"query":"from:someone","max":10}""", "بحث في Gmail", connector = "gmail"),
+        Def("gmail_read", ToolGroup.CONNECTORS, """{"message_id":"...","max_chars":12000}""", "قراءة رسالة بريد كاملة مع قائمة المرفقات", connector = "gmail"),
+        Def("gmail_send", ToolGroup.CONNECTORS, """{"to":"a@b.com","subject":"...","body":"...","cc":"","bcc":"","html":false,"from":"","attachments":["downloads/a.pdf"],"thread_id":"","in_reply_to":""}""", "إرسال بريد إلكتروني (يدعم المرفقات والرد على محادثة)", true, "gmail"),
+        Def("gmail_draft", ToolGroup.CONNECTORS, """{"to":"a@b.com","subject":"...","body":"...","cc":"","bcc":"","html":false,"from":"","attachments":[]}""", "حفظ رسالة كمسودة بدل إرسالها", true, "gmail"),
+        Def("gmail_labels", ToolGroup.CONNECTORS, "{}", "تسميات Gmail ومعرّفاتها", connector = "gmail"),
+        Def("gmail_modify", ToolGroup.CONNECTORS, """{"message_id":"...","add":["UNREAD"],"remove":["INBOX"]}""", "تعديل تسميات رسالة (قراءة/أرشفة/نجمة)", true, "gmail"),
+        Def("gmail_trash", ToolGroup.CONNECTORS, """{"message_id":"...","permanent":false}""", "نقل رسالة إلى المهملات أو حذفها نهائياً", true, "gmail"),
+        Def("gmail_attachment", ToolGroup.CONNECTORS, """{"message_id":"...","attachment_id":"...","name":"file.pdf"}""", "تنزيل مرفق Gmail إلى مساحة العمل", true, "gmail"),
+        Def("gmail_profile", ToolGroup.CONNECTORS, "{}", "بيانات حساب Gmail وإحصاءات الرسائل", connector = "gmail"),
+        Def("calendar_list", ToolGroup.CONNECTORS, """{"days":7,"max":20,"calendar_id":"primary"}""", "المواعيد القادمة", connector = "google_calendar"),
+        Def("calendar_calendars", ToolGroup.CONNECTORS, "{}", "قائمة التقاويم ومعرّفاتها", connector = "google_calendar"),
+        Def("calendar_create", ToolGroup.CONNECTORS, """{"summary":"اجتماع","start":"2026-10-27T10:00:00+03:00","end":"","description":"","location":"","timezone":"Asia/Riyadh","attendees":["a@b.com"],"calendar_id":"primary"}""", "إنشاء موعد", true, "google_calendar"),
+        Def("calendar_update", ToolGroup.CONNECTORS, """{"event_id":"...","summary":"","start":"","end":"","description":"","location":"","timezone":"","calendar_id":"primary"}""", "تعديل موعد موجود", true, "google_calendar"),
+        Def("calendar_delete", ToolGroup.CONNECTORS, """{"event_id":"...","calendar_id":"primary"}""", "حذف موعد", true, "google_calendar"),
+        Def("calendar_quick_add", ToolGroup.CONNECTORS, """{"text":"اجتماع غداً الساعة 10"}""", "إنشاء موعد بلغة طبيعية", true, "google_calendar"),
+        Def("notion_search", ToolGroup.CONNECTORS, """{"query":"...","max":10}""", "بحث في Notion", connector = "notion"),
+        Def("notion_read", ToolGroup.CONNECTORS, """{"page_id":"...","max_chars":12000}""", "قراءة صفحة Notion", connector = "notion"),
+        Def("notion_create", ToolGroup.CONNECTORS, """{"parent_page":"...","title":"...","content":"..."}""", "إنشاء صفحة Notion", true, "notion"),
+        Def("notion_append", ToolGroup.CONNECTORS, """{"page_id":"...","content":"..."}""", "إضافة محتوى إلى صفحة Notion", true, "notion"),
+        Def("slack_channels", ToolGroup.CONNECTORS, """{"max":50}""", "قنوات Slack", connector = "slack"),
+        Def("slack_post", ToolGroup.CONNECTORS, """{"channel":"general","text":"..."}""", "إرسال رسالة Slack", true, "slack"),
+        Def("slack_history", ToolGroup.CONNECTORS, """{"channel":"general","max":20}""", "آخر رسائل قناة Slack", connector = "slack"),
+        Def("connector_get", ToolGroup.CONNECTORS, """{"path":"/items"}""", "GET من خدمة REST المخصّصة", connector = "generic"),
+        Def("connector_request", ToolGroup.CONNECTORS, """{"path":"/items","method":"POST","body":"{}"}""", "طلب GET/POST/PUT/PATCH إلى خدمة REST المخصّصة", true, "generic"),
+
+        // Developer execution loop
+        Def("github_push_workspace", ToolGroup.GITHUB, """{"repo":"owner/name","path":"repos/owner/name","branch":"","message":"...","delete_missing":false,"dry_run":true,"confirm_large":false}""", "رفع مجلد المستودع (لا جذر مساحة العمل) دفعة واحدة عبر مقارنة blob. أكثر من 30 ملفاً جديداً يحتاج confirm_large=true. استعمل dry_run أولاً. اترك branch فارغاً فيُستخدم فرع العمل النشط تلقائياً", true),
+        Def("github_get_run", ToolGroup.GITHUB, """{"repo":"owner/name","run_id":0,"branch":""}""", "حالة عملية بناء واحدة (اترك run_id=0 لأحدث عملية على الفرع أو المستودع)"),
+        Def("github_wait_run", ToolGroup.GITHUB, """{"repo":"owner/name","branch":"","run_id":0,"timeout_sec":420}""", "انتظار انتهاء أحدث بناء على فرع العمل النشط (اترك branch فارغاً) ثم إرجاع سجل الفشل تلقائياً"),
+        Def("github_run_logs", ToolGroup.GITHUB, """{"repo":"owner/name","run_id":123,"max_chars":12000}""", "سجل وظائف عملية بناء كامل (للفشل والنجاح)"),
+        Def("github_compare", ToolGroup.GITHUB, """{"repo":"owner/name","base":"main","head":"feature"}""", "مقارنة فرعين: commits والملفات والفروق"),
+        Def("github_pr_files", ToolGroup.GITHUB, """{"repo":"owner/name","number":1}""", "ملفات PR وتغييراتها"),
+        Def("github_merge_pr", ToolGroup.GITHUB, """{"repo":"owner/name","number":1,"method":"squash","commit_title":""}""", "دمج Pull Request", true),
+        Def("github_review_pr", ToolGroup.GITHUB, """{"repo":"owner/name","number":1,"event":"APPROVE|REQUEST_CHANGES|COMMENT","body":"..."}""", "مراجعة PR واعتماده أو طلب تعديلات", true),
+        Def("github_close_issue", ToolGroup.GITHUB, """{"repo":"owner/name","number":1}""", "إغلاق Issue", true),
+        Def("github_get_pr", ToolGroup.GITHUB, """{"repo":"owner/name","number":1}""", "تفاصيل Pull Request: الحالة وقابلية الدمج والفروع وحجم التغيير"),
+        Def("github_pr_checks", ToolGroup.GITHUB, """{"repo":"owner/name","number":0,"ref":""}""", "فحوص CI لـPR (number) أو لفرع/SHA (ref): نجح/فشل/قيد التنفيذ لكل فحص"),
+        Def("github_get_commit", ToolGroup.GITHUB, """{"repo":"owner/name","ref":"sha-or-branch"}""", "كوميت واحد بملفاته وإحصاءاته"),
+        Def("github_list_comments", ToolGroup.GITHUB, """{"repo":"owner/name","number":1}""", "تعليقات Issue أو Pull Request"),
+        Def("github_list_releases", ToolGroup.GITHUB, """{"repo":"owner/name"}""", "إصدارات المستودع (Releases)"),
+        Def("github_rerun_failed", ToolGroup.GITHUB, """{"repo":"owner/name","run_id":0,"branch":""}""", "إعادة تشغيل المهام الفاشلة فقط (run_id=0: أحدث عملية فاشلة)", true),
+        Def("github_update_pr", ToolGroup.GITHUB, """{"repo":"owner/name","number":1,"title":"","body":"","state":"open|closed","base":""}""", "تعديل PR: عنوان/وصف/إغلاق/إعادة فتح/فرع أساسي (الحقول الفارغة لا تتغير)", true),
+        Def("github_update_issue", ToolGroup.GITHUB, """{"repo":"owner/name","number":1,"title":"","body":"","state":"open|closed","labels":[],"assignees":[]}""", "تعديل Issue: عنوان/وصف/حالة/وسوم/مسندون (الحقول الفارغة لا تتغير)", true),
+        Def("github_cleanup_runs", ToolGroup.GITHUB, """{"repo":"owner/name","keep":20,"older_than_days":14,"dry_run":true}""", "صيانة: حذف عمليات البناء المكتملة القديمة (معاينة افتراضياً؛ dry_run=false للتنفيذ)", true),
+        Def("github_list_tags", ToolGroup.GITHUB, """{"repo":"owner/name"}""", "وسوم الإصدارات"),
+        Def("github_create_tag", ToolGroup.GITHUB, """{"repo":"owner/name","name":"v1.0.0","from":"main"}""", "إنشاء وسم إصدار", true),
+        Def("github_create_release", ToolGroup.GITHUB, """{"repo":"owner/name","tag":"v1.0.0","name":"","body":"","draft":false,"prerelease":false}""", "إنشاء Release", true),
+        Def("github_delete_branch", ToolGroup.GITHUB, """{"repo":"owner/name","branch":"feature"}""", "حذف فرع واحد (لا يحذف الفرع الافتراضي عادةً)", true),
+        Def(
+            "github_delete_branches",
+            ToolGroup.GITHUB,
+            """{"repo":"owner/name","branches":["feature/x","tmp/y"],"prefix":"feature/","pattern":"^tmp-.*","keep":["dev"],"dry_run":false}""",
+            "حذف فروع مجمّعة دفعة واحدة: بأسماء صريحة (branches) أو ببادئة (prefix) أو نمط (pattern)، مع استثناء الفرع الافتراضي والمستثنى في keep تلقائياً",
+            true
+        ),
+
+        // Files: precise patch
+        Def("file_edit", ToolGroup.FILES, """{"path":"src/Main.kt","old":"النص الحالي حرفياً","new":"النص الجديد","replace_all":false}""", "تعديل ملف باستبدال نصي (الأوثق والأسهل؛ فضّله على file_apply_patch)", true),
+    Def("file_apply_patch", ToolGroup.FILES, """{"path":"src/Main.kt","patch":"@@ -1,2 +1,2 @@\n ...","backup":true}""", "تطبيق unified diff بدقة ورفض عدم التطابق", true),
+
+        // Meta / tool discovery
+        Def("tools_schema", ToolGroup.META, """{"group":"github|web|files|database|firebase|code|util|connectors|comms|shell|quality|control|memory|mcp|meta"}""", "تحميل مخطط أدوات مجموعة لم تظهر في السياق"),
+        Def("tools_request_access", ToolGroup.META, """{"resource":"github|files|shell|connector|android permission","reason":"سبب الحاجة للوصول"}""", "طلب الوصول عبر بطاقة القرار؛ لا يمنح صلاحيات تلقائياً"),
+        Def("tools_groups", ToolGroup.META, "{}", "حالة مجموعات الأدوات والموصلات والصلاحيات"),
+        Def("todo_write", ToolGroup.META, """{"items":[{"text":"الخطوة","status":"pending|in_progress|done"}]}""", "كتابة/تحديث خطة المهام (قائمة خطوات بحالاتها) لتتبّع التقدّم في المهام الطويلة؛ تستبدل الخطة السابقة كاملة"),
+
+        // Telegram Bot API
+        Def("telegram_status", ToolGroup.COMMS, "{}", "بيانات البوت وقدراته", connector = "telegram"),
+        Def("telegram_updates", ToolGroup.COMMS, """{"offset":0,"limit":50}""", "أحدث تحديثات البوت (رسائل/أزرار) مع تحديث offset تلقائياً", connector = "telegram"),
+        Def("telegram_send", ToolGroup.COMMS, """{"chat_id":"...","text":"...","parse_mode":"Markdown","reply_to":0,"thread_id":0}""", "إرسال رسالة Telegram", true, "telegram"),
+        Def("telegram_send_media", ToolGroup.COMMS, """{"chat_id":"...","type":"photo","path":"downloads/a.jpg","url":"","caption":""}""", "إرسال صورة/ملف/فيديو/صوت من مساحة العمل أو رابط", true, "telegram"),
+        Def("telegram_edit", ToolGroup.COMMS, """{"chat_id":"...","message_id":1,"text":"...","parse_mode":"Markdown"}""", "تعديل رسالة بوت", true, "telegram"),
+        Def("telegram_delete", ToolGroup.COMMS, """{"chat_id":"...","message_id":1}""", "حذف رسالة", true, "telegram"),
+        Def("telegram_forward", ToolGroup.COMMS, """{"chat_id":"...","from_chat_id":"...","message_id":1}""", "تحويل رسالة", true, "telegram"),
+        Def("telegram_pin", ToolGroup.COMMS, """{"chat_id":"...","message_id":1,"notify":false}""", "تثبيت رسالة", true, "telegram"),
+        Def("telegram_chat_info", ToolGroup.COMMS, """{"chat_id":"..."}""", "بيانات محادثة/قناة/مجموعة", connector = "telegram"),
+        Def("telegram_members", ToolGroup.COMMS, """{"chat_id":"..."}""", "مشرفو المجموعة/القناة", connector = "telegram"),
+        Def("telegram_file_download", ToolGroup.COMMS, """{"file_id":"...","name":"file.bin"}""", "تنزيل ملف أرسله البوت إلى مساحة العمل", true, "telegram"),
+        Def("telegram_webhook_set", ToolGroup.COMMS, """{"url":"https://...","secret":""}""", "ضبط Webhook للبوت", true, "telegram"),
+        Def("telegram_webhook_delete", ToolGroup.COMMS, "{}", "حذف Webhook (لتفعيل polling)", true, "telegram"),
+        Def("telegram_webhook_info", ToolGroup.COMMS, "{}", "حالة Webhook", connector = "telegram"),
+        Def("telegram_poll", ToolGroup.COMMS, """{"chat_id":"...","question":"...","options":["أ","ب"]}""", "إرسال استطلاع", true, "telegram"),
+        Def("telegram_commands", ToolGroup.COMMS, """{"commands":["start:ابدأ","help:مساعدة"]}""", "ضبط أوامر البوت", true, "telegram"),
+        Def("telegram_invite", ToolGroup.COMMS, """{"chat_id":"...","name":"","member_limit":0}""", "إنشاء رابط دعوة", true, "telegram"),
+        Def("telegram_admin", ToolGroup.COMMS, """{"chat_id":"...","user_id":123,"action":"ban|unban|promote"}""", "إدارة عضو (حظر/رفع حظر/ترقية)", true, "telegram"),
+
+        // WhatsApp Business Cloud API
+        Def("whatsapp_status", ToolGroup.COMMS, "{}", "بيانات رقم WhatsApp Business وجودته", connector = "whatsapp"),
+        Def("whatsapp_send", ToolGroup.COMMS, """{"to":"9665...","text":"...","preview_url":false}""", "إرسال رسالة نصية WhatsApp Business", true, "whatsapp"),
+        Def("whatsapp_template", ToolGroup.COMMS, """{"to":"9665...","name":"hello_world","language":"ar","components":[]}""", "إرسال قالب معتمد", true, "whatsapp"),
+        Def("whatsapp_media", ToolGroup.COMMS, """{"to":"9665...","type":"image","link":"","path":"downloads/a.jpg","caption":""}""", "إرسال وسائط (رابط أو ملف)", true, "whatsapp"),
+        Def("whatsapp_mark_read", ToolGroup.COMMS, """{"message_id":"wamid..."}""", "تعليم رسالة كمقروءة", true, "whatsapp"),
+        Def("whatsapp_templates", ToolGroup.COMMS, """{"waba_id":"..."}""", "قوالب WhatsApp Business", connector = "whatsapp"),
+        Def("whatsapp_profile", ToolGroup.COMMS, "{}", "ملف نشاط WhatsApp Business", connector = "whatsapp"),
+        Def("whatsapp_numbers", ToolGroup.COMMS, """{"waba_id":"..."}""", "أرقام WABA", connector = "whatsapp"),
+        Def("whatsapp_download", ToolGroup.COMMS, """{"media_id":"...","name":"file.bin"}""", "تنزيل وسائط WhatsApp إلى مساحة العمل", true, "whatsapp"),
+
+        // On-device notification bridge (WhatsApp/Telegram personal accounts)
+        Def("notifications_status", ToolGroup.COMMS, "{}", "حالة صلاحية الإشعارات وعدد الرسائل المحفوظة"),
+        Def("notifications_list", ToolGroup.COMMS, """{"app":"whatsapp|telegram|","query":"","since_minutes":1440,"limit":50}""", "قراءة إشعارات WhatsApp/Telegram المحفوظة محلياً"),
+        Def("notifications_chats", ToolGroup.COMMS, """{"since_minutes":1440}""", "ملخص المحادثات من الإشعارات"),
+        Def("notifications_reply", ToolGroup.COMMS, """{"key":"...","text":"..."}""", "رد مباشر على إشعار نشط (RemoteInput)", true),
+        Def("notifications_dismiss", ToolGroup.COMMS, """{"key":"..."}""", "إغلاق إشعار", true),
+        Def("notifications_clear", ToolGroup.COMMS, "{}", "مسح سجل الإشعارات المحلي", true),
+
+        // Control plane: Manifest + DAG + gates
+        Def("manifest_create", ToolGroup.CONTROL, """{"project":"my-app","root":"","entry_points":["app/src/main/java/.../MainActivity.kt"],"files":[{"path":"README.md","purpose":"...","contract":"..."}],"tasks":[{"id":"t1","role":"implementer","title":"...","depends_on":[],"files":["..."]}]}""", "إنشاء Manifest إجباري: شجرة ملفات وعقود ومهام DAG (لا كتابة كود قبله)", true),
+        Def("manifest_read", ToolGroup.CONTROL, "{}", "قراءة Manifest المحادثة الحالية"),
+        Def("manifest_update", ToolGroup.CONTROL, """{"path":"src/Main.kt","status":"written","purpose":"","contract":""}""", "تحديث حالة ملف في Manifest", true),
+        Def("manifest_validate", ToolGroup.CONTROL, """{"root":""}""", "فحص بنيوي قبل الاعتماد، وبوابة كاملة بعده"),
+        Def("gate_run", ToolGroup.QUALITY, """{"root":""}""", "بوابة الجودة الميكانيكية: Manifest + ملفات + lint + Root Reachability + HMAC"),
+        Def("root_reachability", ToolGroup.QUALITY, """{"root":""}""", "فحص وصول كل ملف مصدري إلى نقطة دخول وكشف الملفات اليتيمة"),
+        Def("gate_sign_tests", ToolGroup.QUALITY, """{"root":""}""", "توقيع ملفات الاختبار الحالية بـ HMAC-SHA256", true),
+        Def("gate_verify_tests", ToolGroup.QUALITY, """{"root":""}""", "التحقق من عدم العبث بملفات الاختبار الموقّعة"),
+        Def("task_resolve_uncertain", ToolGroup.QUALITY, """{"path":""}""", "بعد قراءة الحالة الفعلية: يُحسم التعديل السابق غير المؤكد فلا يمنع الاكتمال", true),
+        Def("pipeline_start", ToolGroup.CONTROL, """{"project":"my-app","root":""}""", "بدء دورة DAG: تخطيط ← Manifest ← تنفيذ ← بوابة ← مراجعة ← QA ← بناء", true),
+        Def("pipeline_status", ToolGroup.CONTROL, "{}", "حالة دورة التطوير الحالية والمرحلة التالية"),
+        Def("pipeline_approve", ToolGroup.CONTROL, "{}", "اعتماد Manifest بعد التحقق البنيوي والانتقال للتنفيذ", true),
+        Def("pipeline_advance", ToolGroup.CONTROL, """{"note":""}""", "الانتقال للمرحلة التالية مع فحص البوابة عند اللزوم", true),
+        Def("pipeline_reset", ToolGroup.CONTROL, "{}", "إعادة ضبط دورة التطوير لهذه المحادثة", true),
+
+        // Persistent checkpoints and long-term memory
+        Def("checkpoint_save", ToolGroup.MEMORY, """{"note":""}""", "حفظ نقطة استئناف دائمة بعد خطوة فرعية", true),
+        Def("checkpoint_resume", ToolGroup.MEMORY, "{}", "استئناف آخر نقطة محفوظة لهذه المحادثة"),
+        Def("checkpoint_list", ToolGroup.MEMORY, "{}", "قائمة نقاط الاستئناف المحفوظة"),
+        Def("checkpoint_clear", ToolGroup.MEMORY, "{}", "حذف نقطة الاستئناف الحالية", true),
+        Def("memory_save", ToolGroup.MEMORY, """{"project":"","title":"قرار معماري","body":"...","tags":["architecture"]}""", "حفظ قرار/درس معماري في الذاكرة طويلة المدى", true),
+        Def("memory_search", ToolGroup.MEMORY, """{"query":"...","limit":10}""", "البحث في قرارات المشاريع السابقة"),
+        Def("memory_list", ToolGroup.MEMORY, """{"limit":20}""", "أحدث قرارات الذاكرة طويلة المدى"),
+        Def("memory_delete", ToolGroup.MEMORY, """{"id":""}""", "حذف قرار من الذاكرة", true),
+
+        // Shell / Android build
+        Def("shell_exec", ToolGroup.SHELL, """{"command":"git status","cwd":"","timeout_sec":120}""", "تنفيذ أمر مسموح داخل مساحة العمل مع مهلة وسقف مخرجات", true),
+        Def("execute_command", ToolGroup.SHELL, """{"command":"node --version","cwd":"","timeout_sec":30}""", "تنفيذ أمر داخل Alpine/مساحة العمل بمهلة قصوى 30 ثانية", true),
+        Def("code_run", ToolGroup.SHELL, """{"language":"javascript","code":"console.log('ok')","timeout_sec":30}""", "تشغيل JavaScript/TypeScript أو Shell أو SQL وإرجاع stdout/stderr", true),
+        Def("shell_which", ToolGroup.SHELL, """{"name":"git"}""", "التحقق من وجود أداة على الجهاز"),
+        Def("toolchain_status", ToolGroup.SHELL, "{}", "حالة الحزم الأساسية (git/java/gradle/node/python/jq...) على الجهاز/الخادم"),
+        Def("lion_engine", ToolGroup.SHELL, """{"action":"status|models|install|download|start|stop|test"}""", "محرّك Lion-1 المدمج داخل جهاز المستخدم (llama.cpp + GGUF): الحالة، النماذج، التثبيت، تنزيل النموذج، التشغيل/الإيقاف، واختبار فعلي. يعمل بلا مزوّد خلفي."),
+        Def("toolchain_install", ToolGroup.SHELL, """{"package":"git"}""", "تثبيت أداة تطوير من قائمة بيضاء عبر pkg/apt، أو من الإنترنت اختيارياً بصيغة pip:ruff أو npm:typescript", true),
+        Def("android_build", ToolGroup.SHELL, """{"root":"","task":":app:assembleDebug","timeout_sec":600}""", "بناء Gradle محلي وأخطاء محللة file:line (يتطلب JDK/SDK)", true),
+        Def("android_install_run", ToolGroup.SHELL, """{"apk":"downloads/app.apk","package_name":"com.example.app","activity":".MainActivity"}""", "تثبيت APK وتشغيله عبر adb", true),
+        Def("android_logcat", ToolGroup.SHELL, """{"filter":"","lines":300}""", "قراءة logcat مفلتر"),
+
+        // MCP servers
+        Def("tools_catalog", ToolGroup.META, "{}", "جرد كل الأدوات وحالتها: متاح/يحتاج ربط/يحتاج كتابة/يحتاج تثبيت"),
+        Def("mcp_servers", ToolGroup.MCP, "{}", "خوادم MCP المضافة وحالتها"),
+        Def("mcp_add_server", ToolGroup.MCP, """{"id":"files","name":"Filesystem MCP","url":"http://127.0.0.1:3001/mcp","token":"","enabled":true}""", "إضافة خادم MCP عبر Streamable HTTP", true),
+        Def("mcp_remove_server", ToolGroup.MCP, """{"id":"files"}""", "حذف خادم MCP", true),
+        Def("mcp_list_tools", ToolGroup.MCP, """{"server":"files"}""", "سرد أدوات خادم MCP"),
+        Def("mcp_call", ToolGroup.MCP, """{"server":"files","tool":"read_file","args":{"path":"README.md"}}""", "استدعاء أداة من خادم MCP", true),
+        Def("mcp_ping", ToolGroup.MCP, """{"server":"files"}""", "اختبار اتصال خادم MCP")
+    )
+
+    internal val byName = defs.associateBy { it.name }
+
+    // ---- تصنيف الأدوات حسب مرحلة دورة العمل (وقت كل أداة ومكانها) ----
+
+    /** النشر والدفع: أدوات تُغيّر ما يعرفه الآخرون على GitHub. */
+    internal val PUBLISH_NAMES = setOf(
+        "github_write_file", "github_delete_file", "github_commit_files", "github_push_workspace",
+        "github_create_branch", "github_create_pr", "github_merge_pr", "github_delete_branch",
+        "github_delete_branches", "github_dispatch", "github_pull"
+    )
+
+    /** التحقق: فحص الجودة والبناء وقراءة نتيجة CI. */
+    internal val VERIFY_NAMES = setOf(
+        "code_doctor", "gate_run", "build_diagnose", "file_diff", "android_build",
+        "code_run", "github_wait_run", "github_get_run", "github_run_logs", "github_pr_checks"
+    )
+
+    /** الاستكشاف: قراءة الواقع قبل البناء عليه. */
+    internal val DISCOVERY_NAMES = setOf(
+        "tools_schema", "tools_groups", "todo_write", "todo_read",
+        "file_read", "read_file", "file_read_many", "file_tree", "file_list", "list_dir",
+        "file_search", "repo_map", "code_analyze_file",
+        "github_repo_overview", "github_list_tree", "github_read_file", "github_list_dir",
+        "github_search_code", "github_clone"
+    )
+
+    /** مجموعات دورة تطوير الكود: أدوات الكتابة فيها تُعدّ تعديلاً؛ كتابة الاتصالات/الموصلات مرافقة لا تنقل المرحلة. */
+    internal val DEV_PHASE_GROUPS = setOf(ToolGroup.FILES, ToolGroup.SHELL, ToolGroup.CODE, ToolGroup.QUALITY, ToolGroup.CONTROL, ToolGroup.UTIL)
+
+    /** مرحلة الأداة: النشر ← التحقق ← الاستكشاف، ثم أداة كتابة في دورة الكود = تعديل، والباقي مرافق. */
+    fun phaseOf(name: String): ToolPhase {
+        if (name in PUBLISH_NAMES) return ToolPhase.PUBLISH
+        if (name in VERIFY_NAMES) return ToolPhase.VERIFY
+        if (name in DISCOVERY_NAMES) return ToolPhase.DISCOVERY
+        val def = byName[name]
+        if (def?.write == true && def.group in DEV_PHASE_GROUPS) return ToolPhase.EDIT
+        return ToolPhase.SUPPORT
+    }
+
+    fun token(prefs: SharedPreferences): String =
+        (prefs.getString("github_token", "") ?: "").trim()
+
+    fun githubReady(prefs: SharedPreferences): Boolean = token(prefs).isNotBlank()
+
+    fun agentEnabled(prefs: SharedPreferences): Boolean = prefs.getBoolean("agent_tools", true)
+
+    fun allowWrite(prefs: SharedPreferences): Boolean = prefs.getBoolean("agent_write", true)
+
+    fun groupsFor(text: String, prefs: SharedPreferences): Set<ToolGroup> {
+        if (!agentEnabled(prefs)) return emptySet()
+        val t = TextNorm.forMatch(text)
+        val groups = mutableSetOf<ToolGroup>()
+        val github = Regex(
+            "(github|\\bgit\\b|\\brepo\\b|\\brepository\\b|pull request|\\bpr\\b|issue|commit|branch|workflow|actions|readme|" +
+                "merge|release|tag|compare|diff|log|" +
+                "مستودع|مستودعات|ريبو|فرع|فروع|كوميت|بلاغ|بلاغات|طلب سحب|سحب|دفع|ارفع|رفع|دمج|إصدار|اصدار|وسم|" +
+                "شجرة الملفات|ملفات المشروع|جيت هاب|غيث هاب|github|workflows|بناء التطبيق|سجل البناء|" +
+                "إعادة البناء|اعادة البناء|rerun|dispatch|artifacts|مخرجات البناء|apk|فشل البناء|أصلح البناء|اصلح البناء)"
+        )
+        if (github.containsMatchIn(t) && githubReady(prefs)) groups.add(ToolGroup.GITHUB)
+        val web = Regex(
+            "(https?://|www\\.|\\burl\\b|\\bapi\\b|fetch|web|website|" +
+                "رابط|روابط|موقع|صفحة|صفحه|ويب|انترنت|إنترنت|جلب|اجلب|أجلب|حمّل|حمل|نزّل|تنزيل|استخرج|مقتطف|بحث ويب)"
+        )
+        if (web.containsMatchIn(t)) groups.add(ToolGroup.WEB)
+        val files = Regex(
+            "(\\.zip\\b|\\.csv\\b|\\.json\\b|\\.ya?ml\\b|\\.xml\\b|\\.txt\\b|\\.kt\\b|\\.java\\b|\\.py\\b|\\.js\\b|" +
+                "ملف|ملفات|مجلد|مشروع|مساحة العمل|workspace|zip|ضغط|للتنزيل|للتحميل|pdf|docx|xlsx|أرشيف|ارشيف|csv|yaml|xml|احفظ|أحفظ|اكتب ملف|أنشئ ملف|انشئ ملف|اقرأ ملف|قراءة ملف|" +
+                "ابحث في الملفات|ابحث في المشروع|بحث في الملفات|بحث في الكود|grep|فك الضغط|فك ضغط|استخرج الملفات|استخراج الملفات|" +
+                "دمج|ادمج|merge|boot|recovery|ramdisk|بوت|ريكفري|\\.img\\b|شجرة|tree|انقل ملف|انسخ ملف|بصمة|checksum|diff|فرق بين ملفين|patch|تعديل ملف|احذف ملف)"
+        )
+        if (files.containsMatchIn(t)) groups.add(ToolGroup.FILES)
+        val db = Regex("(sql|sqlite|database|قاعدة بيانات|قواعد بيانات|جدول بيانات|استعلام|جدول|قاعدة|db\\b)")
+        if (db.containsMatchIn(t)) groups.add(ToolGroup.DATABASE)
+        val code = Regex(
+            "(\\.kt\\b|\\.java\\b|\\.py\\b|\\.js\\b|\\.ts\\b|\\.cpp\\b|\\.cs\\b|\\.go\\b|\\.rs\\b|code|" +
+                "كود|برمج|برمجة|دالة|دوال|كلاس|class|تعقيد|complexity|todo|fixme|اعتماديات|dependencies|" +
+                "تحليل الكود|حلل الكود|حلّل الكود|راجع الكود|مراجعة الكود|اصلح|أصلح|صحح|خطأ برمجي|bug|exception|" +
+                "حلل المشروع|تحليل المشروع|راجع المشروع|مراجعة المشروع|افحص المشروع|فحص المشروع|" +
+                "android|kotlin|python|javascript|typescript|flutter|gradle|تطبيق|تطبيقات|مشروع برمجي|تعديل التطبيق|تطوير)"
+        )
+        if (code.containsMatchIn(t)) groups.add(ToolGroup.CODE)
+        val util = Regex(
+            "(base64|hash|sha256|sha1|md5|uuid|timestamp|regex|تعبير نمطي|json|url encode|url decode|تنسيق نص|" +
+                "jwt|cron|diff|قارن|مقارنة|csv|slug|لون|color|استبدال|regex replace)"
+        )
+        if (util.containsMatchIn(t)) groups.add(ToolGroup.UTIL)
+        val connectors = Regex(
+            "(google drive|drive|gmail|email|e-mail|mail|calendar|notion|slack|connector|webhook|" +
+                "درايف|جوجل درايف|بريد|بريد إلكتروني|بريد الكتروني|ايميل|إيميل|جيميل|بريدي|رسائلي|" +
+                "تقويم|مواعيد|calendar|اجتماع|نوشن|نوتيون|سلاك|موصل|موصلات|خدمة خارجية|تكامل|ربط حساب|" +
+                "docs\\.google\\.com|drive\\.google\\.com|mail\\.google\\.com|calendar\\.google\\.com)"
+        )
+        if (connectors.containsMatchIn(t) || Connectors.extractDriveId(text) != null) {
+            groups.add(ToolGroup.CONNECTORS)
+        }
+        val comms = Regex(
+            "(whatsapp|whats app|telegram|notification|inbox|chat|message|dm\\b|" +
+                "واتساب|واتس اب|واتس|تلغرام|تيليجرام|تليجرام|تلجرام|إشعار|اشعار|إشعارات|اشعارات|" +
+                "رسالة|رسائل|محادثة|محادثات|دردشة|صندوق الوارد|بوت|قناة|قنوات|مجموعة|مجموعات|رد تلقائي|" +
+                "WhatsApp Business|Meta Cloud|remoteinput|تليغرام)"
+        )
+        if (comms.containsMatchIn(t)) groups.add(ToolGroup.COMMS)
+
+        // أوامر تطويرية عامة: لا تحتاج كلمة مفتاحية مثل "كود" حتى تُفعّل أدوات العمل.
+        val devAction = Regex(
+            "(نفذ|أنفذ|انفذ|أكمل|اكمل|طور|طوّر|أصلح|اصلح|صحح|دقق|تدقيق|راجع|مراجعة|ابن|ابني|بناء|اختبر|جرّب|ادفع|ارفع|" +
+                "عدل|عدّل|أضف|اضف|احذف|برمج|اكتب كود|حلل|حلّل|افحص|فحص|أعد|اعد|اعمل|انشئ|أنشئ|" +
+                "implement|fix|audit|review|lint|inspect|build|test|deploy|push|commit|refactor|add|remove|update|run|verify|" +
+                "debug|create|write|patch|merge|release)"
+        )
+        if (devAction.containsMatchIn(t)) {
+            groups.add(ToolGroup.FILES)
+            groups.add(ToolGroup.CODE)
+            if (githubReady(prefs)) groups.add(ToolGroup.GITHUB)
+        }
+        val defaultRepo = prefs.getString("github_default_repo", "")?.trim().orEmpty()
+        if (defaultRepo.isNotBlank() && githubReady(prefs) &&
+            (ToolGroup.FILES in groups || ToolGroup.CODE in groups)
+        ) {
+            groups.add(ToolGroup.GITHUB)
+        }
+        val wantsTools = Regex("(أداة|اداة|أدوات|ادوات|tool|tools|وكيل|agent)").containsMatchIn(t)
+        val shell = Regex(
+            "(gradle|gradlew|assemble|apk|sdkmanager|adb|jdk|ndk|termux|pip3|npm run|toolchain|" +
+                "android_build|بناء محلي|نفذ امر|نفذ أمر|shell|bash|sh\\\\b|تثبيت حزمه|تثبيت حزمة)"
+        )
+        if (shell.containsMatchIn(t) || ToolGroup.CODE in groups) groups.add(ToolGroup.SHELL)
+        val quality = Regex("(gate_run|lint|اختبار|اختبارات|بوابه|بوابة جوده|بوابة جودة|hmac|root reachability)")
+        if (quality.containsMatchIn(t) || ToolGroup.CODE in groups) groups.add(ToolGroup.QUALITY)
+        val control = Regex("(manifest|checkpoint|حوكمه|حوكمة|مخطط الملفات|pipeline)")
+        if (control.containsMatchIn(t) || ToolGroup.CODE in groups) groups.add(ToolGroup.CONTROL)
+        val memory = Regex("(ذاكره|ذاكرة المشروع|checkpoint_save|checkpoint_resume)")
+        if (memory.containsMatchIn(t)) groups.add(ToolGroup.MEMORY)
+        val mcp = Regex("(mcp|model context protocol|خوادم mcp|خادم mcp)")
+        if (mcp.containsMatchIn(t)) groups.add(ToolGroup.MCP)
+        if (ToolGroup.MCP !in groups && (wantsTools || devAction.containsMatchIn(t)) &&
+            McpClient.servers(prefs).isNotEmpty()
+        ) groups.add(ToolGroup.MCP)
+        if (groups.isNotEmpty() || wantsTools) groups.add(ToolGroup.META)
+        return groups
+    }
+
+    data class GitHubRef(val owner: String, val repo: String, val branch: String, val path: String)
+
+    internal val GITHUB_URL = Regex(
+        "github\\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(?:/(?:tree|blob)/([^/\\s?#]+)(?:/([^\\s?#]+))?)?"
+    )
+
+    fun detectGitHubUrl(text: String): GitHubRef? {
+        val match = GITHUB_URL.find(text) ?: return null
+        val owner = match.groupValues[1]
+        val repo = match.groupValues[2].removeSuffix(".git")
+        if (owner.isBlank() || repo.isBlank()) return null
+        val branch = match.groupValues[3]
+        val path = match.groupValues[4].trimEnd('.', ',', ')', ']')
+        return GitHubRef(owner, repo, branch, path)
+    }
+
+    fun githubMentioned(text: String): Boolean =
+        Regex("(github|\\bgit\\b|\\brepo\\b|\\brepository\\b|مستودع|مستودعات|جيت هاب|غيث هاب)")
+            .containsMatchIn(TextNorm.forMatch(text))
+
+    fun contextHint(text: String, prefs: SharedPreferences? = null): String {
+        val ref = detectGitHubUrl(text)
+        val fallback = prefs?.getString("github_default_repo", "")?.trim().orEmpty()
+        if (ref == null && fallback.isBlank()) return ""
+        return buildString {
+            append("\n\nسياق GitHub")
+            if (ref != null) {
+                append(" من رسالة المستخدم: owner=${ref.owner} repo=${ref.repo}")
+                if (ref.branch.isNotBlank()) append(" branch=${ref.branch}")
+                if (ref.path.isNotBlank()) append(" path=${ref.path}")
+            } else {
+                append(": المستودع الافتراضي هو $fallback")
+            }
+            if (prefs == null || githubReady(prefs)) {
+                append("\nلديك وصول حقيقي إلى GitHub عبر الأدوات المذكورة أدناه؛ استخدم المستودع/الملف مباشرة دون سؤال المستخدم عن المالك أو الاسم، ولا تعتذر عن عدم القدرة على الوصول قبل استدعاء الأداة.")
+            } else {
+                append("\nGitHub غير مربوط حالياً؛ اطلب من المستخدم إضافة توكن GitHub من الإعدادات ولا تدّعِ الوصول.")
+            }
+        }
+    }
+
+    suspend fun githubContext(prefs: SharedPreferences, text: String, maxChars: Int = 6000): String {
+        val ref = detectGitHubUrl(text) ?: return ""
+        val token = token(prefs)
+        if (token.isBlank()) return ""
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val repo = GitHubClient.getRepo(token, ref.owner, ref.repo)
+                val branch = ref.branch.ifBlank { repo.defaultBranch }
+                buildString {
+                    append("=== محتوى GitHub الحقيقي من الرابط في رسالة المستخدم ===\n")
+                    append("المستودع: ").append(repo.fullName).append('\n')
+                    if (repo.description.isNotBlank()) append("الوصف: ").append(repo.description).append('\n')
+                    append("الفرع: ").append(branch).append(" | اللغة: ").append(repo.language).append('\n')
+                    if (ref.path.isNotBlank()) {
+                        val file = runCatching {
+                            GitHubClient.readFile(token, ref.owner, ref.repo, ref.path, branch)
+                        }.getOrNull()
+                        if (file != null) {
+                            if (file.binary) {
+                                append("الملف ثنائي: ").append(file.path)
+                            } else {
+                                append("\n--- ").append(file.path).append(" ---\n").append(file.text)
+                            }
+                        } else {
+                            val prefix = ref.path.trimEnd('/') + "/"
+                            val tree = runCatching {
+                                GitHubClient.listTree(token, ref.owner, ref.repo, branch, maxEntries = 300)
+                            }.getOrDefault(emptyList())
+                            val under = tree.filter {
+                                it.path == ref.path || it.path.startsWith(prefix)
+                            }.take(150)
+                            if (under.isNotEmpty()) {
+                                append("\n--- محتويات ").append(ref.path).append(" ---\n")
+                                under.forEach {
+                                    append(if (it.type == "dir") "📁 " else "📄 ").append(it.path).append('\n')
+                                }
+                            } else {
+                                append("تعذر قراءة المسار ").append(ref.path)
+                            }
+                        }
+                    } else {
+                        val readme = runCatching {
+                            GitHubClient.readFile(token, ref.owner, ref.repo, "README.md", branch)
+                        }.getOrNull()
+                        if (readme != null && !readme.binary && readme.text.isNotBlank()) {
+                            append("\n--- README ---\n").append(readme.text.take(3000))
+                        }
+                        val tree = runCatching {
+                            GitHubClient.listTree(token, ref.owner, ref.repo, branch, maxEntries = 120)
+                        }.getOrDefault(emptyList())
+                        if (tree.isNotEmpty()) {
+                            append("\n--- شجرة الملفات ---\n")
+                            tree.take(120).forEach {
+                                append(if (it.type == "dir") "📁 " else "📄 ").append(it.path).append('\n')
+                            }
+                        }
+                        val commits = runCatching {
+                            GitHubClient.listCommits(token, ref.owner, ref.repo, branch)
+                        }.getOrDefault(emptyList())
+                        if (commits.isNotEmpty()) {
+                            append("\n--- آخر التغييرات ---\n")
+                            commits.take(8).forEach { append("• ").append(it).append('\n') }
+                        }
+                    }
+                    append("\nاستخدم هذه البيانات للإجابة. للتعديل استخدم أدوات GitHub المذكورة في التعليمات.")
+                }.take(maxChars.coerceIn(500, 20_000))
+            }.getOrDefault("")
+        }
+    }
+
+    /** تواقيع مختصرة لأدوات بأسمائها: لمزودات الويب التي لا ترى system فتوفّر عليها استدعاء tools_schema لكل أداة. */
+    fun signatures(names: List<String>): String =
+        names.mapNotNull { n -> defs.firstOrNull { it.name == n }?.let { "- ${it.name} ${it.signature}" } }
+            .joinToString("\n")
+
+    fun spec(groups: Set<ToolGroup>, prefs: SharedPreferences, only: Set<String>? = null, phase: ToolPhase? = null): String {
+        if (groups.isEmpty()) return ""
+        val available = defs.filter { def ->
+            (def.connector == null || ConnectorAuth.isConnected(prefs, def.connector)) &&
+                (only == null || def.name in only)
+        }
+        if (available.isEmpty()) return ""
+        val builder = StringBuilder()
+        builder.append("\n\n=== أدوات متاحة ===\n")
+        builder.append("عند الحاجة الفعلية، استدعِ أداة واحدة أو أكثر بهذه الصيغة فقط داخل ردك:\n")
+        builder.append("[[TOOL]]\n{\"name\":\"اسم_الأداة\",\"args\":{...}}\n[[/TOOL]]\n")
+        // المفتاحان متكافئان: لا يرفض المحلل "tool" ولا "name" ولا arguments/parameters.
+        builder.append("المفتاحان \"name\" و\"tool\" متكافئان تماماً (وكذلك args/arguments/parameters)؛ استخدم أي صيغة تعتادها.\n")
+        builder.append("ستتلقى نتيجة كل أداة ثم تتابع حتى تُنجز المهمة. لا تخترع نتائج. ")
+        builder.append("لا تضع أسراراً في الملفات أو الردود. المسارات محصورة في مساحة عمل التطبيق. ")
+        builder.append("لا تكتب أو تحذف أو تدفع إلى GitHub، ولا ترسل بريداً أو رسالة Slack، ولا ترفع إلى Drive، ولا تنشئ مواعيد أو صفحات، إلا إذا طلب المستخدم ذلك صراحة. ")
+        builder.append("إذا أرسل المستخدم رابط Google Drive أو معرّف ملف/مجلد، استخدم drive_open مباشرة بدلاً من drive_search. ")
+        builder.append("بعد انتهاء الأدوات أجب بالعربية بملخص واضح وخطوات ما فعلته.\n")
+        if (ToolGroup.META in groups) {
+            builder.append("إذا احتجت أداة غير ظاهرة في القائمة، استدعِ أولاً tools_schema مع اسم المجموعة ")
+                .append("(github/files/code/comms/web/database/util/connectors/meta) ثم استخدم الأدوات التي تعود. ")
+                .append("هذا يسمح بإنجاز مهام غير متوقعة دون تخمين أسماء الأدوات.\n")
+        }
+        if (ToolGroup.GITHUB in groups) {
+            builder.append("GitHub مربوط بتوكن صالح، ولديك وصول حقيقي عبر الأدوات التالية. ")
+                .append("ابدأ بـ github_repo_overview أو github_list_tree أو github_read_file، ولا تقل إنك لا تستطيع الوصول إلى GitHub. ")
+                .append("حلقة التطوير: clone أو اقرأ الملفات، عدّل، راجع file_diff، ارفع عبر github_push_workspace ")
+                .append("(استخدم dry_run أولاً عند الشك)، ثم github_wait_run لقراءة فشل CI، ثم أصلح وأعد الرفع. ")
+                .append("الدفع إلى الفرع الافتراضي ممنوع ميكانيكياً: أي كتابة تذهب تلقائياً إلى فرع عمل ويُفتح PR. ")
+                .append("بعد الدفع: github_wait_run ← عند النجاح أبلغ المستخدم برابط PR (github_merge_pr بطلبه الصريح فقط؛ يرفضه التطبيق قبل نجاح البناء) ← عند الفشل build_diagnose وأصلح وادفع إلى الفرع نفسه.\n")
+        }
+        if (ToolGroup.COMMS in groups) {
+            builder.append("الاتصالات: WhatsApp Business Cloud API لإرسال القوالب/الرسائل الرسمية، ")
+                .append("Telegram Bot API للبوت والقنوات التي أُضيف إليها، ")
+                .append("وإشعارات WhatsApp/Telegram الشخصية تُقرأ محلياً بعد منح صلاحية الإشعارات. ")
+                .append("لا تدّعِ قراءة سجل شخصي كامل لم يُلتقط، ولا ترسل لأحد دون طلب صريح.\n")
+        }
+        if (ToolGroup.CONNECTORS in groups) {
+            val connected = ConnectorAuth.all.filter { ConnectorAuth.isConnected(prefs, it.id) }
+            if (connected.isEmpty()) {
+                builder.append("ملاحظة: لا يوجد أي موصل مربوط حالياً. أخبر المستخدم بلطف أن يفتح «الموصلات» ويربط Google Drive أو Gmail أو التقويم، ثم تابع إن أمكن ببقية الأدوات. لا تدّعِ الوصول إلى بياناته.\n")
+            } else {
+                builder.append("الموصلات المربوطة: ").append(connected.joinToString("، ") { it.name })
+                    .append(". استخدمها عند الحاجة إلى بيانات حقيقية بدل التخمين.\n")
+            }
+        }
+        if (phase != null) {
+            // العرض المرحلي: أدوات المرحلة الحالية أولاً بأدواتها كاملة، ثم بقية المراحل بترتيب دورة العمل.
+            builder.append("المرحلة الحالية للمهمة: ").append(phase.label)
+                .append(" — أدواتها أولاً؛ واستخدم ما يلزم منها فقط في وقته.\n")
+            val order = listOf(phase) + ToolPhase.values().filter { it != phase }
+            order.forEach { p ->
+                val list = available.filter { phaseOf(it.name) == p }
+                if (list.isEmpty()) return@forEach
+                builder.append("\n[").append(if (p == phase) "◀ " else "").append("مرحلة ").append(p.label).append("]\n")
+                list.forEach { def ->
+                    builder.append("- ").append(def.name).append(' ').append(def.signature)
+                    if (def.write) builder.append(" [كتابة]")
+                    builder.append(" — ").append(def.description).append('\n')
+                }
+            }
+            return builder.toString()
+        }
+        ToolGroup.values().filter { it in groups }.forEach { group ->
+            builder.append("\n[").append(group.icon).append(' ').append(group.label).append("]\n")
+            available.filter { it.group == group }.forEach { def ->
+                builder.append("- ").append(def.name).append(' ').append(def.signature)
+                if (def.write) builder.append(" [كتابة]")
+                builder.append(" — ").append(def.description).append('\n')
+            }
+        }
+        return builder.toString()
+    }
+
+    internal val TOOLCHAIN = listOf(
+        "git" to "Git", "java" to "JDK", "gradle" to "Gradle", "adb" to "ADB",
+        "node" to "Node.js", "npm" to "npm", "python3" to "Python", "pip3" to "pip",
+        "unzip" to "unzip", "curl" to "curl", "jq" to "jq", "pkg" to "مدير الحزم pkg",
+        "apt-get" to "مدير الحزم apt"
+    )
+
+    fun toolchainReport(ctx: ToolContext): String = buildString {
+        append("حالة الأدوات على الجهاز/الخادم:\n")
+        TOOLCHAIN.forEach { (binary, label) ->
+            val available = if (LinuxEnv.ready(ctx.context)) {
+                val probe = when (binary) {
+                    "java" -> "/usr/lib/jvm/java-17-openjdk/bin/java -version"
+                    "gradle" -> "JAVA_HOME=/usr/lib/jvm/java-17-openjdk gradle --version"
+                    else -> "command -v $binary"
+                }
+                LinuxEnv.run(ctx.context, probe, 15).ok
+            } else ShellTools.available(ctx.context, binary)
+            append(if (available) "✅ " else "❌ ")
+                .append(label).append(" (").append(binary).append(")\n")
+        }
+        append("\nللتحميل: استخدم toolchain_install باسم الحزمة (git/python/node/java/gradle/curl/jq/unzip/ffmpeg...).")
+    }
+
+    /** جرد كامل: يوضح سبب تعذّر استدعاء أداة وما المطلوب لتفعيلها. */
+    fun catalog(ctx: ToolContext): String = buildString {
+        append("جرد الأدوات (").append(defs.size).append(" أداة):\n")
+        defs.groupBy { it.group }.entries.sortedBy { it.key.ordinal }.forEach { (group, list) ->
+            append("\n[").append(group.icon).append(' ').append(group.label).append("] ")
+            append(list.size).append(" أداة\n")
+            list.forEach { def ->
+                val state = when {
+                    def.connector != null && !ConnectorAuth.isConnected(ctx.prefs, def.connector) ->
+                        "يحتاج ربط ${def.connector}"
+                    def.write && !ctx.allowWrite -> "تحتاج تفعيل الكتابة"
+                    else -> "متاح"
+                }
+                append("• ").append(def.name).append(" — ").append(state).append('\n')
+            }
+        }
+        append("\nملاحظة: مجموعات الأدوات تُفعَّل حسب الوضع؛ الخادم المحلي يحصل على كل المجموعات.")
+    }
+
+    /** مخطط أدوات OpenAI/function-calling للخوادم المتوافقة (LiteLLM/Ollama). */
+    fun openAiTools(groups: Set<ToolGroup>, prefs: SharedPreferences, only: Set<String>? = null): JSONArray {
+        val array = JSONArray()
+        if (groups.isEmpty()) return array
+        defs.asSequence()
+            .filter { it.group in groups && (only == null || it.name in only) && (it.connector == null || ConnectorAuth.isConnected(prefs, it.connector)) }
+            .forEach { def ->
+                array.put(
+                    JSONObject()
+                        .put("type", "function")
+                        .put(
+                            "function",
+                            JSONObject()
+                                .put("name", def.name)
+                                .put(
+                                    "description",
+                                    def.description + if (def.write) " — عملية كتابة تحتاج طلباً صريحاً" else ""
+                                )
+                                .put(
+                                    "parameters",
+                                    JSONObject()
+                                        .put("type", "object")
+                                        .put("properties", schemaFrom(def.signature))
+                                        .put("additionalProperties", true)
+                                )
+                        )
+                )
+            }
+        return array
+    }
+
+    /** يحوّل مثال الوسائط في التوقيع إلى خصائص JSON Schema مبسطة. */
+    internal fun schemaFrom(signature: String): JSONObject {
+        val properties = JSONObject()
+        val example = runCatching { JSONObject(signature.ifBlank { "{}" }) }.getOrNull() ?: return properties
+        example.keys().forEach { key ->
+            val value = example.opt(key)
+            val type = when (value) {
+                is Boolean -> "boolean"
+                is Number -> "number"
+                is JSONArray -> "array"
+                is JSONObject -> "object"
+                else -> "string"
+            }
+            properties.put(key, JSONObject().put("type", type))
+        }
+        return properties
+    }
+
+    /**
+     * يحلّل استدعاءات الأدوات من نص الرد. المنطق في [ToolCallCodec] (بلا اعتماد على أندرويد)
+     * ليكون قابلاً للاختبار ولقبول "name"/"tool" و"args"/"arguments" بلا رفض.
+     */
+    fun parseCalls(text: String): List<ToolCall> = ToolCallCodec.parse(text, byName.keys)
+
+    /** أسماء الأدوات المسجّلة (لتوحيد أسماء الاستدعاءات الأصلية القادمة من المزود). */
+    internal fun knownToolNames(): Set<String> = byName.keys
+
+    internal val CODE_WRITE_TOOLS = setOf(
+        "file_write", "file_append", "file_edit", "file_apply_patch", "file_delete", "file_move",
+        "file_copy", "file_mkdir", "file_unzip", "file_integrity_save", "code_patch",
+        "code_translate_save", "github_write_file",
+        "github_commit_files", "github_push_workspace", "github_delete_file",
+        "github_bootstrap_project", "github_create_repo", "github_create_branch",
+        "github_delete_branch", "github_delete_branches"
+    )
+
+    fun isMutation(call: ToolCall): Boolean = byName[call.name]?.write == true ||
+        call.name in setOf("web_download", "db_query", "file_present") ||
+        (call.name == "web_api" && call.args.optString("method", "GET").uppercase() !in setOf("GET", "HEAD", "OPTIONS"))
+
+    /** ذيل محسوب بالكود لقوائم الملفات: المجموع، التنبيه إلى الاقتطاع، وعدّ دقيق بلاحقة. */
+    internal fun treeFooter(entries: List<Pair<String, Boolean>>, shown: Int, suffix: String): String {
+        val files = entries.count { !it.second }
+        val dirs = entries.count { it.second }
+        val sb = StringBuilder("\n\n— المجموع: $files ملف، $dirs مجلد")
+        if (shown < entries.size) sb.append(" (عُرض $shown فقط من ${entries.size}؛ ضيّق path/prefix أو ارفع الحد)")
+        val sfx = suffix.trim()
+        if (sfx.isNotEmpty()) {
+            sb.append("\n— عدد الملفات المنتهية بـ «$sfx»: ${entries.count { !it.second && it.first.endsWith(sfx) }}")
+                .append(" (محسوب على كل النتائج لا على المعروض)")
+        }
+        return sb.toString()
+    }
+
+    /** Missing configuration is a decision, never an implicit grant. */
+    fun accessRequirement(ctx: ToolContext, call: ToolCall): String? {
+        val def = byName[call.name] ?: return null
+        if (isMutation(call) && !ctx.allowWrite) return "تفعيل السماح للذكاء بالكتابة من إعدادات أدوات المطور"
+        val connector = def.connector
+        if (connector != null && !ConnectorAuth.isConnected(ctx.prefs, connector))
+            return "ربط الموصل $connector من إعدادات الموصلات"
+        return null
+    }
+
+    /** نماذج مختلفة تسمّي المعامل نفسه بأسماء مختلفة؛ نكمل المفتاح المعياري الناقص فقط ولا نغيّر الموجود. */
+    internal val ARG_ALIASES = mapOf(
+        "path" to listOf("file_path", "filepath", "filename", "file_name", "file", "target_path", "filePath", "directory", "dir", "folder"),
+        "start_line" to listOf("offset", "from_line", "line_start"),
+        "end_line" to listOf("to_line", "line_end"),
+        "old" to listOf("old_text", "old_string", "old_str", "search", "find", "original", "oldText"),
+        "new" to listOf("new_text", "new_string", "new_str", "replace", "replacement", "newText"),
+        "find" to listOf("old", "old_text", "old_string", "old_str", "search", "original", "oldText"),
+        "replace" to listOf("new", "new_text", "new_string", "new_str", "replacement", "newText"),
+        "content" to listOf("text", "contents", "data", "body", "file_content"),
+        "text" to listOf("content", "message", "body", "value"),
+        "body" to listOf("content", "text", "message"),
+        "command" to listOf("cmd", "shell", "script"),
+        "query" to listOf("q", "keyword", "keywords", "search_query", "term", "pattern", "regex"),
+        "url" to listOf("uri", "href", "endpoint"),
+        "workflow_id" to listOf("workflow", "workflow_file", "workflow_name", "workflowId"),
+        "run_id" to listOf("runId", "id_run"),
+        "job_id" to listOf("jobId"),
+        "artifact_id" to listOf("artifactId"),
+        "message_id" to listOf("messageId", "msg_id"),
+        "chat_id" to listOf("chatId"),
+        "file_id" to listOf("fileId"),
+        "page_id" to listOf("pageId"),
+        "event_id" to listOf("eventId"),
+        "user_id" to listOf("userId")
+    )
+
+    /** المرادفات الافتراضية الآمنة عند استدعاء normalizeArgs بدون اسم أداة. */
+    internal val GLOBAL_ALIAS_KEYS = setOf("path", "old", "new", "content", "command", "query", "url", "workflow_id")
+
+    internal val signatureExamples: Map<String, JSONObject> by lazy {
+        defs.associate { def ->
+            def.name to (runCatching { JSONObject(def.signature.ifBlank { "{}" }) }.getOrNull() ?: JSONObject())
+        }
+    }
+
+    internal fun normalizeArgs(args: JSONObject, toolName: String? = null) {
+        val example = toolName?.let { signatureExamples[it] }
+        val allowedKeys: Set<String>? = example?.let { ex ->
+            val keys = ex.keys().asSequence().toMutableSet()
+            when (toolName) {
+                "read_file" -> keys.add("path")
+                "write_file" -> { keys.add("path"); keys.add("content") }
+                "execute_command" -> keys.add("command")
+            }
+            keys
+        }
+        ARG_ALIASES.forEach { (canonical, aliases) ->
+            if (allowedKeys != null && canonical !in allowedKeys) return@forEach
+            if (allowedKeys == null && canonical !in GLOBAL_ALIAS_KEYS) return@forEach
+            if (args.has(canonical) && !args.isNull(canonical)) return@forEach
+            aliases.firstOrNull { args.has(it) && !args.isNull(it) }?.let { args.put(canonical, args.get(it)) }
+        }
+        // تصحيح أنواع المعاملات وفق مثال التوقيع: أرقام/قيم منطقية وصلت نصوصاً تُحوَّل،
+        // ومصفوفة/كائن JSON وصل نصاً مفرداً يُفكّ (ArgCoercion لا يحوّل إلا ما يُحلَّل نظيفاً).
+        if (example != null) ArgCoercion.coerce(args, example)
+    }
+
+    internal val REQUIRED_STRINGS: Map<String, List<String>> = mapOf(
+        "github_create_repo" to listOf("name"),
+        "github_read_file" to listOf("path"),
+        "github_write_file" to listOf("path"),
+        "github_delete_file" to listOf("path"),
+        "github_create_branch" to listOf("branch"),
+        "github_create_issue" to listOf("title"),
+        "github_comment_issue" to listOf("body"),
+        "github_create_pr" to listOf("title", "head"),
+        "github_search_repos" to listOf("query"),
+        "github_search_code" to listOf("query"),
+        "github_bootstrap_project" to listOf("name"),
+        "github_create_repo_from_template" to listOf("template", "name"),
+        "github_compare" to listOf("base", "head"),
+        "github_create_tag" to listOf("name"),
+        "github_create_release" to listOf("tag"),
+        "github_delete_branch" to listOf("branch"),
+        "drive_open" to listOf("url_or_id"),
+        "drive_read" to listOf("file_id"),
+        "drive_download" to listOf("file_id"),
+        "drive_upload" to listOf("name"),
+        "drive_mkdir" to listOf("name"),
+        "drive_move" to listOf("file_id", "folder_id"),
+        "drive_rename" to listOf("file_id", "name"),
+        "drive_copy" to listOf("file_id"),
+        "drive_trash" to listOf("file_id"),
+        "drive_meta" to listOf("file_id"),
+        "drive_update" to listOf("file_id"),
+        "gmail_search" to listOf("query"),
+        "gmail_read" to listOf("message_id"),
+        "gmail_send" to listOf("to", "body"),
+        "gmail_draft" to listOf("to", "body"),
+        "gmail_modify" to listOf("message_id"),
+        "gmail_trash" to listOf("message_id"),
+        "gmail_attachment" to listOf("message_id", "attachment_id"),
+        "calendar_create" to listOf("summary", "start"),
+        "calendar_update" to listOf("event_id"),
+        "calendar_delete" to listOf("event_id"),
+        "calendar_quick_add" to listOf("text"),
+        "notion_read" to listOf("page_id"),
+        "notion_create" to listOf("parent_page", "title", "content"),
+        "notion_append" to listOf("page_id", "content"),
+        "slack_post" to listOf("channel", "text"),
+        "slack_history" to listOf("channel"),
+        "connector_get" to listOf("path"),
+        "connector_request" to listOf("path"),
+        "web_fetch" to listOf("url"),
+        "web_search" to listOf("query"),
+        "web_api" to listOf("url"),
+        "web_download" to listOf("url"),
+        "file_search" to listOf("query"),
+        "file_read" to listOf("path"),
+        "todo_write" to listOf("items"),
+        "read_file" to listOf("path"),
+        "file_write" to listOf("path"),
+        "write_file" to listOf("path"),
+        "file_delete" to listOf("path"),
+        "file_mkdir" to listOf("path"),
+        "file_zip_list" to listOf("path"),
+        "file_zip_read" to listOf("path", "entry"),
+        "file_zip_create" to listOf("target"),
+        "boot_info" to listOf("path"),
+        "boot_unpack" to listOf("path"),
+        "boot_repack" to listOf("dir"),
+        "image_info" to listOf("path"),
+        "image_read" to listOf("path"),
+        "pdf_info" to listOf("path"),
+        "pdf_read" to listOf("path"),
+        "pdf_split" to listOf("path", "pages"),
+        "pdf_create" to listOf("text"),
+        "file_present" to listOf("path"),
+        "file_unzip" to listOf("path"),
+        "file_append" to listOf("path"),
+        "file_move" to listOf("from", "to"),
+        "file_copy" to listOf("from", "to"),
+        "file_checksum" to listOf("path"),
+        "file_diff" to listOf("first", "second"),
+        "file_edit" to listOf("path", "old"),
+        "file_apply_patch" to listOf("path", "patch"),
+        "db_schema" to listOf("db"),
+        "db_query" to listOf("db", "sql"),
+        "db_import_json" to listOf("db", "table", "json"),
+        "db_export_json" to listOf("db", "table"),
+        "db_delete" to listOf("db"),
+        "firestore_get" to listOf("path"),
+        "firestore_query" to listOf("collection"),
+        "firestore_set" to listOf("path"),
+        "site_probe" to listOf("url"),
+        "toolchain_install" to listOf("package"),
+        "code_analyze" to listOf("code"),
+        "code_analyze_file" to listOf("path"),
+        "code_patch" to listOf("path", "find"),
+        "util_json" to listOf("text"),
+        "util_base64" to listOf("text"),
+        "util_hash" to listOf("text"),
+        "util_url" to listOf("text"),
+        "util_regex" to listOf("pattern", "text"),
+        "util_jwt" to listOf("token"),
+        "util_cron" to listOf("cron"),
+        "util_diff" to listOf("first", "second"),
+        "util_csv" to listOf("text"),
+        "util_slug" to listOf("text"),
+        "util_color" to listOf("color"),
+        "util_regex_replace" to listOf("pattern", "text"),
+        "telegram_send" to listOf("chat_id", "text"),
+        "telegram_send_media" to listOf("chat_id"),
+        "telegram_edit" to listOf("chat_id", "text"),
+        "telegram_delete" to listOf("chat_id"),
+        "telegram_forward" to listOf("chat_id", "from_chat_id"),
+        "telegram_pin" to listOf("chat_id"),
+        "telegram_chat_info" to listOf("chat_id"),
+        "telegram_members" to listOf("chat_id"),
+        "telegram_file_download" to listOf("file_id"),
+        "telegram_webhook_set" to listOf("url"),
+        "telegram_poll" to listOf("chat_id", "question"),
+        "telegram_invite" to listOf("chat_id"),
+        "telegram_admin" to listOf("chat_id"),
+        "whatsapp_send" to listOf("to", "text"),
+        "whatsapp_template" to listOf("to", "name"),
+        "whatsapp_media" to listOf("to"),
+        "whatsapp_mark_read" to listOf("message_id"),
+        "whatsapp_templates" to listOf("waba_id"),
+        "whatsapp_numbers" to listOf("waba_id"),
+        "whatsapp_download" to listOf("media_id"),
+        "notifications_reply" to listOf("key", "text"),
+        "notifications_dismiss" to listOf("key"),
+        "manifest_create" to listOf("project"),
+        "manifest_update" to listOf("path"),
+        "pipeline_start" to listOf("project"),
+        "memory_save" to listOf("title", "body"),
+        "memory_delete" to listOf("id"),
+        "execute_command" to listOf("command"),
+        "shell_exec" to listOf("command"),
+        "shell_which" to listOf("name"),
+        "android_install_run" to listOf("apk"),
+        "mcp_add_server" to listOf("name", "url"),
+        "mcp_remove_server" to listOf("id"),
+        "mcp_list_tools" to listOf("server"),
+        "mcp_call" to listOf("server", "tool"),
+        "mcp_ping" to listOf("server"),
+        "github_get_commit" to listOf("ref")
+    )
+
+    /** مفاتيح يُسمح أن تكون فارغة "" (مثل حذف نص أو إنشاء ملف فارغ) لكن يجب إرسالها صراحةً. */
+    internal val REQUIRED_PRESENT: Map<String, List<String>> = mapOf(
+        "file_edit" to listOf("new"),
+        "file_write" to listOf("content"),
+        "write_file" to listOf("content"),
+        "file_append" to listOf("content"),
+        "github_write_file" to listOf("content")
+    )
+
+    internal val REQUIRED_POSITIVE_LONG: Map<String, List<String>> = mapOf(
+        "github_comment_issue" to listOf("number"),
+        "github_pr_files" to listOf("number"),
+        "github_merge_pr" to listOf("number"),
+        "github_review_pr" to listOf("number"),
+        "github_close_issue" to listOf("number"),
+        "github_get_pr" to listOf("number"),
+        "github_list_comments" to listOf("number"),
+        "github_update_pr" to listOf("number"),
+        "github_update_issue" to listOf("number"),
+        "github_workflow_jobs" to listOf("run_id"),
+        "github_rerun" to listOf("run_id"),
+        "github_cancel" to listOf("run_id"),
+        "github_list_artifacts" to listOf("run_id"),
+        "github_run_logs" to listOf("run_id"),
+        "github_job_log" to listOf("job_id"),
+        "github_download_artifact" to listOf("artifact_id"),
+        "telegram_edit" to listOf("message_id"),
+        "telegram_delete" to listOf("message_id"),
+        "telegram_forward" to listOf("message_id"),
+        "telegram_pin" to listOf("message_id"),
+        "telegram_admin" to listOf("user_id")
+    )
+
+    internal val REQUIRED_ARRAYS: Map<String, List<String>> = mapOf(
+        "file_read_many" to listOf("paths"),
+        "pdf_merge" to listOf("paths"),
+        "file_zip_create" to listOf("sources"),
+        "telegram_commands" to listOf("commands"),
+        "manifest_create" to listOf("files")
+    )
+
+    /** مجموعة tools_schema: من group، أو من اسم أداة معروفة أرسلها النموذج (tool/tool_name/name). */
+    internal fun schemaGroup(args: JSONObject): ToolGroup? {
+        val raw = args.optString("group").trim().lowercase()
+        ToolGroup.values().firstOrNull { it.id == raw || it.name.lowercase() == raw }?.let { return it }
+        return listOf("tool", "tool_name", "name").asSequence()
+            .map { args.optString(it).trim() }
+            .firstOrNull { it.isNotBlank() && byName.containsKey(it) }
+            ?.let { byName[it]?.group }
+    }
+
+    /** قائمة المجموعات مع عدد أدوات كل منها: ما يراه النموذج حين يستدعي tools_schema بلا group. */
+    internal fun groupsOverview(): String = buildString {
+        append("tools_schema يحتاج المعامل group (مثال: tools_schema {\"group\":\"files\"}). المجموعات المتاحة:\n")
+        ToolGroup.values().forEach { g ->
+            append("• ").append(g.id).append(" — ").append(g.label).append(": ").append(defs.count { it.group == g }).append(" أداة\n")
+        }
+        append("ويمكنك تمرير اسم أداة (tool) لتحصل على مجموعتها.")
+    }
+
+    /**
+     * فحص شامل ومسبق لوسائط الأداة قبل أي اتصال شبكي أو تعديل ملفات.
+     * يعيد رسالة خطأ عربية جامعة لكل الحقول الناقصة/الخاطئة مع التوقيع المتوقع، أو null عند الصحة.
+     */
+    internal fun validateArgs(call: ToolCall): String? {
+        val def = byName[call.name] ?: return "أداة غير معروفة: ${call.name}"
+        val sentBefore = call.args.keys().asSequence().toList()
+        normalizeArgs(call.args, call.name)
+        val args = call.args
+        val problems = mutableListOf<String>()
+
+        REQUIRED_STRINGS[call.name]?.forEach { key ->
+            if (args.optString(key).trim().isBlank()) problems.add("«$key» مطلوب (نص غير فارغ)")
+        }
+        REQUIRED_PRESENT[call.name]?.forEach { key ->
+            if (!args.has(key) || args.isNull(key)) problems.add("«$key» مطلوب (أرسل المفتاح حتى لو كانت قيمته فارغة \"\")")
+        }
+        REQUIRED_POSITIVE_LONG[call.name]?.forEach { key ->
+            val v = args.optLong(key, 0L)
+            if (v <= 0L) problems.add("«$key» يجب أن يكون رقماً موجباً أكبر من صفر")
+        }
+        REQUIRED_ARRAYS[call.name]?.forEach { key ->
+            val arr = args.optJSONArray(key)
+            if (arr == null || arr.length() == 0) problems.add("«$key» مطلوب كمصفوفة غير فارغة")
+        }
+
+        when (call.name) {
+            "code_run" -> {
+                // path لملف في مساحة العمل بديل مقبول عن language+code (تُستنتج اللغة من الامتداد).
+                if (args.optString("path").trim().isBlank()) {
+                    if (args.optString("language").trim().isBlank()) problems.add("«language» مطلوب (نص غير فارغ)")
+                    if (args.optString("code").trim().isBlank()) problems.add("«code» مطلوب (نص غير فارغ)، أو مرّر «path» لملف في مساحة العمل")
+                }
+            }
+            "github_dispatch" -> {
+                val raw = args.opt("workflow_id")?.toString()?.trim().orEmpty()
+                val numeric = raw.toLongOrNull()
+                if (raw.isBlank() || (numeric != null && numeric <= 0L)) {
+                    problems.add("«workflow_id» مطلوب (معرّف رقمي موجب أو اسم ملف مثل \"build.yml\")")
+                }
+            }
+            "github_commit_files" -> {
+                val hasFiles = (args.optJSONArray("files")?.length() ?: 0) > 0 ||
+                    (args.optJSONObject("files")?.length() ?: 0) > 0
+                val hasDelete = (args.optJSONArray("delete")?.length() ?: 0) > 0 ||
+                    (args.optJSONArray("deletions")?.length() ?: 0) > 0
+                if (!hasFiles && !hasDelete) problems.add("يجب تحديد «files» أو «delete» غير فارغين")
+            }
+            "github_pr_checks" -> {
+                if (args.optLong("number", 0L) <= 0L && args.optString("ref").trim().isBlank()) {
+                    problems.add("مرّر «number» (رقم PR) أو «ref» (فرع/SHA)")
+                }
+            }
+            "github_delete_branches" -> {
+                val hasBranches = (args.optJSONArray("branches")?.length() ?: 0) > 0
+                val hasPrefix = args.optString("prefix").trim().isNotBlank()
+                if (!hasBranches && !hasPrefix) problems.add("يجب تحديد «branches» أو «prefix»")
+            }
+            "telegram_poll" -> {
+                val opts = args.optJSONArray("options")
+                if (opts == null || opts.length() < 2) problems.add("«options» مطلوب كمصفوفة بخيارين على الأقل")
+            }
+            "telegram_send_media" -> {
+                if (args.optString("path").isBlank() &&
+                    args.optString("url").isBlank() &&
+                    args.optString("file_id").isBlank()
+                ) problems.add("يجب تحديد «path» أو «url» أو «file_id»")
+            }
+            "whatsapp_media" -> {
+                if (args.optString("link").isBlank() && args.optString("media_id").isBlank()) {
+                    problems.add("يجب تحديد «link» أو «media_id»")
+                }
+            }
+            "firestore_set" -> {
+                val okObj = args.optJSONObject("data") != null ||
+                    runCatching { JSONObject(args.optString("data")) }.isSuccess
+                if (!okObj) problems.add("«data» مطلوب ككائن JSON")
+            }
+            "tools_schema" -> {
+                val raw = args.optString("group").trim().lowercase()
+                // بلا group (أو باسم أداة معروفة) لا خطأ: التنفيذ يعيد قائمة المجموعات أو مجموعة تلك الأداة.
+                val ok = raw.isBlank() || schemaGroup(args) != null
+                if (!ok) {
+                    problems.add(
+                        "«group» مطلوب من القيم: " + ToolGroup.values().joinToString(", ") { it.id }
+                    )
+                }
+            }
+            "code_translate", "code_translate_save" -> {
+                val hasCode = args.optString("code").trim().isNotBlank()
+                val hasPath = args.optString("path").trim().isNotBlank()
+                if (!hasCode && !hasPath) problems.add("يجب تمرير «code» أو «path»")
+                if (args.optString("to").trim().isBlank()) problems.add("«to» (اللغة الهدف) مطلوب")
+            }
+        }
+
+        if (problems.isEmpty()) return null
+        return buildString {
+            append("معاملات ناقصة أو غير صالحة في «").append(call.name).append("»: ")
+            append(problems.joinToString("؛ ")).append('.')
+            append(" المفاتيح المرسلة: ").append(sentBefore.joinToString("، ").ifBlank { "لا شيء" }).append('.')
+            append(ToolCallCodec.flatHint(call.name, sentBefore))
+            if (def.signature.isNotBlank()) {
+                append(" التوقيع المتوقع: ").append(def.signature)
+            }
+        }
+    }
+
+    suspend fun execute(ctx: ToolContext, call: ToolCall): ToolResult {
+        val def = byName[call.name] ?: return ToolResult(call.name, ToolAliases.unknownMessage(call.name, byName.keys), false, executed = false)
+        val sentBefore = call.args.keys().asSequence().toList()
+        normalizeArgs(call.args, call.name)
+        if (isMutation(call) && !ctx.allowWrite) {
+            return ToolResult(
+                call.name,
+                reasonCard(
+                    "الكتابة معطّلة في الإعدادات",
+                    "أداة ${call.name} تعدّل «${PermissionReason.target(call)}» لكنّ مفتاح «السماح للذكاء بالكتابة» مغلق في إعدادات أدوات المطوّر.",
+                    "افتح: الإعدادات ← أدوات المطوّر ← فعّل «السماح للذكاء بالكتابة»، ثم أعد الطلب. لن أكرر المحاولة تلقائياً قبل التفعيل."
+                ),
+                false,
+                executed = false
+            )
+        }
+        if (isMutation(call) && !ctx.writeAuthorized) {
+            return ToolResult(
+                call.name,
+                reasonCard(
+                    "لا يوجد إذن كتابة لهذه المهمة",
+                    "طلبك الحالي لم يكن أمر تعديل/تنفيذ صريحاً، فلم أمنح نفسي إذن الكتابة. (قراءة الملفات والفحص لا تحتاج إذناً.)",
+                    "اكتب أمراً صريحاً واضحاً مثل «عدّل الملف X» أو «نفّذ الإصلاح»، أو اضغط «موافق» على بطاقة الإذن إن ظهرت لك."
+                ),
+                false,
+                executed = false
+            )
+        }
+        val shellWrite = call.name in setOf("shell_exec", "execute_command", "code_run") &&
+            (call.name == "code_run" || ShellTools.looksLikeWrite(call.args.optString("command")))
+        if ((call.name in CODE_WRITE_TOOLS || shellWrite) && ctx.mode == ChatMode.CODE &&
+            ctx.chatId.isNotBlank() && !PipelineStore.canWrite(ctx.prefs, ctx.chatId)
+        ) {
+            val state = PipelineStore.read(ctx.prefs, ctx.chatId)
+            val manifest = ManifestStore.read(ctx.prefs, ctx.chatId)
+            val detail = when {
+                state != null && !state.manifestApproved ->
+                    "توجد دورة تطوير مفتوحة لهذه المحادثة في مرحلة «${state.phase.label}» ولم يُعتمد Manifest بعد."
+                manifest != null && !manifest.approved ->
+                    "يوجد Manifest لهذه المحادثة لكنه لم يُعتمد."
+                else ->
+                    "توجد دورة تطوير نشطة تمنع الكتابة قبل اعتماد Manifest."
+            }
+            return ToolResult(
+                call.name,
+                reasonCard(
+                    "حوكمة المانيفست تمنع الكتابة",
+                    detail,
+                    "إن كان المشروع جديداً من الصفر: أنشئ Manifest ثم اعتمده (manifest_create ← pipeline_approve). " +
+                        "وإن كان مشروعاً قائماً فلا تحتاج Manifest أصلاً: أنهِ الدورة المفتوحة بـ pipeline_reset ثم أعد المحاولة — لن تُحظر الكتابة."
+                ),
+                false,
+                executed = false
+            )
+        }
+        validateArgs(ToolCall(call.name, call.args))?.let { problem ->
+            val msg = if (sentBefore.isNotEmpty()) {
+                problem.replace(
+                    Regex("المفاتيح المرسلة: [^.]*\\."),
+                    "المفاتيح المرسلة: ${sentBefore.joinToString("، ")}."
+                )
+            } else problem
+            val err = ToolResult(call.name, "❌ $msg", false, executed = false)
+            ToolAudit.add(call.name, false, err.output)
+            return err
+        }
+        val result = try {
+            val output = run(ctx, call.name, call.args)
+            if (def.write && ctx.chatId.isNotBlank()) {
+                val path = call.args.optString("out").ifBlank {
+                    call.args.optString("path").ifBlank { call.args.optString("from") }
+                }
+                if (path.isNotBlank()) ManifestStore.markFile(ctx.prefs, ctx.chatId, path, "written")
+            }
+            ToolResult(call.name, output.take(16_000), true)
+        } catch (e: GitHubException) {
+            val hint = GitHubErrorHint.explain(e.status, e.message.orEmpty())
+            ToolResult(call.name, "❌ GitHub ${e.status}: ${e.message}" + if (hint.isBlank()) "" else "\n$hint", false)
+        } catch (e: McpException) {
+            ToolResult(call.name, "❌ MCP: ${e.message}", false)
+        } catch (e: IllegalArgumentException) {
+            val base = e.message ?: "معاملات غير صالحة"
+            val withSig = if (def.signature.isNotBlank() && !base.contains("التوقيع المتوقع")) {
+                "$base (التوقيع المتوقع: ${def.signature})"
+            } else base
+            ToolResult(call.name, "❌ $withSig", false)
+        } catch (e: Exception) {
+            ToolResult(call.name, "❌ ${e.message ?: e.javaClass.simpleName}", false)
+        }
+        ToolAudit.add(call.name, result.ok, result.output)
+        return result
+    }
+
+    internal fun repoOf(ctx: ToolContext, args: JSONObject): Pair<String, String> {
+        val full = args.optString("repo").trim()
+        if (full.contains("/")) return GitHubClient.parseFullName(full)
+        val fallback = (ctx.prefs.getString("github_default_repo", "") ?: "").trim()
+        val owner = args.optString("owner").trim().ifBlank { fallback.substringBefore('/', "") }
+        val repo = full.ifBlank { fallback.substringAfter('/', "") }
+        if (owner.isBlank() || repo.isBlank()) {
+            throw IllegalArgumentException("حدد المستودع بصيغة owner/name")
+        }
+        return owner to repo
+    }
+
+    /**
+     * بطاقة منع موحّدة بالعربية: ماذا مُنع، لماذا مُنع (السبب الفعلي لا «إذن مفقود») وما المطلوب
+     * لتنفيذه. بدونها كان المزود يرى «⛔» مبهمة فيكرر المحاولة بلا فائدة.
+     */
+    internal fun reasonCard(title: String, why: String, next: String): String = buildString {
+        append("⛔ ").append(title).append('\n')
+        append("• السبب: ").append(why).append('\n')
+        append("• المطلوب: ").append(next).append('\n')
+        append("• لا تكرر الاستدعاء نفسه قبل معالجة السبب؛ أبلغ المستخدم بما ورد أعلاه.")
+    }
+
+    internal fun req(args: JSONObject, key: String): String =
+        args.optString(key).trim().ifBlank { throw IllegalArgumentException("المعامل «$key» مطلوب. المفاتيح المرسلة: ${args.keys().asSequence().toList().joinToString("، ").ifBlank { "لا شيء" }}. أعد الاستدعاء بالمفتاح \"$key\" بالضبط.") }
+
+    internal fun int(args: JSONObject, key: String, default: Int): Int =
+        if (args.has(key) && !args.isNull(key)) args.optInt(key, default) else default
+
+    internal suspend fun run(ctx: ToolContext, name: String, args: JSONObject): String {
+        val token = token(ctx.prefs)
+        aiRunCode(ctx, name, args)?.let { return it }
+        aiRunComms(ctx, name, args)?.let { return it }
+        aiRunConnectors(ctx, name, args)?.let { return it }
+        aiRunData(ctx, name, args)?.let { return it }
+        aiRunFiles(ctx, name, args)?.let { return it }
+        aiRunGithub(ctx, name, args)?.let { return it }
+        return when (name) {
+            "toolchain_status" -> AiTools.toolchainReport(ctx)
+            "lion_engine" -> LionEngine.toolAction(ctx, args)
+            "toolchain_install" -> {
+                if (!ctx.allowWrite) throw IllegalArgumentException("تثبيت الحزم يحتاج «السماح بالكتابة».")
+                val pkg = req(args, "package")
+                val result = ShellTools.install(ctx.context, pkg, int(args, "timeout_sec", 600))
+                (if (result.ok) "✅ " else "❌ ") + "تثبيت $pkg:\n" + result.output
+            }
+            "tools_catalog" -> catalog(ctx)
+
+            "tools_request_access" -> throw IllegalStateException("طلب الوصول يحتاج جلسة وكيل تفاعلية وبطاقة قرار؛ لم تُمنح أي صلاحية")
+            "tools_schema" -> {
+                val raw = args.optString("group").trim().lowercase()
+                val group = schemaGroup(args)
+                if (group == null && raw.isBlank()) {
+                    groupsOverview()
+                } else {
+                    val target = group ?: throw IllegalArgumentException(
+                        "مجموعة غير معروفة. المتاح: " + ToolGroup.values().joinToString(", ") { it.id }
+                    )
+                    spec(setOf(target), ctx.prefs).ifBlank {
+                        "لا أدوات متاحة في «${target.id}» حالياً. قد تحتاج ربط موصل أو تفعيل الأدوات من الإعدادات."
+                    }
+                }
+            }
+            "todo_write" -> {
+                val list = TodoPlan.parse(args.optJSONArray("items"))
+                TodoPlan.save(ctx.prefs, ctx.chatId, list)
+                TodoPlan.render(list)
+            }
+            "tools_groups" -> buildString {
+                append("حالة الأدوات\n")
+                append("إذن التعديل لهذه المهمة: ").append(if (ctx.writeAuthorized) "ممنوح" else "غير ممنوح").append('\n')
+                append("التشغيل التلقائي: ").append(if (agentEnabled(ctx.prefs)) "مفعّل" else "متوقف").append('\n')
+                append("الكتابة والتنفيذ: ").append(if (ctx.allowWrite) "مسموح" else "معطّل").append('\n')
+                ToolGroup.values().forEach { group ->
+                    val count = defs.count { def ->
+                        def.group == group && (def.connector == null || ConnectorAuth.isConnected(ctx.prefs, def.connector))
+                    }
+                    append("• ").append(group.icon).append(' ').append(group.label)
+                        .append(" (").append(group.id).append("): ").append(count).append(" أداة")
+                    if (group == ToolGroup.COMMS) {
+                        append(" — إشعارات: ")
+                            .append(if (NotificationAccess.isEnabled(ctx.context)) "مفعّلة" else "غير مفعّلة")
+                    }
+                    append('\n')
+                }
+                append("\nالموصلات المربوطة: ")
+                    .append(ConnectorAuth.all.filter { ConnectorAuth.isConnected(ctx.prefs, it.id) }
+                        .joinToString("، ") { it.name }.ifBlank { "لا شيء" })
+            }
+            "manifest_create" -> {
+                requireChat(ctx)
+                val project = req(args, "project")
+                val root = args.optString("root").trim()
+                val entries = stringList(args.optJSONArray("entry_points"))
+                val files = mutableListOf<ManifestFile>()
+                args.optJSONArray("files")?.let { array ->
+                    for (i in 0 until array.length()) {
+                        when (val item = array.opt(i)) {
+                            is JSONObject -> {
+                                val path = item.optString("path").trim()
+                                if (path.isNotBlank()) {
+                                    files.add(
+                                        ManifestFile(
+                                            path = path,
+                                            purpose = item.optString("purpose"),
+                                            contract = item.optString("contract"),
+                                            required = item.optBoolean("required", true),
+                                            entry = item.optBoolean("entry", false)
+                                        )
+                                    )
+                                }
+                            }
+                            is String -> if (item.isNotBlank()) files.add(ManifestFile(item.trim()))
+                        }
+                    }
+                }
+                val tasks = mutableListOf<ManifestTask>()
+                args.optJSONArray("tasks")?.let { array ->
+                    for (i in 0 until array.length()) {
+                        val item = array.optJSONObject(i) ?: continue
+                        val id = item.optString("id").trim().ifBlank { "task_${i + 1}" }
+                        tasks.add(
+                            ManifestTask(
+                                id = id,
+                                role = item.optString("role", "implementer"),
+                                title = item.optString("title"),
+                                dependsOn = stringList(item.optJSONArray("depends_on")),
+                                files = stringList(item.optJSONArray("files")),
+                                status = item.optString("status", "pending")
+                            )
+                        )
+                    }
+                }
+                if (files.isEmpty()) throw IllegalArgumentException("Manifest يحتاج ملفاً واحداً على الأقل")
+                val manifest = BuildManifest(
+                    project = project,
+                    root = root,
+                    entryPoints = entries,
+                    files = files,
+                    tasks = tasks
+                )
+                ManifestStore.write(ctx.prefs, ctx.chatId, manifest)
+                PipelineStore.write(
+                    ctx.prefs,
+                    PipelineState(ctx.chatId, project, root, PipelinePhase.MANIFEST)
+                )
+                buildString {
+                    append("✅ أُنشئ Manifest «").append(project).append("» — ")
+                    append(files.size).append(" ملف، ").append(tasks.size).append(" مهمة DAG.\n")
+                    append("الخطوة التالية: اعرض الملفات/العقود على المستخدم ثم استخدم pipeline_approve بعد موافقته. لا تكتب كوداً قبل ذلك.\n")
+                    files.take(60).forEach { file ->
+                        append("• ").append(ManifestPaths.join(root, file.path))
+                        if (file.purpose.isNotBlank()) append(" — ").append(file.purpose)
+                        if (file.required) append(" [إلزامي]")
+                        append('\n')
+                    }
+                }
+            }
+            "manifest_read" -> {
+                val manifest = ManifestStore.read(ctx.prefs, ctx.chatId)
+                    ?: return "ℹ️ لا يوجد Manifest لهذه المحادثة — هذا ليس خطأً ولا فشلاً. Manifest اختياري ويُنشأ بـ manifest_create عند بدء مشروع جديد فقط؛ في مشروع قائم تحقق بـ code_doctor ثم البناء."
+                buildString {
+                    append("📋 ").append(manifest.project).append(" | root=").append(manifest.root.ifBlank { "." })
+                    append(" | معتمد: ").append(if (manifest.approved) "نعم" else "لا").append('\n')
+                    append("نقاط الدخول: ").append(manifest.entryPoints.joinToString("، ").ifBlank { "تلقائي" }).append('\n')
+                    manifest.files.forEach { file ->
+                        append("- ").append(file.path).append(" [").append(file.status).append(']')
+                        if (file.contract.isNotBlank()) append(" | ").append(file.contract)
+                        append('\n')
+                    }
+                    if (manifest.tasks.isNotEmpty()) {
+                        append("\nDAG:\n")
+                        manifest.tasks.forEach { task ->
+                            append("• ").append(task.id).append(" (").append(task.role).append(") ")
+                                .append(task.title).append(" ← ").append(task.dependsOn.joinToString("، ").ifBlank { "بداية" })
+                                .append(" [").append(task.status).append("]\n")
+                        }
+                    }
+                }
+            }
+            "manifest_update" -> {
+                requireChat(ctx)
+                val current = ManifestStore.read(ctx.prefs, ctx.chatId)
+                    ?: throw IllegalArgumentException("ℹ️ لا يوجد Manifest (ليس خطأً): لا حاجة لتحديثه في مشروع قائم. أنشئه بـ manifest_create فقط لمشروع جديد.")
+                val path = ManifestPaths.normalize(req(args, "path"))
+                if (current.files.none { ManifestPaths.normalize(it.path) == path }) {
+                    throw IllegalArgumentException("المسار ليس ضمن Manifest: $path")
+                }
+                val status = args.optString("status", "written")
+                val updated = current.copy(
+                    files = current.files.map { file ->
+                        if (ManifestPaths.normalize(file.path) != path) file
+                        else file.copy(
+                            status = status,
+                            purpose = args.optString("purpose", file.purpose),
+                            contract = args.optString("contract", file.contract)
+                        )
+                    },
+                    updatedAt = System.currentTimeMillis()
+                )
+                ManifestStore.write(ctx.prefs, ctx.chatId, updated)
+                "✅ حُدّث $path في Manifest → $status"
+            }
+            "manifest_validate" -> {
+                requireChat(ctx)
+                val manifest = ManifestStore.read(ctx.prefs, ctx.chatId)
+                    ?: return "ℹ️ لا يوجد Manifest (ليس خطأً): لا شيء للتحقق منه بهذه الأداة. استخدم code_doctor للكود ثم البناء."
+                // قبل الاعتماد: تحقق بنيوي فقط لأن الملفات تُكتب في مرحلة التنفيذ.
+                // بعد الاعتماد: بوابة كاملة تشمل وجود الملفات وتوازن الأقواس وRoot Reachability.
+                val check = if (manifest.approved) {
+                    val snapshot = WorkspaceSnapshot.of(ctx.context, args.optString("root").ifBlank { manifest.root })
+                    ControlPlane.evaluate(
+                        snapshot,
+                        manifest,
+                        ManifestStore.signatures(ctx.prefs, ctx.chatId),
+                        ManifestStore.hmacKey(ctx.prefs)
+                    )
+                } else {
+                    ControlPlane.validateManifest(manifest)
+                }
+                check.text()
+            }
+            "pipeline_start" -> {
+                requireChat(ctx)
+                val project = req(args, "project")
+                val root = args.optString("root")
+                PipelineStore.write(ctx.prefs, PipelineState(ctx.chatId, project, root))
+                "✅ بدأت دورة DAG لـ «$project». المرحلة: التخطيط. أنشئ Manifest ثم اعتمده قبل أي كتابة كود."
+            }
+            "pipeline_status" -> {
+                val state = PipelineStore.read(ctx.prefs, ctx.chatId)
+                    ?: return "لا دورة تطوير لهذه المحادثة."
+                buildString {
+                    append("🛠️ ").append(state.project).append(" — المرحلة: ").append(state.phase.label)
+                    append(" | Manifest معتمد: ").append(if (state.manifestApproved) "نعم" else "لا")
+                    append(" | آخر بوابة: ").append(if (state.lastGateOk) "ناجحة" else "غير مجتازة").append('\n')
+                    if (state.note.isNotBlank()) append("ملاحظة: ").append(state.note).append('\n')
+                    append("التالي: ").append(PipelinePhase.next(state.phase).label)
+                }
+            }
+            "pipeline_approve" -> {
+                requireChat(ctx)
+                val manifest = ManifestStore.read(ctx.prefs, ctx.chatId)
+                    ?: throw IllegalArgumentException("لا Manifest. استخدم manifest_create أولاً.")
+                // لا نشترط pipeline_start: ننشئ الدورة تلقائياً بدل حلقة مفرغة
+                val state = PipelineStore.read(ctx.prefs, ctx.chatId)
+                    ?: PipelineState(ctx.chatId, manifest.project, manifest.root)
+                val check = ControlPlane.validateManifest(manifest)
+                if (!check.ok) return "⛔ لا يمكن اعتماد Manifest قبل إصلاح أخطائه البنيوية:\n" + check.text()
+                ManifestStore.approve(ctx.prefs, ctx.chatId)
+                PipelineStore.write(
+                    ctx.prefs,
+                    state.copy(
+                        phase = PipelinePhase.IMPLEMENT,
+                        manifestApproved = true,
+                        lastGateOk = true,
+                        note = "اعتُمد Manifest بعد نجاح البوابة"
+                    )
+                )
+                "✅ اعتُمد Manifest وانتقلنا إلى التنفيذ. اكتب وحدة واحدة فقط ثم شغّل gate_run."
+            }
+            "pipeline_advance" -> {
+                requireChat(ctx)
+                val state = PipelineStore.read(ctx.prefs, ctx.chatId)
+                    ?: return "لا دورة تطوير لهذه المحادثة."
+                val note = args.optString("note")
+                when (state.phase) {
+                    PipelinePhase.PLAN -> {
+                        val next = state.copy(phase = PipelinePhase.MANIFEST, note = note)
+                        PipelineStore.write(ctx.prefs, next)
+                        "المرحلة: اعتماد Manifest."
+                    }
+                    PipelinePhase.MANIFEST -> {
+                        val manifest = ManifestStore.read(ctx.prefs, ctx.chatId)
+                            ?: return "⛔ لا Manifest بعد."
+                        val check = ControlPlane.validateManifest(manifest)
+                        if (!check.ok) return "⛔ رفض اعتماد Manifest — أخطاء بنيوية:\n" + check.text()
+                        ManifestStore.approve(ctx.prefs, ctx.chatId)
+                        PipelineStore.write(
+                            ctx.prefs,
+                            state.copy(
+                                phase = PipelinePhase.IMPLEMENT,
+                                manifestApproved = true,
+                                lastGateOk = true,
+                                note = note
+                            )
+                        )
+                        "✅ Manifest معتمد. ابدأ تنفيذ وحدة واحدة."
+                    }
+                    PipelinePhase.IMPLEMENT -> {
+                        val gate = ManifestStore.gate(ctx.prefs, ctx.chatId, state.root)
+                        if (!gate.ok) return "⛔ البوابة رفضت الانتقال — أصلح ثم أعد gate_run:\n" + gate.text()
+                        PipelineStore.write(ctx.prefs, state.copy(phase = PipelinePhase.GATE, lastGateOk = true, note = note))
+                        "✅ اجتازت البوابة. انتقل للدور: reviewer."
+                    }
+                    PipelinePhase.GATE -> {
+                        PipelineStore.write(ctx.prefs, state.copy(phase = PipelinePhase.REVIEW, note = note))
+                        "المرحلة: المراجعة."
+                    }
+                    PipelinePhase.REVIEW -> {
+                        PipelineStore.write(ctx.prefs, state.copy(phase = PipelinePhase.QA, note = note))
+                        "المرحلة: الاختبار."
+                    }
+                    PipelinePhase.QA -> {
+                        PipelineStore.write(ctx.prefs, state.copy(phase = PipelinePhase.BUILD, note = note))
+                        "المرحلة: البناء."
+                    }
+                    PipelinePhase.BUILD -> {
+                        PipelineStore.write(ctx.prefs, state.copy(phase = PipelinePhase.DONE, note = note))
+                        "✅ المرحلة النهائية: التسليم. لا تعلن النجاح إلا إذا نجح البناء/الاختبار فعلياً."
+                    }
+                    PipelinePhase.DONE -> "الدورة مكتملة بالفعل. استخدم pipeline_reset لمشروع جديد."
+                }
+            }
+            "pipeline_reset" -> {
+                PipelineStore.delete(ctx.prefs, ctx.chatId)
+                "✅ أُعيد ضبط دورة التطوير."
+            }
+
+            // ===== Checkpoints / memory =====
+            "checkpoint_save" -> {
+                requireChat(ctx)
+                val session = AgentSessions.of(ctx.prefs, ctx.chatId)
+                session.recordNote(args.optString("note").ifBlank { "checkpoint يدوي" })
+                CheckpointStore.save(ctx.prefs, session)
+                "✅ حُفظ checkpoint: ${session.stepCount()} خطوة، ${session.touchedFiles().size} ملف."
+            }
+            "checkpoint_resume" -> {
+                requireChat(ctx)
+                val session = AgentSessions.of(ctx.prefs, ctx.chatId)
+                val block = session.contextBlock()
+                if (block.isBlank()) "لا checkpoint محفوظ لهذه المحادثة."
+                else "♻️ استؤنفت آخر نقطة:\n$block"
+            }
+            "checkpoint_list" -> {
+                val list = CheckpointStore.list(ctx.prefs)
+                if (list.isEmpty()) "لا نقاط استئناف محفوظة."
+                else list.joinToString("\n") { info ->
+                    "• ${info.chatId} — ${info.task.take(60)} (${info.steps} خطوة، ${info.files} ملف)" +
+                        if (info.pending != null) " — سؤال معلّق" else ""
+                }
+            }
+            "checkpoint_clear" -> {
+                requireChat(ctx)
+                AgentSessions.clear(ctx.prefs, ctx.chatId)
+                "✅ حُذفت نقطة الاستئناف."
+            }
+            "memory_save" -> {
+                val entry = ProjectMemory.save(
+                    ctx.prefs,
+                    args.optString("project"),
+                    req(args, "title"),
+                    req(args, "body"),
+                    stringList(args.optJSONArray("tags"))
+                )
+                "✅ حُفظ قرار في الذاكرة: ${entry.title} (${entry.id})"
+            }
+            "memory_search" -> {
+                val results = ProjectMemory.search(ctx.prefs, args.optString("query"), int(args, "limit", 10))
+                if (results.isEmpty()) "لا نتائج في الذاكرة."
+                else results.joinToString("\n\n") { entry ->
+                    "${entry.title} [${entry.project}] (${entry.id})\n${entry.body.take(1200)}"
+                }
+            }
+            "memory_list" -> {
+                val results = ProjectMemory.all(ctx.prefs).take(int(args, "limit", 20))
+                if (results.isEmpty()) "الذاكرة فارغة."
+                else results.joinToString("\n") { entry ->
+                    "• ${entry.title} [${entry.project}] — ${entry.body.take(160)} (${entry.id})"
+                }
+            }
+            "memory_delete" -> if (ProjectMemory.delete(ctx.prefs, req(args, "id"))) "✅ حُذف القرار." else "❌ لم أجد القرار."
+
+            // ===== Shell / Android =====
+            "execute_command", "shell_exec" -> {
+                val isShort = name == "execute_command"
+                val command = req(args, "command")
+                val heavy = ShellTools.isHeavy(command)
+                val defaultSec = if (heavy) 600 else if (isShort) 30 else 120
+                val capSec = if (isShort && !heavy) 30 else 900
+                val requested = int(args, "timeout_sec", defaultSec)
+                val result = ShellTools.exec(
+                    ctx.context,
+                    command,
+                    (if (heavy) maxOf(requested, 300) else requested).coerceAtMost(capSec),
+                    args.optString("cwd")
+                )
+                buildString {
+                    append(if (result.ok) "✅" else "❌").append(" exit=").append(result.exitCode)
+                    append(" (").append(result.elapsedMs).append("ms)")
+                    if (result.timedOut) {
+                        append(" — انتهت مهلة هذا الاستدعاء قبل اكتمال الأمر (ليس فشلاً منطقياً). ")
+                        append("أعد الأمر نفسه بـ timeout_sec أكبر (حتى 900) أو قسّمه لخطوات أصغر، ولا تعلن فشل الأداة.")
+                    }
+                    append('\n').append(result.output)
+                }
+            }
+            "code_run" -> {
+                val path = args.optString("path").trim()
+                val result = if (path.isNotBlank() && args.optString("code").isBlank()) {
+                    CodeRunner.runFile(ctx.context, path, args.optString("language"), int(args, "timeout_sec", 30))
+                } else {
+                    CodeRunner.run(
+                        ctx.context,
+                        args.optString("language").ifBlank { CodeRunner.languageOf(path) }.ifBlank { req(args, "language") },
+                        req(args, "code"),
+                        int(args, "timeout_sec", 30)
+                    )
+                }
+                (if (result.ok) "✅" else "❌") + "\n" + result.output
+            }
+            "shell_which" -> ShellTools.which(ctx.context, req(args, "name"))
+            "android_build" -> {
+                val result = ShellTools.buildAndroid(
+                    ctx.context,
+                    args.optString("root"),
+                    args.optString("task", ":app:assembleDebug"),
+                    int(args, "timeout_sec", 600)
+                )
+                (if (result.ok) "✅" else "❌") + " Android build exit=${result.exitCode}\n" + result.output
+            }
+            "android_install_run" -> {
+                val result = ShellTools.installAndRun(
+                    ctx.context,
+                    req(args, "apk"),
+                    args.optString("package_name"),
+                    args.optString("activity")
+                )
+                result.output
+            }
+            "android_logcat" -> ShellTools.logcat(
+                ctx.context,
+                args.optString("filter"),
+                int(args, "lines", 300)
+            ).output
+
+            // ===== MCP =====
+            "mcp_servers" -> {
+                val list = McpClient.servers(ctx.prefs)
+                if (list.isEmpty()) "لا خوادم MCP مضافة. استخدم mcp_add_server (Streamable HTTP) لربط filesystem/shell/git/android-build/session-mesh."
+                else list.joinToString("\n") { McpConfig.mask(it) }
+            }
+            "mcp_add_server" -> {
+                val name = req(args, "name")
+                val id = args.optString("id").trim().ifBlank {
+                    name.lowercase().replace(Regex("[^a-z0-9_]+"), "_").trim('_').take(32)
+                }
+                if (id.isBlank()) throw IllegalArgumentException("معرّف الخادم مطلوب")
+                McpClient.addServer(
+                    ctx.prefs,
+                    McpServer(
+                        id = id,
+                        name = name,
+                        url = req(args, "url"),
+                        token = args.optString("token"),
+                        enabled = args.optBoolean("enabled", true)
+                    )
+                )
+                "✅ أُضيف خادم MCP $id. استخدم mcp_ping ثم mcp_list_tools."
+            }
+            "mcp_remove_server" -> if (McpClient.removeServer(ctx.prefs, req(args, "id"))) "✅ حُذف خادم MCP." else "❌ غير موجود."
+            "mcp_list_tools" -> {
+                val tools = McpClient.listTools(ctx.prefs, req(args, "server"))
+                if (tools.length() == 0) "لا أدوات في هذا الخادم."
+                else buildString {
+                    append("🔗 ").append(tools.length()).append(" أداة:\n")
+                    for (i in 0 until tools.length()) {
+                        val item = tools.optJSONObject(i) ?: continue
+                        append("• ").append(item.optString("name"))
+                        val desc = item.optString("description")
+                        if (desc.isNotBlank()) append(" — ").append(desc.take(160))
+                        append('\n')
+                    }
+                }
+            }
+            "mcp_call" -> {
+                val toolArgs = when (val raw = args.opt("args")) {
+                    is JSONObject -> raw
+                    is String -> runCatching { JSONObject(raw) }.getOrDefault(JSONObject())
+                    else -> JSONObject()
+                }
+                McpClient.callTool(ctx.prefs, req(args, "server"), req(args, "tool"), toolArgs)
+            }
+            "mcp_ping" -> McpClient.ping(ctx.prefs, req(args, "server"))
+
+            else -> "❌ أداة غير معروفة: $name"
+        }
+    }
+
+    internal fun requireChat(ctx: ToolContext): String {
+        if (ctx.chatId.isBlank()) {
+            throw IllegalArgumentException("معرّف المحادثة مطلوب لهذه الأداة")
+        }
+        return ctx.chatId
+    }
+
+    internal fun runSummary(run: GitHubClient.WorkflowRun): String =
+        "#${run.number} ${run.name} [${run.branch}] — ${run.status}/${run.conclusion}\n${run.htmlUrl}"
+
+    internal fun isoEpoch(value: String): Long =
+        runCatching { java.time.Instant.parse(value).toEpochMilli() }.getOrDefault(0L)
+
+    internal fun notificationPackages(raw: String): List<String> = when (raw.trim().lowercase()) {
+        "whatsapp", "واتساب", "واتس" -> listOf("com.whatsapp", "com.whatsapp.w4b")
+        "telegram", "تلغرام", "تيليجرام" ->
+            listOf(
+                "org.telegram.messenger", "org.telegram.messenger.web",
+                "org.telegram.plus", "org.thunderdog.challegram"
+            )
+        "" -> listOf("")
+        else -> listOf(raw.trim())
+    }
+
+    internal fun telegramUpdateLine(update: JSONObject): String {
+        val callback = update.optJSONObject("callback_query")
+        if (callback != null) {
+            return "• [callback] ${TelegramClient.formatUser(callback.optJSONObject("from"))}: " +
+                callback.optString("data").take(200) + " (id=${callback.optString("id")})"
+        }
+        val message = update.optJSONObject("message")
+            ?: update.optJSONObject("edited_message")
+            ?: update.optJSONObject("channel_post")
+            ?: return "• تحديث ${update.optLong("update_id")}"
+        val chat = message.optJSONObject("chat")
+        val from = message.optJSONObject("from") ?: chat
+        val title = chat?.optString("title").orEmpty().ifBlank { chat?.optString("username").orEmpty() }
+            .ifBlank { TelegramClient.formatUser(from) }
+        val text = message.optString("text").ifBlank { message.optString("caption") }
+            .replace("\n", " ").take(500)
+        return "• [$title|${chat?.optLong("id")}] ${TelegramClient.formatUser(from)}: $text " +
+            "(msg_id=${message.optLong("message_id")})"
+    }
+
+    internal fun stringList(array: org.json.JSONArray?): List<String> {
+        if (array == null) return emptyList()
+        return (0 until array.length()).mapNotNull { array.optString(it).trim().takeIf { value -> value.isNotBlank() } }
+    }
+
+    internal fun resolveWorkspace(ctx: ToolContext, path: String): java.io.File {
+        val root = FileTools.root(ctx.context).canonicalFile
+        val file = java.io.File(root, path.trim().removePrefix("/")).canonicalFile
+        if (file != root && !file.path.startsWith(root.path + java.io.File.separator)) {
+            throw IllegalArgumentException("مسار غير مسموح")
+        }
+        return file
+    }
+}

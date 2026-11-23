@@ -3,6 +3,11 @@ package com.lion.ai
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import com.lion.ai.agent.AgentSession
+import com.lion.ai.agent.PermissionStore
+import com.lion.ai.agent.TaskContinuity
+import com.lion.ai.agent.WriteIntent
+import com.lion.ai.providers.ChatTurn
 
 class TaskContinuityTest {
     @Test fun newTaskPhraseIsDetectedAndFollowUpsAreNot() {

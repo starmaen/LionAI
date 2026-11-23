@@ -4,6 +4,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.agent.LionOne
+import com.lion.ai.agent.Route
+import com.lion.ai.core.LionCatalog
+import com.lion.ai.core.LionEngine
+import com.lion.ai.providers.LLM_SYSTEM_PROMPT
 
 /**
  * اختبارات منطق Lion-1 المدمج: الكتالوج، توجيه المهام، وترتيب المسارات.

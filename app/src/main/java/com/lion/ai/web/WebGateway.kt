@@ -1,8 +1,12 @@
-package com.lion.ai
-
+package com.lion.ai.web
 import android.content.SharedPreferences
 import java.net.HttpURLConnection
 import java.net.URL
+import com.lion.ai.providers.LLM_USER_AGENT
+import com.lion.ai.providers.LlmClient
+import com.lion.ai.providers.listModels
+import com.lion.ai.providers.providerEnabled
+import com.lion.ai.tools.ServerRegistry
 
 /**
  * ربط اختياري بمزوّدات «خادم الويب» (Cloudflare Worker أو Render أو أي بوابة

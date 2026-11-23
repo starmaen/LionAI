@@ -1,5 +1,4 @@
-package com.lion.ai
-
+package com.lion.ai.web
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager

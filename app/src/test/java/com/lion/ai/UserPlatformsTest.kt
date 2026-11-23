@@ -5,6 +5,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.providers.ProviderGroup
+import com.lion.ai.providers.UserPlatforms
 
 class UserPlatformsTest {
     @Test fun `slug keeps ascii letters and digits only`() {

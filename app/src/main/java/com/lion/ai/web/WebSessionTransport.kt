@@ -1,10 +1,11 @@
-package com.lion.ai
-
+package com.lion.ai.web
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import com.lion.ai.data.ImageAttachment
+import com.lion.ai.providers.ChatTurn
 
 /** Pure request broker. The Android host owns WebViews; workers only wait on request-scoped results. */
 object WebSessionTransport {

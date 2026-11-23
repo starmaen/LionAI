@@ -2,6 +2,10 @@ package com.lion.ai
 
 import org.junit.Assert.*
 import org.junit.Test
+import com.lion.ai.agent.ToolAgent
+import com.lion.ai.connectors.GitHubClient
+import com.lion.ai.tools.AiTools
+import com.lion.ai.tools.ShellTools
 
 /** اختبارات إصلاحات تجارب المزودين: بوابة الفحص، تلميح git 128، وقاية الدفع الكبير. */
 class ToolGateTest {

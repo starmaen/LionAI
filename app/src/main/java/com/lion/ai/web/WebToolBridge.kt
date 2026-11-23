@@ -1,6 +1,9 @@
-package com.lion.ai
-
+package com.lion.ai.web
 import android.content.SharedPreferences
+import com.lion.ai.agent.ToolAgent
+import com.lion.ai.providers.ChatTurn
+import com.lion.ai.tools.AiTools
+import com.lion.ai.ui.LionApp
 
 /**
  * جسر أدوات التطوير لمزودات الويب.

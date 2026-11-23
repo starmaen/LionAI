@@ -2,6 +2,7 @@ package com.lion.ai
 
 import org.junit.Assert.*
 import org.junit.Test
+import com.lion.ai.web.WebPageLoad
 
 class WebPageLoadTest {
     @Test fun requestedUrlIsNotReadyUntilDocumentCommits() {

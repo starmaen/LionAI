@@ -2,6 +2,15 @@ package com.lion.ai
 
 import org.junit.Assert.*
 import org.junit.Test
+import com.lion.ai.agent.Channel
+import com.lion.ai.agent.Route
+import com.lion.ai.agent.RoutePolicy
+import com.lion.ai.providers.LocalAIProxy
+import com.lion.ai.providers.PROVIDERS
+import com.lion.ai.providers.ProviderGroup
+import com.lion.ai.providers.providerInfo
+import com.lion.ai.web.WebChatRuntime
+import com.lion.ai.web.WebSiteAdapters
 
 class WebChatRuntimeTest {
     private fun ready() = FakePrefs().apply {

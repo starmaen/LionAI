@@ -60,7 +60,10 @@ android {
         release {
             signingConfig = if (hasReleaseCredentials) signingConfigs.getByName("lion")
                             else signingConfigs.getByName("debug")
-            isMinifyEnabled = false
+            // R8 مفعّل: يقلص المكتبات غير المستخدمة ويشوش الهندسة العكسية.
+            // كود التطبيق يبقى كاملاً عبر -keep في proguard-rules.pro (الأدوات الحساسة
+            // بالتسمية والسلاسل لا تُكتم بدون تحليل كامل أولاً).
+            isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
         debug {
@@ -70,7 +73,9 @@ android {
     }
 
     lint {
-        checkReleaseBuilds = false
+        // نُشغّل lint على بناء الإصدار ونعيد تقريره بلا كسر البناء:
+        // التقرير يكشف المديون تدريجياً، وتُشدّد البوابة (abortOnError) بعد تنظيف النتائج.
+        checkReleaseBuilds = true
         abortOnError = false
     }
     compileOptions {

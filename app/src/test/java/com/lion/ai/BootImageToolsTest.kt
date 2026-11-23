@@ -8,6 +8,7 @@ import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.zip.GZIPOutputStream
+import com.lion.ai.tools.BootImageTools
 
 class BootImageToolsTest {
     private fun bytes(n: Int, seed: Int) = ByteArray(n) { ((it * 31 + seed) and 0xFF).toByte() }

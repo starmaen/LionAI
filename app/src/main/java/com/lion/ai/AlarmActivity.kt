@@ -1,5 +1,4 @@
 package com.lion.ai
-
 import android.app.NotificationManager
 import android.content.Context
 import android.media.AudioAttributes
@@ -36,6 +35,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
+import com.lion.ai.agent.ActionKind
+import com.lion.ai.agent.ScheduledItem
+import com.lion.ai.agent.Scheduler
+import com.lion.ai.agent.TimeFmt
+import com.lion.ai.data.SecurePrefs
 
 /** شاشة منبه كاملة: صوت منبه متكرر + قراءة صوتية للتذكير + أزرار إيقاف وتأجيل. */
 class AlarmActivity : ComponentActivity() {

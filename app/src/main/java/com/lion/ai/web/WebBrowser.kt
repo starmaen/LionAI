@@ -1,5 +1,4 @@
-package com.lion.ai
-
+package com.lion.ai.web
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Intent

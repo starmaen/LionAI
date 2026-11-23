@@ -4,6 +4,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.agent.TaskContinuity
 
 class RerunAfterChangeTest {
     /** نتيجة تشغيل تصبح قديمة فقط بعد كتابة لاحقة؛ التكرار المتتالي بلا تغيير يبقى محمياً. */

@@ -1,5 +1,4 @@
-package com.lion.ai
-
+package com.lion.ai.web
 import android.content.SharedPreferences
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -13,6 +12,9 @@ import java.net.URL
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.Locale
+import com.lion.ai.agent.TaskKind
+import com.lion.ai.agent.TextNorm
+import com.lion.ai.agent.UserIntent
 
 /** مصدر ويب مختصر يُعرض أسفل الرد ويُرسل إلى النموذج كسياق. */
 data class WebSource(

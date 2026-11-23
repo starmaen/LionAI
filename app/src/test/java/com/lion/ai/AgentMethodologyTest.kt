@@ -8,6 +8,16 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.agent.AgentGate
+import com.lion.ai.agent.ChatMode
+import com.lion.ai.agent.NativeToolRoutes
+import com.lion.ai.agent.TodoPlan
+import com.lion.ai.agent.ToolAgent
+import com.lion.ai.agent.ToolCall
+import com.lion.ai.core.RiskPolicy
+import com.lion.ai.providers.PROVIDERS
+import com.lion.ai.tools.AiTools
+import com.lion.ai.tools.ToolGroup
 
 class AgentMethodologyTest {
     private fun call(name: String, json: String = "{}") = ToolCall(name, JSONObject(json), "")

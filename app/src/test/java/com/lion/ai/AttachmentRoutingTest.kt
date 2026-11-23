@@ -5,6 +5,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import com.lion.ai.providers.LocalAIProxy
 
 class AttachmentRoutingTest {
     @Test

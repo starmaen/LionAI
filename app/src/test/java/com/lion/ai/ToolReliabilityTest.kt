@@ -4,6 +4,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.tools.AiTools
+import com.lion.ai.web.WebToolBridge
 
 class ToolReliabilityTest {
     @Test fun treeFooterCountsExactlyAndFlagsTruncation() {

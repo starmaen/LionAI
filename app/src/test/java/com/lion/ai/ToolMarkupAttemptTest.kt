@@ -3,6 +3,7 @@ package com.lion.ai
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.agent.ToolMarkup
 
 /** ذكر وسم الأداة في شرح لا يُعدّ محاولة استدعاء معطوبة، بينما المحاولات الفعلية (حتى المعطوبة) تبقى مرصودة. */
 class ToolMarkupAttemptTest {

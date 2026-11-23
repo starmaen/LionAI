@@ -7,6 +7,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import com.lion.ai.core.CompletionGuard
 
 class CompletionGuardTest {
     @get:Rule val tmp = TemporaryFolder()

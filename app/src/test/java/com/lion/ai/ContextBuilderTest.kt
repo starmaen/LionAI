@@ -6,6 +6,8 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.core.ContextBuilder
+import com.lion.ai.providers.ChatTurn
 
 class ContextBuilderTest {
     private fun convo(n: Int): List<ChatTurn> = (1..n).map {
