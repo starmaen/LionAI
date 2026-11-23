@@ -298,13 +298,13 @@ class TaskContinuity {
      */
     /** عملية رُفضت قبل التنفيذ (لم يتغير شيء): تُمحى بدل أن تبقى «غير مؤكدة» وتوقف المهمة. */
     fun discardMutation(key: String) { receipts.remove(key) }
-    fun recordMutation(key: String, output: String, ok: Boolean, definite: Boolean = false, path: String = "") {
+    fun recordMutation(key: String, output: String, ok: Boolean, definite: Boolean = false, path: String = "", remote: Boolean = false) {
         // A failed network response can still have committed remotely. Never auto-retry it.
         val state = if (ok) "done" else if (definite) "failed" else "uncertain"
         receipts.put(
             key,
             JSONObject().put("state", state).put("output", output.take(16000))
-                .put("path", path.trim().replace('\\', '/').take(160))
+                .put("path", path.trim().replace('\\', '/').take(160)).put("remote", remote)
         )
         epoch++
         // حقبة الحالة بعد هذه العملية: تتغير عند أي كتابة لاحقة فيُعرف أن نتيجة التشغيل صارت قديمة.
@@ -325,6 +325,22 @@ class TaskContinuity {
             if (receipt.optString("state") != "uncertain") return@forEach
             val rpath = receipt.optString("path").trim().replace('\\', '/')
             if (normalized.isBlank() || rpath.isBlank() || rpath == normalized || rpath.endsWith("/" + normalized.substringAfterLast('/'))) {
+                receipt.put("state", "verified")
+                count++
+            }
+        }
+        return count
+    }
+
+    /**
+     * قراءة ناجحة من GitHub (قائمة فروع/شجرة/تشغيلات/commits) دليل على أن المستودع سليم الاتصال: العمليات البعيدة
+     * «غير المؤكدة» (دفع/كتابة انقطعت شبكتها) تُحسم، إذ لا يربطها مسار ملف بقراءة مباشرة فكانت تبقى معلّقة للأبد.
+     */
+    fun resolveUncertainRemote(): Int {
+        var count = 0
+        receipts.keys().asSequence().toList().forEach { key ->
+            val receipt = receipts.optJSONObject(key) ?: return@forEach
+            if (receipt.optString("state") == "uncertain" && receipt.optBoolean("remote", false)) {
                 receipt.put("state", "verified")
                 count++
             }
