@@ -608,25 +608,36 @@ object ToolAgent {
         private var lastReadName = ""
         private var lastReadArgs: org.json.JSONObject? = null
         private var lastReadOut = ""
+        // آخر معاملات ناجحة لكل أداة (سعة 24): مصدر الإكمال التلقائي لأي أداة قراءة وصلت فارغة.
+        private val lastOkArgs = LinkedHashMap<String, org.json.JSONObject>()
+        // موضع ملخص الحالة المثبّت داخل historyBuffer: لا يُضغط ولا يُقتطع في الضغط الطارئ.
+        private var digestIndex = -1
         private val READ_CONTINUE = setOf("github_read_file", "file_read", "read_file")
         private val RANGE_FOOTER = Regex("\\(الأسطر\\s*(\\d+)[–-](\\d+)\\s*من\\s*(\\d+)\\)")
         private fun isArgTransportError(out: String): Boolean =
             out.contains("معاملات ناقصة أو غير صالحة") &&
                 (out.contains("المفاتيح المرسلة: لا شيء") || out.contains("_unparsed_arguments"))
-        /** قراءة متابعة وصلت بلا معاملات: تُكمل من آخر قراءة ناجحة وتتقدم لنطاق الأسطر التالي. */
+        /** استدعاء وصل بلا معاملات: أدوات القراءة المتسلسلة تُكمل وتتقدم لنطاق الأسطر التالي، وكل أداة قراءة أخرى تُكمل من آخر نجاح لنفسها. أدوات الكتابة لا تُكمل تلقائياً أبداً. */
         private fun repairArgs(call: ToolCall) {
-            val empty = call.args.length() == 0 || (call.args.length() == 1 && call.args.has("_unparsed_arguments"))
-            if (!empty || call.name !in READ_CONTINUE || call.name != lastReadName) return
-            val prev = lastReadArgs ?: return
-            val m = RANGE_FOOTER.find(lastReadOut.take(400)) ?: return
-            val end = m.groupValues[2].toInt()
-            val total = m.groupValues[3].toInt()
-            if (end >= total) return
-            call.args.remove("_unparsed_arguments")
-            prev.keys().forEach { k -> call.args.put(k, prev.get(k)) }
-            call.args.put("start_line", end + 1)
-            call.args.put("end_line", minOf(total, end + 400))
-            session?.recordNote("أُكملت معاملات ${call.name} تلقائياً من آخر قراءة (المزود أرسلها فارغة)")
+            if (!ArgRepair.isEmptyArgs(call.args)) return
+            if (call.name in READ_CONTINUE && call.name == lastReadName) {
+                val prev = lastReadArgs ?: return
+                val m = RANGE_FOOTER.find(lastReadOut.take(400)) ?: return
+                val end = m.groupValues[2].toInt()
+                val total = m.groupValues[3].toInt()
+                if (end >= total) return
+                call.args.remove(ArgRepair.UNPARSED)
+                prev.keys().forEach { k -> call.args.put(k, prev.get(k)) }
+                call.args.put("start_line", end + 1)
+                call.args.put("end_line", minOf(total, end + 400))
+                session?.recordNote("أُكملت معاملات ${call.name} تلقائياً من آخر قراءة (المزود أرسلها فارغة)")
+                return
+            }
+            if (AiTools.isMutation(call)) return
+            val prev = lastOkArgs[call.name] ?: return
+            if (ArgRepair.carryArgs(call.args, prev)) {
+                session?.recordNote("أُكملت معاملات ${call.name} تلقائياً من آخر استدعاء ناجح (المزود أرسلها فارغة)")
+            }
         }
         private fun diagnoseFailure(err: String): String = when {
             err.contains("النص القديم غير موجود") -> "النص الذي أرسله المزود لا يطابق الملف. اقرأ المقطع الحالي بـ file_read ثم أعد file_edit بنصه حرفياً."
@@ -812,6 +823,9 @@ object ToolAgent {
         /**
          * ضغط مخرجات الأدوات القديمة داخل نافذة السياق: تُستبدل بمخرجاتها الكاملة ملخصات
          * قصيرة، وتبقى آخر [keepRecent] رسائل كما هي حتى لا يفقد الوكيل حالة العمل الحالية.
+         * ردود المزود الوسيطة الطويلة خارج النافذة تُضغط كذلك، وبعد أول ضغط فعلي يُثبَّت في
+         * مقدمة السجل ملخص حالة (ملفات معدّلة/مقروءة، خطوات فاشلة، سجل النتائج) كي لا تضيع
+         * القرارات النشطة مع المساحة المحررة.
          */
         private fun compressHistory(keepRecent: Int = 14, targetChars: Int = 70_000) {
             if (historyBuffer.isEmpty()) return
@@ -820,16 +834,27 @@ object ToolAgent {
             val keepFrom = (historyBuffer.size - keepRecent).coerceAtLeast(0)
             var saved = 0
             for (index in 0 until keepFrom) {
+                if (index == digestIndex) continue
                 val turn = historyBuffer[index]
-                if (!turn.content.startsWith(TOOL_RESULT_TURN_PREFIX)) continue
-                if (turn.content.length <= 400) continue
+                val compressible =
+                    (turn.content.startsWith(TOOL_RESULT_TURN_PREFIX) && turn.content.length > 400) ||
+                        (turn.role == "assistant" && turn.content.length > 2_000)
+                if (!compressible) continue
                 val short = EvidenceDigest.compress(turn.content)
                 saved += turn.content.length - short.length
                 historyBuffer[index] = ChatTurn(turn.role, short)
             }
-            if (saved > 0) {
-                session?.recordNote("ضغط مخرجات أدوات قديمة لتوفير السياق (-$saved حرف)")
+            if (saved <= 0) return
+            val digest = ChatTurn(
+                "user",
+                ContextDigest.build(writtenFiles.toList(), readFiles.toList(), failedSteps.toList(), ledger, okCount, failCount)
+            )
+            if (digestIndex in historyBuffer.indices) historyBuffer[digestIndex] = digest
+            else {
+                historyBuffer.add(0, digest)
+                digestIndex = 0
             }
+            session?.recordNote("ضغط السياق: مخرجات قديمة (-$saved حرف) مع تثبيت ملخص حالة المهمة")
         }
         /**
          * حقن نتيجة أداة في السجل بلا تكرار: إن كانت البصمة نفسها سبق حقنها نضع سطراً
@@ -979,6 +1004,7 @@ object ToolAgent {
                 val cap = if (contextRetries == 1) 20_000 else 8_000
                 compressHistory(keepRecent = keep, targetChars = 0)
                 for (i in historyBuffer.indices) {
+                    if (i == digestIndex) continue
                     val t = historyBuffer[i]
                     if (i < historyBuffer.size - keep && t.content.length > cap / 4) {
                         historyBuffer[i] = ChatTurn(t.role, t.content.take(cap / 4) + " … [اقتُطع توفيراً للسياق]")
@@ -1675,6 +1701,8 @@ object ToolAgent {
                     lastReadArgs = org.json.JSONObject(call.args.toString())
                     lastReadOut = result.output
                 }
+                lastOkArgs[call.name] = org.json.JSONObject(call.args.toString())
+                if (lastOkArgs.size > 24) lastOkArgs.remove(lastOkArgs.keys.first())
                 trailingFails = 0
                 if (path.isNotBlank()) {
                     if (call.name in GATE_WRITE_TOOLS) {

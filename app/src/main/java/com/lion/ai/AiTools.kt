@@ -924,21 +924,9 @@ object AiTools {
             if (args.has(canonical) && !args.isNull(canonical)) return@forEach
             aliases.firstOrNull { args.has(it) && !args.isNull(it) }?.let { args.put(canonical, args.get(it)) }
         }
-        // إذا أرسل النموذج مصفوفة أو كائن JSON كنص مفرد، حوّله وفق مثال التوقيع.
-        if (example != null) {
-            example.keys().forEach { key ->
-                val raw = args.opt(key) as? String ?: return@forEach
-                val trimmed = raw.trim()
-                when (example.opt(key)) {
-                    is JSONArray -> if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-                        runCatching { JSONArray(trimmed) }.getOrNull()?.let { args.put(key, it) }
-                    }
-                    is JSONObject -> if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
-                        runCatching { JSONObject(trimmed) }.getOrNull()?.let { args.put(key, it) }
-                    }
-                }
-            }
-        }
+        // تصحيح أنواع المعاملات وفق مثال التوقيع: أرقام/قيم منطقية وصلت نصوصاً تُحوَّل،
+        // ومصفوفة/كائن JSON وصل نصاً مفرداً يُفكّ (ArgCoercion لا يحوّل إلا ما يُحلَّل نظيفاً).
+        if (example != null) ArgCoercion.coerce(args, example)
     }
 
     private val REQUIRED_STRINGS: Map<String, List<String>> = mapOf(
