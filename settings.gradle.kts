@@ -1,12 +1,9 @@
-// مرآة Maven Central من Google: تجاوز قيود المعدل (429) التي تخنق runners في GitHub
-// وتعطي "Could not download ... Too Many Requests" لأخطاء عشوائية. Gradle يرجع إلى
-// mavenCentral إن غابت أثر عن المرآة، فلا تغيير في التواصل أو التوافق.
-val centralMirror = "https://maven-central.storage-download.googleapis.com/maven2"
-
 pluginManagement {
     repositories {
         google()
-        maven(centralMirror)
+        // مرآة Maven Central من Google: تجاوز قيود المعدل (429) التي تخنق runners في GitHub.
+        // Gradle يرجع إلى mavenCentral إن غاب أثر عن المرآة، فلا تغيير في التوافق.
+        maven("https://maven-central.storage-download.googleapis.com/maven2")
         mavenCentral()
         gradlePluginPortal()
     }
@@ -15,7 +12,8 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
-        maven(centralMirror)
+        // نفس المرآة: تنزيلات المكتبات تمر من هنا أولاً بدل Maven Central المخنوق أحياناً بـ 429.
+        maven("https://maven-central.storage-download.googleapis.com/maven2")
         mavenCentral()
     }
 }
