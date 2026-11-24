@@ -1,20 +1,22 @@
 package com.lion.ai
 
-import kotlin.test.assertEquals
+import com.lion.ai.core.SelfTestWords
+import org.junit.Assert.assertEquals
+import org.junit.Test
 
 class SelfTestWordsTest {
 
     // اختبار: "مرحبا بالعالم" يساوي 2
-    @org.junit.Test
+    @Test
     fun testHelloWorld() {
         val text = "مرحبا بالعالم"
-        assertEquals(2, com.lion.ai.SelfTestWords.countWords(text))
+        assertEquals(2, SelfTestWords.countWords(text))
     }
 
     // اختبار: "   " (مسافات فقط) يساوي 0
-    @org.junit.Test
+    @Test
     fun testSpacesOnly() {
         val text = "   "
-        assertEquals(0, com.lion.ai.SelfTestWords.countWords(text))
+        assertEquals(0, SelfTestWords.countWords(text))
     }
 }
