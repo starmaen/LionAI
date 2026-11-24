@@ -160,4 +160,12 @@ class PhaseTrackerTest {
         assertNotNull(t.blockReason("github_merge_pr"))
     }
 
+    @Test fun cloneGuardTracksTargetsIndependently() {
+        val t = PhaseTracker()
+        t.rememberClone("/workspace/repos/a")
+        assertTrue(t.alreadyCloned("/workspace/repos/a"))
+        assertTrue(!t.alreadyCloned("/workspace/repos/b"))
+        assertTrue(!t.alreadyCloned(""))
+    }
+
 }

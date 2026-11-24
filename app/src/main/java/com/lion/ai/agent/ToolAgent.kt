@@ -609,9 +609,11 @@ object ToolAgent {
         private var gateNudges = 0
         /** مصدر الحقيقة الوحيد لمرحلة دورة العمل (انظر WorkPhase.kt). */
         private val phases = PhaseTracker().apply {
-            if (priorWork.any { it.ok && it.tool.removePrefix("github_") == "clone" }) onTool("github_clone", true)
+            priorWork.filter { it.ok && it.tool.removePrefix("github_") == "clone" }.forEach {
+                onTool("github_clone", true)
+                if (it.path.isNotBlank()) rememberClone(canonicalTarget(it.path))
+            }
         }
-        private val clonedTargets = mutableSetOf<String>()
         private var pushedAtMs = 0L
         private var ciNudges = 0
         private var finalAuditDone = false
@@ -1709,11 +1711,15 @@ object ToolAgent {
             return !phases.cloned
         }
 
-        private fun cloneTarget(call: ToolCall): String {
+        private fun cloneTargetPath(call: ToolCall): String {
             val repo = call.args.optString("repo").ifBlank { prefs.getString("github_default_repo", "").orEmpty() }
-            val target = call.args.optString("target").ifBlank { "repos/$repo" }
-            return runCatching { FileTools.file(toolContext.context, target).canonicalPath }.getOrDefault(target)
+            return call.args.optString("target").ifBlank { "repos/$repo" }
         }
+
+        private fun canonicalTarget(target: String): String =
+            runCatching { FileTools.file(toolContext.context, target).canonicalPath }.getOrDefault(target)
+
+        private fun cloneTarget(call: ToolCall): String = canonicalTarget(cloneTargetPath(call))
 
         /** تنفيذ الأداة الواحدة: بصمة العملية، الإيصالات، ذاكرة القراءة، ثم محاسبة النتيجة. */
         private suspend fun processCall(call: ToolCall, prefetched: java.util.IdentityHashMap<ToolCall, ToolResult>): String {
@@ -1760,8 +1766,8 @@ object ToolAgent {
                     session?.recordNote("رُفض أول تعديل قبل كتابة الخطة ($planRejects/2)")
                     ToolResult(call.name, "⛔ اكتب خطة المهمة أولاً: استدعِ todo_write ببند لكل مطلوب من طلب المستخدم، ثم أعد هذا التعديل نفسه.", false, executed = false)
                 }
-                call.name == "github_clone" && cloneTarget(call) in clonedTargets ->
-                    ToolResult(call.name, "⛔ استُنسخ هذا المجلد بالفعل في المهمة. لا تستبدل العمل الحالي: افحص الملفات أو السجل، أو اختر target آخر لنسخة مستقلة.", false, executed = false)
+                call.name == "github_clone" && phases.alreadyCloned(cloneTarget(call)) ->
+                    ToolResult(call.name, "⛔ استُنسخ هذا المجلد بالفعل في المهمة. لا تستبدل العمل الحالي ولا تستنسخ مجدداً لحل الفشل: افحص الملفات وسجل البناء. استخدم target آخر فقط إن طلبت المهمة نسختين مستقلتين.", false, executed = false)
                 phases.blockReason(call.name) != null ->
                     ToolResult(call.name, phases.blockReason(call.name).orEmpty(), false, executed = false)
                 mutating && cloneMissing(call, path) ->
@@ -1799,7 +1805,7 @@ object ToolAgent {
         }
         /** محاسبة نتيجة الأداة: سجل العمل الحي، العدّادات، تعلّم الفشل، وحقن المخرج في السياق. */
         private suspend fun accountResult(call: ToolCall, result: ToolResult, path: String, target: String, desc: String, mutating: Boolean): String {
-            if (call.name == "github_clone" && result.ok && result.executed) clonedTargets.add(cloneTarget(call))
+            if (call.name == "github_clone" && result.ok && result.executed) phases.rememberClone(cloneTarget(call))
             if (call.name == "github_wait_run" || call.name == "github_get_run") {
                 // الجولة 7: «لم أجد عملية بناء» ليست فشل بناء، والفشل الأقدم من دفعتنا فشل قديم من جلسة سابقة
                 // على فرع معاد استخدامه — لا يُحسب عليك ولا يحظر الختام (كان يوقف مهام ناجحة زائفاً).
@@ -1906,7 +1912,7 @@ object ToolAgent {
             val shown = if (repeatHint.isNotBlank()) result.output + "\n\n" + repeatHint.also { repeatHint = "" } else result.output
             injectResult(call.name, shown)
             memory.checkpoint(historyBuffer, "تابع المهمة من نتائج الأدوات المحفوظة؛ لا تكرر العمليات المنجزة.\n" + userRequest)
-            session?.recordTool(call.name, result.ok, result.output, path)
+            session?.recordTool(call.name, result.ok, result.output, if (call.name == "github_clone") cloneTargetPath(call) else path)
             session?.let { CheckpointStore.save(prefs, it) }
             return "${if (result.ok) "✅" else "❌"} ${call.name}\n$shown"
         }

@@ -29,6 +29,10 @@ internal class PhaseTracker {
     private var changed = false
     private var unverifiedPush = false
     private var buildBroken = false
+    private val cloneTargets = mutableSetOf<String>()
+
+    fun rememberClone(target: String) { if (target.isNotBlank()) cloneTargets.add(target) }
+    fun alreadyCloned(target: String): Boolean = target.isNotBlank() && target in cloneTargets
 
     /** دُفعت تعديلات ولم يتأكد نجاح بنائها بعد (والبحث بلا نتيجة لا يثبت غياب CI). يبقى صحيحاً حتى لو عُدّلت ملفات بعد الدفع. */
     val awaitingCi: Boolean get() = unverifiedPush
