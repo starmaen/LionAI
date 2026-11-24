@@ -15,6 +15,7 @@ internal object ToolAliases {
         "file_tree" to listOf("tree"),
         "file_search" to listOf("glob", "find", "find_files", "search_files", "grep", "search", "ripgrep", "rg"),
         "execute_command" to listOf("bash", "sh", "shell", "terminal", "run", "run_command", "exec", "cmd", "command"),
+        "task_complete" to listOf("complete_task", "finish_task", "task_done", "mark_complete", "finish"),
         "todo_write" to listOf("todo", "todos", "todowrite", "todo_list", "update_plan", "update_todos"),
         "file_delete" to listOf("delete", "remove", "rm", "delete_file"),
         "file_mkdir" to listOf("mkdir"),

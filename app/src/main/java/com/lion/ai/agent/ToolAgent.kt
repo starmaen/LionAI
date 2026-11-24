@@ -262,8 +262,11 @@ object ToolAgent {
         "github_commit_files", "github_create_pr",
         // أدوات تطلبها تعليمات الحلقة نفسها (دمج/تشغيل/تشخيص/حذف): يجب أن يرى المزود مخططها.
         "github_merge_pr", "github_dispatch", "github_get_run", "github_delete_branch",
-        "code_doctor", "file_delete", "file_tree", "todo_write"
+        "code_doctor", "file_delete", "file_tree", "todo_write", "task_complete"
     )
+
+    /** مع المستوى المرحلي: أدوات المرحلة الحالية وحدها + هذه الأساسيات (الخطة والإنهاء والقراءة والتعديل). */
+    internal val PHASE_ESSENTIALS = setOf("tools_schema", "todo_write", "task_complete", "file_read", "file_edit")
 
     /** أدوات الاستطلاع النتائج المتطابقة منها لا تُقدّم شيئاً: التصعيد مبكر عند تكرارها (انظر حلقة التنفيذ). */
     internal val DISCOVERY_TOOLS = setOf(
@@ -330,7 +333,9 @@ object ToolAgent {
         - الإذن: الأمر التنفيذي المباشر من المستخدم إذن كافٍ؛ نفّذ فوراً ولا تسأل. اسأل فقط عند عملية خطرة لم يذكرها صراحةً (دمج، حذف فرع، دفع إلى main).
         - مشروع جديد من الصفر: github_bootstrap_project بدل خطوات يدوية متعددة.
         - لا تدمج PR ولا تدفع إلى main ولا تحذف فرعاً إلا بطلب المستخدم الصريح؛ بعد نجاح البناء اعرض رابط PR واسأله عبر [[ASK]] إن أراد الدمج.
-        - مهمة من 3 خطوات فأكثر: ابدأ بـ todo_write بخطة قصيرة، وحدّث حالاتها (pending/in_progress/done) كلما أنجزت خطوة.
+        - أي مهمة تنفيذية: أول خطوة todo_write بخطة قصيرة (بند لكل مطلوب)، وحدّث حالاتها (pending/in_progress/done) كلما أنجزت خطوة؛ يرفض التطبيق أول تعديل قبل الخطة.
+        - الإنهاء: في ختام أي مهمة تنفيذية استدعِ task_complete مرة واحدة ببنود الطلب وحالة كل بند (done/skipped/failed) ودليله؛ لا تُعتبر المهمة منتهية قبلها، وبند منجز بلا دليل مرفوض.
+        - الإذن: أمر المستخدم الواضح (أصلح/عدّل/أنشئ/نفّذ، أو وصف عطل ثم طلب إصلاحه) إذن كافٍ؛ نفّذ مباشرة ولا تكتب «هل تسمح؟». السؤال المعرفي أو الاستفهامي يُجاب ولا يُنفَّذ، وإن التبس فاقرأ وأجب ثم اسأل سطراً واحداً: «تريدني أن أنفّذ؟».
 
         الصدق:
         - لا تقل إنك عدّلت/حذفت/دفعت/بنيت إلا إذا عادت نتيجة أداة تؤكد ذلك، ولا تختلق نتائج أدوات أو مسارات أو روابط.
@@ -525,6 +530,7 @@ object ToolAgent {
                 toolBudget,
                 { buildSystem(effectiveGroups) },
                 { buildSystem(core) },
+                { buildSystem(core, AiTools.namesInPhase(currentPhase, core) + PHASE_ESSENTIALS) },
                 { buildSystem(core, LEAN_TOOLS) },
                 { buildSystem(setOf(ToolGroup.META)) }
             )
@@ -581,6 +587,8 @@ object ToolAgent {
         private var capabilityNudges = 0
         private var readSeekNudges = 0
         private var permissionNudges = 0
+        private var contractNudges = 0
+        private var planRejects = 0
         private var repairNudges = 0
         private var transientRetries = 0
         private var contextRetries = 0
@@ -1070,10 +1078,10 @@ object ToolAgent {
             CheckpointStore.save(prefs, it)
         }
         // حماية من الحلقة: طلب إذن الكتابة بعد منحه لا يحتاج سؤال المستخدم مرة أخرى.
-        if (memory.writeGranted && permissionNudges < 2 && isPermissionAsk(reply)) {
+        if (memory.writeGranted && permissionNudges < 3 && isPermissionAsk(reply)) {
             permissionNudges++
-            session?.recordNote("النموذج طلب إذناً ممنوحاً بالفعل؛ دُفع للتنفيذ ($permissionNudges/2)")
-            publish("✅ الإذن ممنوح — أطلب من $label التنفيذ مباشرة ($permissionNudges/2)")
+            session?.recordNote("النموذج طلب إذناً ممنوحاً بالفعل؛ دُفع للتنفيذ ($permissionNudges/3)")
+            publish("✅ الإذن ممنوح — أطلب من $label التنفيذ مباشرة ($permissionNudges/3)")
             historyBuffer.add(ChatTurn("user", current))
             historyBuffer.add(ChatTurn("assistant", reply))
             current = "✅ إذن الكتابة ممنوح صراحةً من المستخدم لهذه المهمة. لا تطلب الإذن مجدداً ولا تشرح أنك لا تملكه. " +
@@ -1189,6 +1197,31 @@ object ToolAgent {
         }
 
         /** مسار الرد بلا أدوات: بوابات الفحص والحوكمة والتدقيق الختامي وCI وقرار الاكتمال الصادق. */
+        /** خطة إلزامية قبل أول تعديل في مهمة المطوّر الجديدة (مرتان كحد أقصى كي لا تُحجب مهمة بسبب مزود لا يكتب الخطة). */
+        private fun planRequired(): Boolean =
+            chatMode == ChatMode.CODE && !answerOnly && !readOnly && !memory.resume &&
+                "todo_write" !in used && planRejects < 2
+
+        /** عقد الإنهاء: مهمة تنفيذية بلا task_complete تُردّ مرتين للمزود قبل قبول الختام. */
+        private fun contractGate(reply: String): Turn? {
+            val chat = session?.chatId.orEmpty()
+            val needed = TaskContract.required(
+                answerOnly, readOnly || WriteIntent.isReadOnlyRequest(userRequest),
+                used.isNotEmpty(), WriteIntent.hasMutationIntent(userRequest), okMutations
+            )
+            if (!needed || TaskContract.load(prefs, chat) != null) return null
+            if (contractNudges >= 2 || System.currentTimeMillis() + 45_000L >= deadline) return null
+            contractNudges++
+            session?.recordNote("عقد الإنهاء: لم يُستدعَ task_complete ($contractNudges/2)")
+            historyBuffer.add(ChatTurn("user", current))
+            historyBuffer.add(ChatTurn("assistant", reply))
+            val open = if ("todo_write" in used && chat.isNotBlank()) TodoPlan.load(prefs, chat).filter { it.status != "done" } else emptyList()
+            current = "قبل أن تُنهي: استدعِ task_complete الآن مرة واحدة ببنود طلب المستخدم، لكل بند status (done/skipped/failed) وevidence (الملف/الأداة/النتيجة التي تثبته). " +
+                (if (open.isNotEmpty()) "بنود خطتك غير المنجزة: " + open.take(6).joinToString("؛ ") { it.text.take(50) } + ". أنجزها أولاً أو اذكرها skipped/failed بسببها. " else "") +
+                "إن بقي بند لم يُنفَّذ فنفّذه الآن بأدواته بدل أن تُنهي. أرسل الاستدعاء مباشرة."
+            return Turn.Next(current)
+        }
+
         private suspend fun handleNoToolReply(reply: String): Turn {
 
             // === بوابة التحقق الإلزامية (تعمل مع جميع المزودات) ===
@@ -1407,7 +1440,20 @@ object ToolAgent {
                     false, "فشل البناء لم يُصلَح"
                 ).copy(stalled = true, protocolStall = true))
             }
-            val answer = finalAnswer(reply, used, lastSubstantive)
+            contractGate(reply)?.let { return it }
+            val contract = if (TaskContract.required(answerOnly, readOnly || WriteIntent.isReadOnlyRequest(userRequest),
+                    used.isNotEmpty(), WriteIntent.hasMutationIntent(userRequest), okMutations)
+            ) TaskContract.load(prefs, session?.chatId.orEmpty()) else null
+            val modelAnswer = finalAnswer(reply, used, lastSubstantive)
+            val answer = if (contract == null) modelAnswer else listOf(
+                modelAnswer.takeUnless { it == CompletionGuard.BLANK_SUMMARY || it.isBlank() },
+                TaskContract.closing(contract)
+            ).filterNotNull().joinToString("\n\n")
+            if (contract != null && !contract.allDone) {
+                session?.recordNote("عقد الإنهاء: ${contract.open.size} بنود لم تُنجز")
+                session?.let { CheckpointStore.save(prefs, it) }
+                return Turn.Done(finish(answer, false, "بنود لم تُنجز في عقد الإنهاء"))
+            }
             val verdict = CompletionGuard.verdict(
                 mutationIntent = WriteIntent.hasMutationIntent(userRequest),
                 readOnly = readOnly || WriteIntent.isReadOnlyRequest(userRequest),
@@ -1688,6 +1734,11 @@ object ToolAgent {
                     ToolResult(call.name, "⛔ الكتابة معطّلة من الإعدادات. فعّل «السماح للذكاء بالكتابة» ثم أعد المحاولة.", false)
                 mutating && !memory.writeGranted ->
                     ToolResult(call.name, "⛔ لم أنفذ التعديل: لا يوجد إذن صريح صالح لهذه المهمة.", false)
+                mutating && planRequired() -> {
+                    planRejects++
+                    session?.recordNote("رُفض أول تعديل قبل كتابة الخطة ($planRejects/2)")
+                    ToolResult(call.name, "⛔ اكتب خطة المهمة أولاً: استدعِ todo_write ببند لكل مطلوب من طلب المستخدم، ثم أعد هذا التعديل نفسه.", false, executed = false)
+                }
                 phases.blockReason(call.name) != null ->
                     ToolResult(call.name, phases.blockReason(call.name).orEmpty(), false, executed = false)
                 mutating && cloneMissing(call, path) ->
@@ -1838,6 +1889,7 @@ object ToolAgent {
         suspend fun execute(): Result {
         if (memory.trimmed) current += "\nتنبيه: جزء قديم من السياق تجاوز سعة الذاكرة؛ لا تفترض محتواه، وأعد قراءة ما تحتاج للتحقق فقط."
         seedCriteria()
+        if (!memory.resume) TaskContract.clear(prefs, session?.chatId.orEmpty())
 
         while (cycle < cycleCap) {
         val cycleStartOk = okCount

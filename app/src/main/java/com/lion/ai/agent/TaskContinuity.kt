@@ -101,6 +101,17 @@ object WriteIntent {
         return IMPERATIVE.containsMatchIn(t) || hasMutationIntent(t)
     }
 
+    /**
+     * طلب عمل واضح (أمر مباشر، أو شكوى/رغبة تخص المشروع) لا يحتاج بطاقة إذن: الأمر الصريح هو الإذن.
+     * الأسئلة وأسئلة القدرة والقراءة فقط والموافقات المجردة لا تُمنح بها كتابة.
+     */
+    fun impliesWork(s: String): Boolean {
+        val t = clean(s)
+        if (t.length < 4 || isReadOnlyRequest(t) || isApproval(t)) return false
+        if (UserIntent.classify(s) != UserIntent.Kind.REQUEST) return false
+        return isDirectCommand(s) || IntentSense.impliesProjectWork(s, ChatMode.CODE, false)
+    }
+
     fun permits(s: String): Boolean {
         val t = clean(s)
         if (isReadOnlyRequest(t)) return false
@@ -194,6 +205,7 @@ class TaskContinuity {
             WriteIntent.isExecute(userRequest) -> true
             WriteIntent.permits(userRequest) -> true
             WriteIntent.isDirectCommand(userRequest) -> true
+            WriteIntent.impliesWork(userRequest) -> true
             approved -> true
             resume -> writeGranted || persistedWrite
             persistedWrite && UserIntent.classify(userRequest) != UserIntent.Kind.QUESTION -> true
