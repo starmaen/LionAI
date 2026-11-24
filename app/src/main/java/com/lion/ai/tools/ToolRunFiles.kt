@@ -17,17 +17,15 @@ internal suspend fun AiTools.aiRunFiles(
     args: JSONObject
 ): String? = when (name) {
             "file_search" -> {
-                val options = FileSearch.Options(
-                    regex = args.optBoolean("regex", false),
-                    wholeWord = args.optBoolean("whole_word", false),
-                    caseSensitive = args.optBoolean("case_sensitive", false),
-                    glob = args.optString("glob"),
-                    context = int(args, "context", 0).coerceIn(0, 5),
-                    filesOnly = args.optBoolean("files_only", false),
-                    maxResults = int(args, "max_results", 50).coerceIn(1, 200)
+                val matches = FileTools.search(
+                    ctx.context,
+                    req(args, "query"),
+                    args.optString("path"),
+                    int(args, "max_results", 50).coerceIn(1, 200)
                 )
-                val query = req(args, "query")
-                FileSearch.format(query, options, FileTools.searchReport(ctx.context, query, args.optString("path"), options))
+                if (matches.isEmpty()) "لا نتائج." else matches.joinToString("\n") {
+                    if (it.line == 0) "• ${it.path}" else "• ${it.path}:${it.line}: ${it.text}"
+                }
             }
             "file_read", "read_file" -> {
                 val path = req(args, "path")

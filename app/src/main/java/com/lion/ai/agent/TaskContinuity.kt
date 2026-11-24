@@ -184,8 +184,7 @@ class TaskContinuity {
             riskApproved.addAll(pendingRisk)
             // موافقة واحدة تغطي نفس الصنف من العمليات الروتينية في هذه المهمة (لا بطاقة كل دقيقتين)؛ الفروع والمستودعات والطلبات الخارجية تبقى فردية.
             riskApproved.addAll(pendingRisk.map { it.substringBefore('|') }
-                .filter { it in setOf("shell_exec", "execute_command", "file_delete", "file_move", "github_delete_file",
-                    "github_delete_branch", "github_delete_branches") }
+                .filter { it in setOf("shell_exec", "execute_command", "file_delete", "file_move", "github_delete_file") }
                 .map { "cat:$it" })
             pendingRisk.clear()
         }

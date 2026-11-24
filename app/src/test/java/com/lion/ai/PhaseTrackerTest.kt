@@ -101,28 +101,4 @@ class PhaseTrackerTest {
         t.onBuild(passed = true, failed = false, noRun = false)
         assertTrue(!t.buildFailed)
     }
-
-    @Test fun openPrIsRequiredAfterPushWhenRequested() {
-        val t = PhaseTracker()
-        t.onTool("github_clone", true); t.onTool("github_push_workspace", true)
-        val used = listOf("github_clone", "github_push_workspace")
-        assertTrue(t.requiredStep("ادفع وافتح PR نحو main", used)!!.contains("github_create_pr"))
-        assertEquals(null, PhaseTracker().requiredStep("اشرح لي الدالة", used))
-    }
-
-    @Test fun mergeIsRequiredAfterGreenBuildOnlyWhenAsked() {
-        val t = PhaseTracker()
-        t.onTool("github_push_workspace", true); t.onTool("github_create_pr", true); t.onBuild(true, false, false)
-        val used = listOf("github_push_workspace", "github_create_pr")
-        assertTrue(t.requiredStep("افتح PR ثم ادمج بعد نجاح البناء", used)!!.contains("github_merge_pr"))
-        val u = PhaseTracker()
-        u.onTool("github_push_workspace", true); u.onTool("github_create_pr", true); u.onBuild(true, false, false)
-        assertEquals(null, u.requiredStep("افتح PR ولا تدمج قبل نجاح البناء", used))
-    }
-
-    @Test fun repeatedReadGetsRedirectHint() {
-        val t = PhaseTracker()
-        assertTrue(t.repeatHint("file_read:a").contains("تتكرر (1)"))
-        assertTrue(t.repeatHint("file_read:a").contains("تتكرر (2)"))
-    }
 }

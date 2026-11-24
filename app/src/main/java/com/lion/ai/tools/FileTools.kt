@@ -381,14 +381,33 @@ object FileTools {
         maxResults: Int = 100,
         caseSensitive: Boolean = false
     ): List<Match> {
-        val report = searchReport(context, query, path, FileSearch.Options(caseSensitive = caseSensitive, maxResults = maxResults))
-        return report.hits.filter { !it.isContext && !it.separator }.map { Match(it.path, it.line, it.text) }
-    }
-
-    /** البحث الكامل (regex/بدائل/glob/سياق) مع تقرير الأعداد وحدود الفحص. */
-    fun searchReport(context: Context, query: String, path: String, options: FileSearch.Options): FileSearch.Report {
-        val start = resolve(context, path)
-        return FileSearch.run(root(context), start, { relative(context, it) }, query, options)
+        if (query.isBlank()) throw IllegalArgumentException("نص البحث مطلوب")
+        val root = resolve(context, path)
+        val files = if (root.isFile) listOf(root) else
+            root.walkTopDown().onEnter { !it.name.startsWith(".lion-") }
+                .filter { it.isFile && it.length() <= 512_000 }
+                .take(5000).toList()
+        val needle = if (caseSensitive) query else query.lowercase()
+        val results = mutableListOf<Match>()
+        files.forEach { file ->
+            if (results.size >= maxResults) return@forEach
+            val bytes = runCatching { file.readBytes() }.getOrNull() ?: return@forEach
+            if (bytes.take(2048).any { it.toInt() == 0 }) return@forEach
+            val text = runCatching { String(bytes, Charsets.UTF_8) }.getOrNull() ?: return@forEach
+            val relative = relative(context, file)
+            if ((if (caseSensitive) relative else relative.lowercase()).contains(needle)) {
+                results.add(Match(relative, 0, relative))
+            }
+            if (results.size >= maxResults) return@forEach
+            text.lineSequence().forEachIndexed { index, line ->
+                if (results.size >= maxResults) return@forEach
+                val hay = if (caseSensitive) line else line.lowercase()
+                if (hay.contains(needle)) {
+                    results.add(Match(relative, index + 1, line.trim().take(240)))
+                }
+            }
+        }
+        return results
     }
 
     /** فك ضغط ZIP داخل مساحة العمل مع منع الخروج عن الجذر (zip-slip). */

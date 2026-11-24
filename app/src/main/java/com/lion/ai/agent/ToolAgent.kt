@@ -1323,16 +1323,6 @@ object ToolAgent {
                     false, "لم يُنفَّذ أي تعديل"
                 ).copy(stalled = true))
             }
-            // خطوة مطلوبة صراحةً لم تُنفَّذ (فتح PR / دمجه بعد نجاح البناء): لا يُقبل الختام قبلها.
-            if (System.currentTimeMillis() + 45_000L < deadline) {
-                phases.requiredStep(userRequest, used)?.let { step ->
-                    session?.recordNote("خطوة مطلوبة لم تُنفَّذ؛ دُفع المزود إليها")
-                    historyBuffer.add(ChatTurn("user", current))
-                    historyBuffer.add(ChatTurn("assistant", reply))
-                    current = step
-                    return Turn.Next(current)
-                }
-            }
             // خطوة مطلوبة صراحةً لم تُنفَّذ (حذف الفرع التجريبي الذي أُنشئ): لا يُقبل الختام قبلها.
             if (endNudges < 2 && "github_create_branch" in used &&
                 "github_delete_branch" !in used && "github_delete_branches" !in used &&
@@ -1499,18 +1489,17 @@ object ToolAgent {
         // مفصل خطر (حذف/استبدال/دفع مدمّر/صدفة مدمّرة/مسار توقيع): ينفَّذ دون سؤال فقط إن سمّاه المستخدم في طلبه،
         // وإلا بطاقة قرار واحدة توضّح الفكرة. موافقتك تخص هذه العملية وحدها، وبقية المهمة تسير بمرونة.
         if (!readOnly && !WriteIntent.isReadOnlyRequest(userRequest)) {
-            val risky = calls.mapNotNull { c -> RiskPolicy.assess(c)?.takeIf { it.key !in memory.riskApproved && ("cat:" + it.key.substringBefore('|') !in memory.riskApproved || RiskPolicy.isProtected(it)) } }
+            val risky = calls.mapNotNull { c -> RiskPolicy.assess(c)?.takeIf { it.key !in memory.riskApproved && "cat:" + it.key.substringBefore('|') !in memory.riskApproved } }
                 .firstOrNull { !RiskPolicy.requestNames(it, userRequest) }
             if (risky != null) {
                 memory.pendingRisk.add(risky.key)
                 val riskyCall = calls.firstOrNull { RiskPolicy.assess(it)?.key == risky.key }
                 val question = buildString {
                     append("⚠️ أطلب موافقتك على: ").append(risky.label).append("\n\n")
-                    append(if (RiskPolicy.isProtected(risky)) "• لماذا أسأل: هذا هو الفرع الأساسي (main/master)، ولا يُحذف إلا بموافقة صريحة منفردة.\n"
-                    else "• لماذا أسأل: لم تُذكر هذه العملية صراحةً في طلبك، وقد لا يمكن التراجع عنها.\n")
+                    append("• لماذا أسأل: لم تُذكر هذه العملية صراحةً في طلبك، وقد لا يمكن التراجع عنها.\n")
                     riskyCall?.let { append("• ").append(PermissionReason.why(it).replaceFirstChar { it.lowercase() }).append('\n') }
                     append("• نطاق الموافقة: هذه العملية وما يشبهها من العمليات الروتينية في هذه المهمة فقط؛ ")
-                    append("وموافقة واحدة تكفي لكل عمليات هذا النوع (حتى حذف عدة فروع)، عدا الفرع الأساسي main/master فيُسأل عنه منفرداً، والدمج والطلبات الخارجية بموافقة مستقلة.\n")
+                    append("الفروع والمستودعات والطلبات الخارجية تبقى بموافقة فردية.\n")
                     append("• لو رفضت: أتخطى هذه العملية وأكمل بقية المهمة بلا تنفيذها.\n")
                     append("اختر «موافق» أو «لا» ثم اكتب ما تريده بدلاً منه.")
                 }
@@ -1703,7 +1692,7 @@ object ToolAgent {
                             "(file_read/github_read_file) ثم أعد تنفيذ التعديل بناءً على ما قرأته."
                     },
                     receipt.optString("state") == "done")
-                cached != null -> ToolResult(call.name, "نتيجة قراءة محفوظة لهذه المهمة (refresh=true لإعادة التحقق):\n" + cached + phases.repeatHint(fingerprint), true)
+                cached != null -> ToolResult(call.name, "نتيجة قراءة محفوظة لهذه المهمة (refresh=true لإعادة التحقق):\n" + cached, true)
                 mutating -> {
                     check(memory.beginMutation(fingerprint)) { "بلغ سجل العمليات حدّه؛ توقف آمن دون تنفيذ إضافي" }
                     memory.checkpoint(historyBuffer, current)

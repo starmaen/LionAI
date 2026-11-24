@@ -59,9 +59,7 @@ internal object RiskPolicy {
         if (label == null && !sensitive) return null
         val finalLabel = label ?: "تعديل مسار حساس (توقيع/أسرار): $path"
         val tg = if (label == null) listOf(path) else targets
-        // مفتاح ثابت للفرع (المستودع@الفرع): لا يتغيّر مع ترتيب معاملات النموذج فلا تتكرر البطاقة لنفس العملية.
-        val keyTail = if (call.name == "github_delete_branch") s("repo") + "@" + s("branch") else a.toString().hashCode().toString(16)
-        return Risk(call.name + "|" + keyTail, finalLabel, tg.filter { it.isNotBlank() })
+        return Risk(call.name + "|" + a.toString().hashCode().toString(16), finalLabel, tg.filter { it.isNotBlank() })
     }
 
     /** المستخدم سمّى هدف العملية صراحةً (اسم الملف/الفرع/المسار) في طلبه نفسه. */
@@ -70,27 +68,10 @@ internal object RiskPolicy {
     private val MERGE_ASK = Regex("(?:ادمج|دمج|الدمج|اندمج|ضمّ|merge)", RegexOption.IGNORE_CASE)
     internal fun userAskedToMerge(request: String): Boolean = MERGE_ASK.containsMatchIn(request)
 
-    private val BRANCH_DELETE_VERB = Regex("(?:حذف|احذف|خذف|ازل|أزل|إزالة|ازاله|امسح|مسح|نظف|نظّف|تنظيف|remove|delete|clean)", RegexOption.IGNORE_CASE)
-    private val BRANCH_WORD = Regex("(?:فرع|فروع|branch)", RegexOption.IGNORE_CASE)
-    private val MANY_BRANCHES = Regex(
-        "(?:فروع|الفروع|جميع|كل\\s|الجانبي|الباقي|ما\\s?عدا|سوى|except|branches|all\\s+branch|other\\s+branch|side\\s+branch)",
-        RegexOption.IGNORE_CASE
-    )
-    private val PROTECTED_BRANCH = Regex("(?i)(?:^|[^\\p{L}\\p{N}_./-])(?:main|master)(?![\\p{L}\\p{N}_-])")
-    private fun isBranchDelete(key: String) = key.startsWith("github_delete_branch|") || key.startsWith("github_delete_branches|")
-
-    /** الفرع الأساسي (main/master) لا يُحذف تلقائياً مهما كان الطلب: يُسأل عنه منفرداً. ذكره في «ابقِ main» ليس تسمية له للحذف. */
-    fun isProtected(risk: Risk): Boolean = isBranchDelete(risk.key) && risk.targets.any { PROTECTED_BRANCH.containsMatchIn(it) }
-
     fun requestNames(risk: Risk, userRequest: String): Boolean {
         val req = userRequest.lowercase()
         if (req.isBlank()) return false
         if (risk.key.startsWith("github_merge_pr|")) return userAskedToMerge(req)
-        if (isBranchDelete(risk.key)) {
-            if (isProtected(risk)) return false
-            // «احذف الفروع الجانبية وأبقِ main»: أمر تنفيذي صريح لحذف مجموعة فروع، وليس بحاجة لتسمية كل فرع.
-            if (BRANCH_DELETE_VERB.containsMatchIn(req) && BRANCH_WORD.containsMatchIn(req) && MANY_BRANCHES.containsMatchIn(req)) return true
-        }
         // طلب حذف صريح يُجيز حذف ملف/مقطع من المشروع (غير الفروع/المستودعات/الأسرار): لا بطاقة على كل خطوة.
         if (DELETE_VERB.containsMatchIn(req) && (risk.key.startsWith("file_delete|") || risk.key.startsWith("github_delete_file|")) &&
             !risk.label.contains("بكل محتوياته") && !SENSITIVE_PATH.containsMatchIn(risk.label)) return true
