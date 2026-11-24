@@ -1361,10 +1361,20 @@ fun LionApp() {
                 ""
             }
             val sessionBlock = session.contextBlock()
+            // استمرارية المحادثة: رسالة لاحقة في نفس الدردشة (يوجد جواب سابق) تُعامل كمتابعة،
+            // لا كبدء من الصفر. تُوجّه النموذج صراحةً أن يجيب عن الجديد ويبني على ما سبق دون تكرار.
+            val continuityBlock = if (messages.dropLast(1).any { !it.isUser }) "\n\n" +
+                "=== استمرارية المحادثة ===\n" +
+                "هذه رسالة لاحقة في نفس المحادثة وليست بدءاً من الصفر. أجب عن السؤال/الطلب الجديد مباشرة، " +
+                "وابني على ما سبق في هذه المحادثة (المهمة السابقة وجوابي السابق إن وُجد). " +
+                "لا تُكرر جواباً سبق أن قدمته حرفياً إلا إذا طلب المستخدم ذلك صراحةً؛ إن كان السؤال يتعلّق " +
+                "بالمهمة السابقة فاستخدم سياقها وأشر إلى ما فعلناه واستخدمه. إن كانت الرسالة الحالية مهمة " +
+                "جديدة تماماً فابدأ بها واعتبر ما سبق سجلاً تاريخياً.\n" else ""
             val systemPrompt = basePrompt + modeProfile.promptSuffix + projectBlock +
                 (if (toolGroups.isEmpty()) sessionBlock else "") +
                 answerLengthSuffix() +
-                (if (sources.isNotEmpty()) "\n\n" + LLM_GROUNDED_RULES else "") + githubNote + toolsNote
+                (if (sources.isNotEmpty()) "\n\n" + LLM_GROUNDED_RULES else "") + githubNote + toolsNote +
+                continuityBlock
             val baseLlmPrompt = if (sources.isEmpty()) {
                 prompt
             } else {
