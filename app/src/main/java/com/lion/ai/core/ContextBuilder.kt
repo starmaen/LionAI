@@ -112,8 +112,8 @@ internal object ContextBuilder {
             val clean = pruneThinking(t.content).replace(SPACES, " ").trim()
             if (clean.isEmpty()) continue
             PATH_RE.findAll(clean).take(6).forEach { files.add(it.value) }
-            if (t.role == "user") lines.add("- طلب: " + clean.take(140))
-            else lines.add("- نتيجة: " + firstSentence(clean, 140))
+            if (t.role == "user") lines.add("- طلب: " + clean.take(160))
+            else lines.add("- نتيجة: " + excerpt(clean, 260))
         }
         fun render(): String {
             val shownFiles = files.toList().takeLast(FILES_KEEP)
@@ -132,6 +132,13 @@ internal object ContextBuilder {
         val head = text.take(max)
         val cut = head.indexOfAny(charArrayOf('.', '!', '؟', '?', '。', '\n'))
         return if (cut in 20 until head.length) head.substring(0, cut + 1) else head
+    }
+
+    /** مقتطف ذو معنى من نتيجة سابقة: يحافظ على جوهر الجواب (جملتيه الأوليين) بدل الجملة الأولى فقط. */
+    private fun excerpt(text: String, max: Int): String {
+        val head = text.take(max)
+        val cut = head.indexOfAny(charArrayOf('.', '!', '؟', '?', '。', '\n'))
+        return if (cut in 40 until head.length) head.substring(0, cut + 1) else head
     }
 
     /**
