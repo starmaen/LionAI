@@ -1499,17 +1499,18 @@ object ToolAgent {
         // مفصل خطر (حذف/استبدال/دفع مدمّر/صدفة مدمّرة/مسار توقيع): ينفَّذ دون سؤال فقط إن سمّاه المستخدم في طلبه،
         // وإلا بطاقة قرار واحدة توضّح الفكرة. موافقتك تخص هذه العملية وحدها، وبقية المهمة تسير بمرونة.
         if (!readOnly && !WriteIntent.isReadOnlyRequest(userRequest)) {
-            val risky = calls.mapNotNull { c -> RiskPolicy.assess(c)?.takeIf { it.key !in memory.riskApproved && "cat:" + it.key.substringBefore('|') !in memory.riskApproved } }
+            val risky = calls.mapNotNull { c -> RiskPolicy.assess(c)?.takeIf { it.key !in memory.riskApproved && ("cat:" + it.key.substringBefore('|') !in memory.riskApproved || RiskPolicy.isProtected(it)) } }
                 .firstOrNull { !RiskPolicy.requestNames(it, userRequest) }
             if (risky != null) {
                 memory.pendingRisk.add(risky.key)
                 val riskyCall = calls.firstOrNull { RiskPolicy.assess(it)?.key == risky.key }
                 val question = buildString {
                     append("⚠️ أطلب موافقتك على: ").append(risky.label).append("\n\n")
-                    append("• لماذا أسأل: لم تُذكر هذه العملية صراحةً في طلبك، وقد لا يمكن التراجع عنها.\n")
+                    append(if (RiskPolicy.isProtected(risky)) "• لماذا أسأل: هذا هو الفرع الأساسي (main/master)، ولا يُحذف إلا بموافقة صريحة منفردة.\n"
+                    else "• لماذا أسأل: لم تُذكر هذه العملية صراحةً في طلبك، وقد لا يمكن التراجع عنها.\n")
                     riskyCall?.let { append("• ").append(PermissionReason.why(it).replaceFirstChar { it.lowercase() }).append('\n') }
                     append("• نطاق الموافقة: هذه العملية وما يشبهها من العمليات الروتينية في هذه المهمة فقط؛ ")
-                    append("الفروع والمستودعات والطلبات الخارجية تبقى بموافقة فردية.\n")
+                    append("وموافقة واحدة تكفي لكل عمليات هذا النوع (حتى حذف عدة فروع)، عدا الفرع الأساسي main/master فيُسأل عنه منفرداً، والدمج والطلبات الخارجية بموافقة مستقلة.\n")
                     append("• لو رفضت: أتخطى هذه العملية وأكمل بقية المهمة بلا تنفيذها.\n")
                     append("اختر «موافق» أو «لا» ثم اكتب ما تريده بدلاً منه.")
                 }
