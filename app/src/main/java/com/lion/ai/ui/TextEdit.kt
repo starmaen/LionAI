@@ -13,11 +13,17 @@ object TextEdit {
         val oldN = old.replace("\r\n", "\n")
         val newN = new.replace("\r\n", "\n")
         val exact = countOf(src, oldN)
+        // replace_all بنص قصير جداً (مثل «)») يفسد الملف كله: نرفضه صراحةً مع بدائل عملية.
+        require(!(exact > MAX_SHORT_REPLACE_ALL && all && oldN.trim().length < MIN_SAFE_OLD)) {
+            "رفضت replace_all: النص القديم قصير جداً (${oldN.trim().length} محارف) ويطابق $exact موضعاً وسيفسد الملف. " +
+                "حدد الموضع الفعلي: انسخ السطر كاملاً مع سطر مجاور من file_read بنطاق أسطر." + locations(src, oldN)
+        }
         if (exact == 1 || (exact > 1 && all)) {
             return Result(src.replace(oldN, newN), exact)
         }
         require(exact == 0) {
-            "النص القديم يتكرر $exact مرات؛ أضف سطراً مجاوراً ليصير فريداً أو مرّر replace_all=true."
+            "النص القديم يتكرر $exact مرات؛ أضف سطراً مجاوراً ليصير فريداً أو مرّر replace_all=true. " +
+                "لا تخمّن الموضع: اقرأ الملف بنطاق الأسطر المذكور في الخطأ الفعلي ثم انسخ السطر كاملاً." + locations(src, oldN)
         }
         // مطابقة بتطبيع المسافات سطراً سطراً.
         val lines = src.split("\n")
@@ -62,6 +68,33 @@ object TextEdit {
         }
         require(hits.isEmpty()) { "النص القديم يطابق ${hits.size} مواضع بعد تطبيع المسافات؛ أضف سطراً مجاوراً ليصير فريداً." }
         throw IllegalArgumentException(notFoundHint(lines, oldLines))
+    }
+
+    private const val MAX_SHORT_REPLACE_ALL = 3
+    private const val MIN_SAFE_OLD = 4
+
+    /** أرقام أسطر أول المواضع المطابقة مع مقتطف قصير، ليختار النموذج موضعاً حقيقياً بدل التخمين. */
+    private fun locations(text: String, part: String): String {
+        val lineStarts = ArrayList<Int>()
+        var pos = 0
+        lineStarts.add(0)
+        while (true) {
+            val nl = text.indexOf('\n', pos)
+            if (nl < 0) break
+            pos = nl + 1
+            lineStarts.add(pos)
+        }
+        val lines = text.split("\n")
+        val found = LinkedHashSet<Int>()
+        var i = text.indexOf(part)
+        while (i >= 0 && found.size < 6) {
+            var lo = 0; var hi = lineStarts.size - 1
+            while (lo < hi) { val mid = (lo + hi + 1) / 2; if (lineStarts[mid] <= i) { lo = mid } else { hi = mid - 1 } }
+            found.add(lo)
+            i = text.indexOf(part, i + part.length)
+        }
+        if (found.isEmpty()) return ""
+        return "\nأول المواضع المطابقة:\n" + found.joinToString("\n") { "${it + 1}: ${lines[it].trim().take(100)}" }
     }
 
     private fun countOf(text: String, part: String): Int {
