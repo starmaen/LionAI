@@ -143,6 +143,9 @@ internal object ContextBuilder {
      * والتذييل يقول أين توقفت وبأي استدعاء تتابع (لا يعتقد المزود أنه قرأ ما لم يُعرض).
      * بلا نطاق: من السطر 1 حتى سقف الحجم. نطاق بلا نهاية: 200 سطر.
      */
+    /** سقف قراءة الملف بلا نطاق (القراءة الموجَّهة: ابحث أولاً ثم اقرأ نطاقاً). */
+    const val FULL_READ_LINES = 300
+
     fun pageLines(label: String, text: String, start: Int, end: Int, maxChars: Int, continueWith: String): String {
         val lines = text.lines()
         val total = lines.size
@@ -151,7 +154,8 @@ internal object ContextBuilder {
         val wanted = when {
             end > 0 -> end.coerceIn(s, total)
             start > 0 -> (s + 199).coerceAtMost(total)
-            else -> total
+            // قراءة بلا نطاق: لا نغرق السياق بملف ضخم كامل. أول 300 سطر ثم تذييل يوجّه إلى file_search ثم نطاق أسطر.
+            else -> total.coerceAtMost(FULL_READ_LINES)
         }
         val sb = StringBuilder()
         var shown = s - 1

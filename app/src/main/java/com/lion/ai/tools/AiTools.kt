@@ -166,7 +166,7 @@ object AiTools {
         Def("github_list_prs", ToolGroup.GITHUB, """{"repo":"owner/name","state":"open"}""", "Pull Requests"),
         Def("github_create_pr", ToolGroup.GITHUB, """{"repo":"owner/name","title":"...","head":"feature","base":"main","body":""}""", "إنشاء Pull Request", true),
         Def("github_search_repos", ToolGroup.GITHUB, """{"query":"kotlin android","per_page":10}""", "بحث المستودعات"),
-        Def("github_search_code", ToolGroup.GITHUB, """{"query":"repo:owner/name keyword"}""", "بحث داخل الكود"),
+        Def("github_search_code", ToolGroup.GITHUB, """{"query":"repo:owner/name keyword"}""", "بحث في كود مستودع على GitHub دون استنساخه (لمعرفة أين يوجد شيء)؛ ثم اقرأ الملف بنطاق أسطر عبر github_read_file"),
         Def("github_workflow_runs", ToolGroup.GITHUB, """{"repo":"owner/name","per_page":10}""", "أحدث عمليات GitHub Actions"),
         Def("github_list_workflows", ToolGroup.GITHUB, """{"repo":"owner/name"}""", "ملفات workflows ومعرّفاتها"),
         Def("github_workflow_jobs", ToolGroup.GITHUB, """{"repo":"owner/name","run_id":123}""", "وظائف وخطوات عملية بناء"),
@@ -189,7 +189,7 @@ object AiTools {
 
         // Files
         Def("file_list", ToolGroup.FILES, """{"path":""}""", "عرض ملفات مساحة العمل"),
-        Def("file_search", ToolGroup.FILES, """{"query":"TODO","path":"","max_results":50}""", "بحث نصي في مساحة العمل (اسم/مسار/محتوى)"),
+        Def("file_search", ToolGroup.FILES, """{"query":"TODO","path":"","max_results":50}""", "بحث نصي في مساحة العمل (اسم/مسار/محتوى). ابدأ به أو بـ repo_map لتحديد الملف والسطر، ثم اقرأ النطاق المطلوب فقط بـ file_read"),
         Def("file_read", ToolGroup.FILES, """{"path":"src/Main.kt","start_line":1,"end_line":120}""", "قراءة ملف من مساحة العمل؛ الملف الكبير يُعرض على صفحات: التذييل يخبرك بآخر سطر عُرض فتابع بـ start_line التالي؛ max_chars لصفحة أكبر (حتى 60000)"),
         Def("repo_map", ToolGroup.FILES, """{"path":"","max_files":200,"max_chars":12000}""", "خريطة المشروع: الملفات مع تواقيع الأصناف والدوال فقط بلا أجسام؛ ابدأ بها ثم اقرأ نطاق أسطر محدداً"),
         Def("boot_info", ToolGroup.FILES, """{"path":"uploads/boot.img"}""", "تحليل ترويسة boot/recovery.img (إصدار، أحجام، cmdline)"),
@@ -202,9 +202,9 @@ object AiTools {
         Def("pdf_merge", ToolGroup.FILES, """{"paths":["uploads/a.pdf","uploads/b.pdf"],"target":"deliverables/merged.pdf"}""", "دمج عدة ملفات PDF في ملف واحد", true),
         Def("pdf_split", ToolGroup.FILES, """{"path":"uploads/a.pdf","pages":"1-3,7","target":"deliverables/part.pdf"}""", "استخراج صفحات محددة من PDF", true),
         Def("pdf_create", ToolGroup.FILES, """{"text":"...","target":"deliverables/doc.pdf"}""", "إنشاء PDF من نص (يدعم العربية)", true),
-        Def("file_read_many", ToolGroup.FILES, """{"paths":["src/Main.kt","README.md"],"max_chars":6000}""", "قراءة عدة ملفات في طلب واحد"),
+        Def("file_read_many", ToolGroup.FILES, """{"paths":["src/Main.kt","README.md"],"max_chars":6000}""", "قراءة عدة ملفات صغيرة معاً في طلب واحد (بدل استدعاءات متتالية). للملف الكبير استخدم file_read بنطاق أسطر"),
         Def("file_stat", ToolGroup.FILES, """{"path":"src"}""", "حجم/نوع/أسطر ملف أو إحصاء مجلد"),
-        Def("file_write", ToolGroup.FILES, """{"path":"src/Main.kt","content":"..."}""", "إنشاء/تعديل ملف", true),
+        Def("file_write", ToolGroup.FILES, """{"path":"src/Main.kt","content":"..."}""", "إنشاء ملف جديد أو استبدال محتواه كاملاً. لتعديل جزء من ملف موجود استخدم file_edit بدلاً منه", true),
         Def("file_delete", ToolGroup.FILES, """{"path":"old.txt","recursive":false}""", "حذف ملف/مجلد", true),
         Def("file_mkdir", ToolGroup.FILES, """{"path":"src"}""", "إنشاء مجلد", true),
         Def("file_zip_list", ToolGroup.FILES, """{"path":"project.zip"}""", "محتويات أرشيف ZIP"),
@@ -220,7 +220,7 @@ object AiTools {
         Def("file_verify", ToolGroup.FILES, """{"path":"","algorithm":"sha256","baseline":"integrity-baseline.json","max_files":5000}""", "فحص سلامة المشروع: بصمات كل الملفات، الفارغة، المكررة، والمقارنة بخط أساس"),
         Def("file_integrity_save", ToolGroup.FILES, """{"path":"","output":"integrity-baseline.json","algorithm":"sha256"}""", "حفظ خط أساس لبصمات ملفات المشروع للتحقق لاحقاً", true),
         Def("file_diff", ToolGroup.FILES, """{"first":"old.kt","second":"new.kt"}""", "مقارنة ملفين وإظهار الفروق"),
-        Def("read_file", ToolGroup.FILES, """{"path":"src/Main.kt","max_chars":12000}""", "قراءة ملف من مساحة العمل (اسم متوافق مع OpenCode)"),
+        Def("read_file", ToolGroup.FILES, """{"path":"src/Main.kt","max_chars":12000}""", "مرادف لـ file_read لمن اعتاد هذا الاسم؛ للملفات الكبيرة استخدم file_read مع start_line/end_line"),
         Def("write_file", ToolGroup.FILES, """{"path":"src/Main.kt","content":"..."}""", "إنشاء/تعديل ملف داخل مساحة العمل", true),
         Def("list_dir", ToolGroup.FILES, """{"path":""}""", "استعراض محتويات مجلد في مساحة العمل"),
 
@@ -344,7 +344,7 @@ object AiTools {
 
         // Files: precise patch
         Def("file_edit", ToolGroup.FILES, """{"path":"src/Main.kt","old":"النص الحالي حرفياً","new":"النص الجديد","replace_all":false}""", "تعديل ملف باستبدال نصي (الأوثق والأسهل؛ فضّله على file_apply_patch)", true),
-    Def("file_apply_patch", ToolGroup.FILES, """{"path":"src/Main.kt","patch":"@@ -1,2 +1,2 @@\n ...","backup":true}""", "تطبيق unified diff بدقة ورفض عدم التطابق", true),
+    Def("file_apply_patch", ToolGroup.FILES, """{"path":"src/Main.kt","patch":"@@ -1,2 +1,2 @@\n ...","backup":true}""", "تطبيق unified diff عند تغييرات متعددة المواضع من مصدر خارجي؛ لتعديل بسيط استخدم file_edit", true),
 
         // Meta / tool discovery
         Def("tools_schema", ToolGroup.META, """{"group":"github|web|files|database|firebase|code|util|connectors|comms|shell|quality|control|memory|mcp|meta"}""", "تحميل مخطط أدوات مجموعة لم تظهر في السياق"),
