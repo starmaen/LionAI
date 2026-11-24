@@ -88,48 +88,7 @@ internal class PhaseTracker {
         else -> ""
     }
 
-    private var stepNudges = 0
-    private val repeats = mutableMapOf<String, Int>()
-
-    /**
-     * خطوة طلبها المستخدم صراحةً ولم تُنفَّذ بعد، أو null. هذه الحلقة المفقودة: بعد دفع أو نجاح بناء كان المزود
-     * يكتب ملخصاً ويتوقف دون فتح PR أو دمجه مع أن المستخدم طلبهما. تنبيه حتى 3 مرات ثم يُترك الختام.
-     * [used] أسماء الأدوات التي استُدعيت في هذه المهمة.
-     */
-    fun requiredStep(request: String, used: Collection<String>): String? {
-        if (stepNudges >= 3) return null
-        val pushed = used.any { it.removePrefix("github_") in PUSH }
-        val prDone = prOpened || "github_create_pr" in used
-        val step = when {
-            pushed && !prDone && PR_REQUEST.containsMatchIn(request) ->
-                "لم تكتمل المهمة: طلب المستخدم فتح PR ولم تستدعِ github_create_pr بعد. استدعِه الآن من فرع العمل إلى الفرع الافتراضي، ثم تابع البناء بـ github_wait_run."
-            phase == Phase.BUILD_OK && prDone && "github_merge_pr" !in used && MERGE_REQUEST.containsMatchIn(request) ->
-                "لم تكتمل المهمة: نجح البناء وطلب المستخدم الدمج صراحةً ولم تستدعِ github_merge_pr بعد. استدعِه الآن للـ PR نفسه " +
-                    "(ستظهر بطاقة موافقة)، ثم أكمل ما بقي من خطواته (مثل حذف الفرع) وأعطِ الملخص النهائي."
-            else -> null
-        }
-        if (step != null) stepNudges++
-        return step
-    }
-
-    /** تذييل لقراءة مكررة تعيد النتيجة المحفوظة نفسها: يوجّه إلى بديل بدل تكرار أعمى (كانت القراءة نفسها تتكرر 4 مرات). */
-    fun repeatHint(key: String): String {
-        val n = (repeats[key] ?: 0) + 1
-        repeats[key] = n
-        val next = directive().let { if (it.isBlank()) "" else "\n$it" }
-        return "\n\n⚠️ هذه القراءة نفسها تتكرر ($n) ولن تعطيك جديداً. حدّد الموضع بـ file_search ثم اقرأ نطاق start_line مختلفاً، " +
-            "أو انتقل إلى الخطوة التالية في مهمتك بدل إعادة القراءة." + next
-    }
-
     private companion object {
         val PUSH = setOf("push_workspace", "commit_files", "write_file", "delete_file")
-        val PR_REQUEST = Regex(
-            "(?:\\bPR\\b|pull\\s*request|بول\\s*ريكوست|طلب\\s*(?:سحب|دمج))", RegexOption.IGNORE_CASE
-        )
-        // أمر دمج صريح فقط («ادمج» أو «ثم الدمج» أو merge the PR)؛ «لا تدمج» لا يطابق فلا يُدفَع المزود إلى دمج ممنوع.
-        val MERGE_REQUEST = Regex(
-            "(?:(?<![\\p{L}])[اأإ]دمج(?![\\p{L}])|(?:ثم|و)\\s*(?:من\\s*ثم\\s*)?الدمج|\\bmerge\\s+(?:the\\s+)?(?:pr|pull))",
-            RegexOption.IGNORE_CASE
-        )
     }
 }
