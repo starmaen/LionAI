@@ -24,6 +24,7 @@ import com.lion.ai.providers.LlmClient
 import com.lion.ai.providers.providerInfo
 import com.lion.ai.tools.AiTools
 import com.lion.ai.tools.CodeRunner
+import com.lion.ai.tools.FileTools
 import com.lion.ai.tools.ToolContext
 import com.lion.ai.tools.ToolGroup
 import com.lion.ai.tools.ToolPhase
@@ -181,6 +182,9 @@ object ToolAgent {
     private val BUILD_PASS = Regex("(?i)(conclusion\\W{0,4}success|completed successfully|\\bsuccess\\b|نجح|✅)")
     internal fun buildFailed(output: String): Boolean {
         val head = output.take(800)
+        val first = head.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
+        if (BUILD_FAIL.containsMatchIn(first)) return true
+        if (BUILD_PASS.containsMatchIn(first)) return false
         return BUILD_FAIL.containsMatchIn(head) && !BUILD_PASS.containsMatchIn(head)
     }
 
@@ -339,7 +343,7 @@ object ToolAgent {
         - الأسئلة اللاحقة في نفس المحادثة: أجب عن الجديد وابني على ما سبق، ولا أعيد الجواب السابق.
 
         الدورة (واحدة لكل المهام): افهم الطلب ← اقرأ الحالة بأداة (file_tree/file_read/github_*) ← عدّل بأصغر تغيير كافٍ (file_edit أولاً، أو file_apply_patch/file_write) ← تحقق (code_doctor/gate_run أو أعد قراءة الملف أو file_diff) ← لمشروع GitHub: github_push_workspace (يذهب لفرع عمل مع PR) ← github_wait_run ← عند الفشل build_diagnose ثم أصلح الأخطاء المستقلة دفعة واحدة وادفع للفرع نفسه ← لخّص.
-        - مشروع GitHub قائم: لا تعدّل أي ملف قبل الاستنساخ. الترتيب الإلزامي: github_clone (ينظّف المجلد القديم تلقائياً ويحفظ نسخة احتياطية في .lion-backup؛ فلا تدفع من مجلد قديم دون إعادة الاستنساخ، وإن ظهر في dry_run عشرات الملفات «الجديدة» فهذه بقايا قديمة: أعد الاستنساخ ولا تمرّر confirm_large) ← github_create_branch ← التعديل داخل النسخة المستنسخة فقط ← gate_run ← github_push_workspace مع dry_run أولاً إلى الفرع ← github_wait_run ← عند الفشل build_diagnose وأصلح وادفع للفرع نفسه ← عند نجاح البناء github_create_pr. لا تعدّل ملفات المشروع في مكانها الأصلي.
+        - مشروع GitHub قائم: لا تعدّل أي ملف قبل الاستنساخ. الترتيب الإلزامي: github_clone مرة واحدة في مجلد نظيف (يحتفظ بنسخة احتياطية من المجلد السابق). لا تعِد الاستنساخ فوق العمل بعد التعديل؛ افحص dry_run وقارن الفرع والمسار، وإن احتجت نسخة أخرى فاستنسخ إلى مجلد آخر ولا تمرّر confirm_large بلا تحقق ← github_create_branch ← التعديل داخل النسخة المستنسخة فقط ← gate_run ← github_push_workspace مع dry_run أولاً إلى الفرع ← github_wait_run ← عند الفشل build_diagnose وأصلح وادفع للفرع نفسه ← عند نجاح البناء github_create_pr. لا تعدّل ملفات المشروع في مكانها الأصلي.
         - الإذن: الأمر التنفيذي المباشر من المستخدم إذن كافٍ؛ نفّذ فوراً ولا تسأل. اسأل فقط عند عملية خطرة لم يذكرها صراحةً (دمج، حذف فرع، دفع إلى main).
         - مشروع جديد من الصفر: github_bootstrap_project بدل خطوات يدوية متعددة.
         - لا تدمج PR ولا تدفع إلى main ولا تحذف فرعاً إلا بطلب المستخدم الصريح؛ بعد نجاح البناء اعرض رابط PR واسأله عبر [[ASK]] إن أراد الدمج.
@@ -607,6 +611,7 @@ object ToolAgent {
         private val phases = PhaseTracker().apply {
             if (priorWork.any { it.ok && it.tool.removePrefix("github_") == "clone" }) onTool("github_clone", true)
         }
+        private val clonedTargets = mutableSetOf<String>()
         private var pushedAtMs = 0L
         private var ciNudges = 0
         private var finalAuditDone = false
@@ -1421,7 +1426,7 @@ object ToolAgent {
                     publish("🔎 لم يتأكد نجاح البناء بعد — أطلب من $label انتظاره ($ciNudges/3)")
                     historyBuffer.add(ChatTurn("user", current))
                     historyBuffer.add(ChatTurn("assistant", reply))
-                    current = "دفعت تعديلات ولم يتأكد نجاح البناء، فلا يُقبل إعلان الاكتمال. استدعِ github_wait_run بفرع العمل الآن، " +
+                    current = "دفعت تعديلات ولم يتأكد نجاح البناء، فلا يُقبل إعلان الاكتمال. إذا لم توجد عملية بناء فأنشئ PR أو شغّل workflow_dispatch، وإلا استدعِ github_wait_run بفرع العمل، " +
                         "وإن نجح فأبلغ المستخدم برابط PR (الدمج يحتاج طلبه الصريح فستظهر له بطاقة موافقة)، وإن فشل فاستدعِ build_diagnose وأصلح وادفع إلى الفرع نفسه. أرسل الاستدعاء مباشرة بلا مقدمة."
                     return Turn.Next(current)
                 }
@@ -1440,7 +1445,7 @@ object ToolAgent {
                     historyBuffer.add(ChatTurn("assistant", reply))
                     current = "آخر بناء فشل ولم يُصلَح بعد، فلا يُقبل ختام المهمة. لا تكتب تقرير فشل ولا تنتظر أمراً. " +
                         "استدعِ الآن build_diagnose على سجل الفشل (أو github_run_logs)، ثم صحّح الملفات، ثم github_push_workspace، " +
-                        "ثم github_dispatch وgithub_wait_run، وكرّر حتى ينجح البناء. أرسل استدعاء الأداة مباشرة بلا مقدمة."
+                        "ثم تابع تشغيل CI المناسب وgithub_wait_run. إن تعذّر تشخيص السبب فتوقف واذكر الدليل بدل تكرار المحاولة بلا تغيير. أرسل استدعاء الأداة مباشرة بلا مقدمة."
                     return Turn.Next(current)
                 }
                 session?.providerFailed(label, "توقف بعد فشل البناء دون إصلاحه")
@@ -1704,6 +1709,12 @@ object ToolAgent {
             return !phases.cloned
         }
 
+        private fun cloneTarget(call: ToolCall): String {
+            val repo = call.args.optString("repo").ifBlank { prefs.getString("github_default_repo", "").orEmpty() }
+            val target = call.args.optString("target").ifBlank { "repos/$repo" }
+            return runCatching { FileTools.file(toolContext.context, target).canonicalPath }.getOrDefault(target)
+        }
+
         /** تنفيذ الأداة الواحدة: بصمة العملية، الإيصالات، ذاكرة القراءة، ثم محاسبة النتيجة. */
         private suspend fun processCall(call: ToolCall, prefetched: java.util.IdentityHashMap<ToolCall, ToolResult>): String {
             val path = call.args.optString("path").ifBlank { call.args.optString("from") }
@@ -1749,6 +1760,8 @@ object ToolAgent {
                     session?.recordNote("رُفض أول تعديل قبل كتابة الخطة ($planRejects/2)")
                     ToolResult(call.name, "⛔ اكتب خطة المهمة أولاً: استدعِ todo_write ببند لكل مطلوب من طلب المستخدم، ثم أعد هذا التعديل نفسه.", false, executed = false)
                 }
+                call.name == "github_clone" && cloneTarget(call) in clonedTargets ->
+                    ToolResult(call.name, "⛔ استُنسخ هذا المجلد بالفعل في المهمة. لا تستبدل العمل الحالي: افحص الملفات أو السجل، أو اختر target آخر لنسخة مستقلة.", false, executed = false)
                 phases.blockReason(call.name) != null ->
                     ToolResult(call.name, phases.blockReason(call.name).orEmpty(), false, executed = false)
                 mutating && cloneMissing(call, path) ->
@@ -1786,13 +1799,15 @@ object ToolAgent {
         }
         /** محاسبة نتيجة الأداة: سجل العمل الحي، العدّادات، تعلّم الفشل، وحقن المخرج في السياق. */
         private suspend fun accountResult(call: ToolCall, result: ToolResult, path: String, target: String, desc: String, mutating: Boolean): String {
+            if (call.name == "github_clone" && result.ok && result.executed) clonedTargets.add(cloneTarget(call))
             if (call.name == "github_wait_run" || call.name == "github_get_run") {
                 // الجولة 7: «لم أجد عملية بناء» ليست فشل بناء، والفشل الأقدم من دفعتنا فشل قديم من جلسة سابقة
                 // على فرع معاد استخدامه — لا يُحسب عليك ولا يحظر الختام (كان يوقف مهام ناجحة زائفاً).
                 val noRun = noRunFound(result.output)
                 val runTime = runCreatedAt(result.output)
-                val staleFailure = runTime != null && pushedAtMs > 0 && runTime < pushedAtMs && buildFailed(result.output)
-                phases.onBuild(isCiPass(result.output), buildFailed(result.output), noRun, staleFailure)
+                val staleRun = runTime != null && pushedAtMs > 0 && runTime + 1_000L < pushedAtMs
+                val staleFailure = staleRun && buildFailed(result.output)
+                phases.onBuild(isCiPass(result.output), buildFailed(result.output), noRun, staleRun)
                 if (staleFailure && failHint.isBlank()) failHint =
                     "ℹ️ عملية البناء الفاشلة أقدم من آخر دفعة لك (فرع معاد استخدامه يحمل فشلاً قديماً من جلسة سابقة) — " +
                     "لا تصلحها ولا تتحمل تبعاتها؛ أكمل مهمتك. وللتأكد من بنائك أنت: أنشئ PR بـ github_create_pr " +

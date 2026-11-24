@@ -24,14 +24,14 @@ internal class PhaseTracker {
         private set
     var prOpened = false
         private set
-    private var verified = true
+    private var localDirty = false
     private var ciMissing = false
     private var changed = false
     private var unverifiedPush = false
     private var buildBroken = false
 
-    /** دُفعت تعديلات ولم يتأكد نجاح بنائها بعد (ولا يوجد ما يدل أن المستودع بلا CI). يبقى صحيحاً حتى لو عُدّلت ملفات بعد الدفع. */
-    val awaitingCi: Boolean get() = unverifiedPush && !ciMissing
+    /** دُفعت تعديلات ولم يتأكد نجاح بنائها بعد (والبحث بلا نتيجة لا يثبت غياب CI). يبقى صحيحاً حتى لو عُدّلت ملفات بعد الدفع. */
+    val awaitingCi: Boolean get() = unverifiedPush
 
     /** آخر نتيجة بناء حقيقية فاشلة ولم تُستبدل بنتيجة أحدث (الفشل الأقدم من دفعتنا لا يُحسب). */
     val buildFailed: Boolean get() = buildBroken
@@ -49,19 +49,19 @@ internal class PhaseTracker {
             tool == "create_branch" -> { branched = true; go(Phase.BRANCHED) }
             tool == "create_pr" -> prOpened = true
             tool == "merge_pr" -> { unverifiedPush = false; go(Phase.MERGED) }
-            tool in PUSH && !dryRun -> { verified = true; unverifiedPush = true; go(Phase.PUSHED) }
-            localMutation -> { verified = false; go(Phase.EDITING) }
-            verifyTool -> { verified = true; if (phase == Phase.EDITING) go(Phase.VERIFIED) }
+            tool in PUSH && !dryRun -> { localDirty = false; buildBroken = false; unverifiedPush = true; ciMissing = false; go(Phase.PUSHED) }
+            localMutation -> { localDirty = true; go(Phase.EDITING) }
+            verifyTool -> { if (phase == Phase.EDITING) go(Phase.VERIFIED) }
         }
     }
 
     /** نتيجة بناء حقيقية: [stale] = فشل أقدم من آخر دفعة لنا (لا يخصّنا). */
     fun onBuild(passed: Boolean, failed: Boolean, noRun: Boolean, stale: Boolean = false) {
-        buildBroken = failed && !stale && !noRun
+        if (stale) return
         when {
             noRun -> ciMissing = true
-            passed -> { unverifiedPush = false; go(Phase.BUILD_OK) }
-            failed && !stale -> go(Phase.BUILD_FAILED)
+            failed -> { buildBroken = true; ciMissing = false; go(Phase.BUILD_FAILED) }
+            passed -> { buildBroken = false; ciMissing = false; unverifiedPush = false; go(Phase.BUILD_OK) }
         }
     }
 
@@ -69,10 +69,11 @@ internal class PhaseTracker {
     fun blockReason(name: String): String? {
         if (name.removePrefix("github_") != "merge_pr") return null
         return when {
-            phase == Phase.PUSHED && !ciMissing ->
-                "⛔ لا دمج قبل نجاح البناء: دُفعت تعديلات ولم يُتحقق من بنائها. نفّذ github_wait_run أولاً، ولا تدمج إلا عند النجاح."
-            phase == Phase.BUILD_FAILED ->
-                "⛔ لا دمج والبناء فاشل. شخّص بـ build_diagnose (أو github_run_logs)، صحّح، ادفع للفرع نفسه، ثم github_wait_run."
+            buildBroken ->
+                "⛔ لا دمج والبناء فاشل. شخّص بـ build_diagnose، صحّح، ادفع للفرع نفسه، ثم تابع البناء."
+            unverifiedPush ->
+                "⛔ لا دمج قبل نجاح بناء الدفعة الحالية. أنشئ PR أو شغّل CI إن لم توجد عملية، ثم github_wait_run."
+            localDirty -> "⛔ لا دمج مع تعديلات محلية لم تُتحقق وتُدفع بعد."
             else -> null
         }
     }
@@ -81,7 +82,8 @@ internal class PhaseTracker {
     fun directive(): String = when (phase) {
         Phase.EDITING -> "المرحلة: تعديل. التالي: تحقّق (code_doctor أو gate_run) قبل الدفع."
         Phase.VERIFIED -> "المرحلة: تحقق ناجح. التالي: github_push_workspace (dry_run أولاً) إلى فرع العمل."
-        Phase.PUSHED -> if (ciMissing) "" else "المرحلة: دفع. التالي: github_wait_run لمتابعة البناء، ولا تعلن الاكتمال قبل نتيجته."
+        Phase.PUSHED -> if (ciMissing) "لم تُعثر عملية بناء: أنشئ PR أو شغّل workflow_dispatch ثم انتظر نتيجتها؛ غياب التشغيل ليس دليلاً على غياب CI."
+            else "المرحلة: دفع. التالي: github_wait_run لمتابعة البناء، ولا تعلن الاكتمال قبل نتيجته."
         Phase.BUILD_FAILED -> "المرحلة: إصلاح البناء. التالي: build_diagnose على السجل، صحّح الأخطاء دفعة واحدة، ادفع للفرع نفسه، ثم github_wait_run."
         Phase.BUILD_OK -> if (prOpened) "المرحلة: بناء ناجح. التالي: github_merge_pr إن كان الدمج مطلوباً، وإلا لخّص النتيجة."
             else "المرحلة: بناء ناجح. التالي: github_create_pr ثم الدمج إن كان مطلوباً، وإلا لخّص النتيجة."

@@ -87,7 +87,7 @@ object BuildDiagnose {
             r.failedTests.take(10).forEach { sb.append("  - ").append(it.take(200)).append('\n') }
         }
         sb.append("\nالتالي: صحّح الملفات أعلاه (file_apply_patch/code_patch) ← تحقق (code_doctor) ← ")
-        sb.append("github_push_workspace ← github_dispatch ثم github_wait_run ← أعد build_diagnose حتى ينجح البناء.")
+        sb.append("github_push_workspace ← أنشئ PR أو شغّل CI إن لزم ثم github_wait_run. إن لم يتضح السبب فتوقف واذكر السجل بدل التجربة العمياء.")
         return sb.toString().take(15_000)
     }
 }

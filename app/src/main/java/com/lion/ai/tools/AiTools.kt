@@ -251,7 +251,7 @@ object AiTools {
         Def("code_translate_save", ToolGroup.CODE, """{"path":"a.py","text":"","name":"","to":"Kotlin","out":"","notes":""}""", "ترجمة كود إلى لغة أخرى وحفظ الناتج داخل مساحة العمل", true),
         Def("dependency_audit", ToolGroup.CODE, """{"path":"","online":true,"max_files":5000}""", "تدقيق المكتبات: Gradle/Maven/npm/Python/Dart/Rust/Go + ثغرات OSV + تعارض الإصدارات"),
         Def("library_versions", ToolGroup.CODE, """{"path":"","name":"react","ecosystem":"npm","current_version":"18.0.0","max":12,"online":true}""", "أحدث إصدار وترخيص للمكتبات + مقارنة المثبّت (تقفّي الترقيات)"),
-        Def("build_diagnose", ToolGroup.CODE, """{"repo":"owner/name","run_id":0,"file":"","text":""}""", "تشخيص فشل البناء: يجلب سجل آخر عملية فاشلة (أو run_id أو ملف سجل أو نص) ويستخرج المهمة والسبب والأخطاء ملف:سطر مع مقتطف الكود"),
+        Def("build_diagnose", ToolGroup.CODE, """{"repo":"owner/name","branch":"","run_id":0,"file":"","text":""}""", "تشخيص فشل البناء: يجلب سجل آخر عملية فاشلة (أو run_id أو ملف سجل أو نص) ويستخرج المهمة والسبب والأخطاء ملف:سطر مع مقتطف الكود"),
         Def("code_doctor", ToolGroup.CODE, """{"path":"","online":false,"max_files":3000}""", "تقرير جاهزية شامل: بنية، صحة كود، اختبارات، سلسلة بناء، اعتماديات، وحكم نهائي"),
 
         // Utilities
@@ -1907,7 +1907,7 @@ object AiTools {
     }
 
     internal fun runSummary(run: GitHubClient.WorkflowRun): String =
-        "#${run.number} ${run.name} [${run.branch}] — ${run.status}/${run.conclusion}\n${run.htmlUrl}"
+        "#${run.number} ${run.name} [${run.branch}] — ${run.status}/${run.conclusion} · ${run.createdAt} · ${run.headSha.take(7)}\n${run.htmlUrl}"
 
     internal fun isoEpoch(value: String): Long =
         runCatching { java.time.Instant.parse(value).toEpochMilli() }.getOrDefault(0L)

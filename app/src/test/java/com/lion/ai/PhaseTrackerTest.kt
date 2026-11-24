@@ -32,12 +32,12 @@ class PhaseTrackerTest {
         assertNull(t.blockReason("github_merge_pr"))
     }
 
-    @Test fun repoWithoutCiIsNotBlocked() {
+    @Test fun missingRunIsNotProofOfNoCi() {
         val t = PhaseTracker()
         t.onTool("github_push_workspace", true)
         t.onBuild(passed = false, failed = false, noRun = true)
-        assertNull(t.blockReason("github_merge_pr"))
-        assertEquals("", t.directive())
+        assertNotNull(t.blockReason("github_merge_pr"))
+        assertTrue(t.directive().contains("PR"))
     }
 
     @Test fun staleFailureAndDryRunDoNotChangePhase() {
@@ -83,13 +83,13 @@ class PhaseTrackerTest {
         assertTrue(!t.awaitingCi)
     }
 
-    @Test fun repoWithoutCiNeverWaits() {
+    @Test fun missingRunStillWaitsAfterAnotherPush() {
         val t = PhaseTracker()
         t.onTool("github_push_workspace", true)
         t.onBuild(passed = false, failed = false, noRun = true)
-        assertTrue(!t.awaitingCi)
+        assertTrue(t.awaitingCi)
         t.onTool("github_push_workspace", true)
-        assertTrue(!t.awaitingCi)
+        assertTrue(t.awaitingCi)
     }
 
     @Test fun staleFailureDoesNotCountAndNewResultClearsFailure() {
@@ -125,4 +125,39 @@ class PhaseTrackerTest {
         assertTrue(t.repeatHint("file_read:a").contains("تتكرر (1)"))
         assertTrue(t.repeatHint("file_read:a").contains("تتكرر (2)"))
     }
+    @Test fun failureSurvivesEditsPendingAndMissingRuns() {
+        val t = PhaseTracker()
+        t.onTool("github_push_workspace", true)
+        t.onBuild(false, true, false)
+        t.onTool("file_edit", true, localMutation = true)
+        t.onBuild(false, false, false)
+        t.onBuild(false, false, true)
+        assertTrue(t.buildFailed)
+        assertNotNull(t.blockReason("github_merge_pr"))
+        t.onTool("github_push_workspace", true)
+        assertTrue(t.awaitingCi)
+        assertTrue(!t.buildFailed)
+        assertNotNull(t.blockReason("github_merge_pr"))
+        t.onBuild(true, false, false)
+        assertNull(t.blockReason("github_merge_pr"))
+    }
+
+    @Test fun editsAfterPushCannotBeMergedEvenIfVerified() {
+        val t = PhaseTracker()
+        t.onTool("github_push_workspace", true)
+        t.onTool("file_edit", true, localMutation = true)
+        t.onTool("code_doctor", true, verifyTool = true)
+        t.onBuild(true, false, false)
+        assertNotNull(t.blockReason("github_merge_pr"))
+    }
+
+    @Test fun staleSuccessCannotClearCurrentFailure() {
+        val t = PhaseTracker()
+        t.onTool("github_push_workspace", true)
+        t.onBuild(false, true, false)
+        t.onBuild(true, false, false, stale = true)
+        assertTrue(t.buildFailed)
+        assertNotNull(t.blockReason("github_merge_pr"))
+    }
+
 }

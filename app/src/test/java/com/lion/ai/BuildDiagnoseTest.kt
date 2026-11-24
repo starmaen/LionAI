@@ -34,4 +34,17 @@ class BuildDiagnoseTest {
         val report = BuildDiagnose.analyze(log)
         assertEquals(listOf("com.lion.ai.FooTest > bar FAILED"), report.failedTests)
     }
+    @Test fun parsesDetektAndModernKotlinWithoutColumnInMessage() {
+        val log = listOf(
+            "2026-11-24T17:41:21.7807151Z /home/runner/work/LionAI/LionAI/app/src/TextEdit.kt:81:58: This else block is empty. [EmptyElseBlock]",
+            "2026-11-24T17:41:22.0000000Z e: file:///home/runner/work/LionAI/LionAI/app/src/Main.kt:12:5 Unresolved reference: foo",
+            "2026-11-24T17:41:23.0000000Z /home/runner/work/LionAI/LionAI/app/src/TextEdit.kt:81:58: This else block is empty. [EmptyElseBlock]"
+        ).joinToString("\n")
+        val errors = BuildDiagnose.analyze(log).errors
+        assertEquals(listOf(
+            "app/src/TextEdit.kt:81 — This else block is empty. [EmptyElseBlock]",
+            "app/src/Main.kt:12 — Unresolved reference: foo"
+        ), errors)
+    }
+
 }
