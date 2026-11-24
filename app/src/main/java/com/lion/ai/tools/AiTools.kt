@@ -18,6 +18,7 @@ import com.lion.ai.agent.BranchFlow
 import com.lion.ai.agent.BuildDiagnose
 import com.lion.ai.agent.ChatMode
 import com.lion.ai.agent.TextNorm
+import com.lion.ai.agent.TaskContract
 import com.lion.ai.agent.TodoPlan
 import com.lion.ai.agent.ToolAliases
 import com.lion.ai.agent.ToolCall
@@ -349,6 +350,7 @@ object AiTools {
         Def("tools_schema", ToolGroup.META, """{"group":"github|web|files|database|firebase|code|util|connectors|comms|shell|quality|control|memory|mcp|meta"}""", "تحميل مخطط أدوات مجموعة لم تظهر في السياق"),
         Def("tools_request_access", ToolGroup.META, """{"resource":"github|files|shell|connector|android permission","reason":"سبب الحاجة للوصول"}""", "طلب الوصول عبر بطاقة القرار؛ لا يمنح صلاحيات تلقائياً"),
         Def("tools_groups", ToolGroup.META, "{}", "حالة مجموعات الأدوات والموصلات والصلاحيات"),
+        Def("task_complete", ToolGroup.META, """{"summary":"ملخص بسطرين لما أُنجز","items":[{"text":"البند","status":"done|skipped|failed","evidence":"ملف/أداة/نتيجة تثبت التنفيذ"}]}""", "إنهاء مهمة تنفيذية: استدعِها مرة واحدة في الختام ببنود الطلب وحالة كل بند ودليله؛ لا تُعتبر المهمة منتهية قبلها"),
         Def("todo_write", ToolGroup.META, """{"items":[{"text":"الخطوة","status":"pending|in_progress|done"}]}""", "كتابة/تحديث خطة المهام (قائمة خطوات بحالاتها) لتتبّع التقدّم في المهام الطويلة؛ تستبدل الخطة السابقة كاملة"),
 
         // Telegram Bot API
@@ -468,6 +470,10 @@ object AiTools {
     internal val DEV_PHASE_GROUPS = setOf(ToolGroup.FILES, ToolGroup.SHELL, ToolGroup.CODE, ToolGroup.QUALITY, ToolGroup.CONTROL, ToolGroup.UTIL)
 
     /** مرحلة الأداة: النشر ← التحقق ← الاستكشاف، ثم أداة كتابة في دورة الكود = تعديل، والباقي مرافق. */
+    /** أسماء أدوات مرحلة معيّنة ضمن مجموعات محددة (مستوى مختصر للتعليمات عند ضيق السياق). */
+    internal fun namesInPhase(phase: ToolPhase, groups: Set<ToolGroup>): Set<String> =
+        defs.filter { it.group in groups && phaseOf(it.name) == phase }.map { it.name }.toSet()
+
     fun phaseOf(name: String): ToolPhase {
         if (name in PUBLISH_NAMES) return ToolPhase.PUBLISH
         if (name in VERIFY_NAMES) return ToolPhase.VERIFY
@@ -1020,6 +1026,7 @@ object AiTools {
         "file_search" to listOf("query"),
         "file_read" to listOf("path"),
         "todo_write" to listOf("items"),
+        "task_complete" to listOf("items"),
         "read_file" to listOf("path"),
         "file_write" to listOf("path"),
         "write_file" to listOf("path"),
@@ -1460,6 +1467,11 @@ object AiTools {
                         "لا أدوات متاحة في «${target.id}» حالياً. قد تحتاج ربط موصل أو تفعيل الأدوات من الإعدادات."
                     }
                 }
+            }
+            "task_complete" -> {
+                val contract = TaskContract.parse(args.optString("summary"), args.optJSONArray("items"))
+                TaskContract.save(ctx.prefs, ctx.chatId, contract)
+                TaskContract.render(contract)
             }
             "todo_write" -> {
                 val list = TodoPlan.parse(args.optJSONArray("items"))

@@ -29,8 +29,22 @@ object UserIntent {
         val specific = SPECIFIC_TARGET.containsMatchIn(t)
         if (CAPABILITY.containsMatchIn(t)) return if (specific) Kind.REQUEST else Kind.CAPABILITY
         val question = t.endsWith("؟") || t.endsWith("?") || INTERROGATIVE.containsMatchIn(t)
+        // «ما زال لا يعمل؟ أصلحه» / «المشكلة كذا. عدّل X»: جملة لاحقة بصيغة أمر تجعل الرسالة طلب تنفيذ لا سؤالاً.
+        if (question && laterImperative(text)) return Kind.REQUEST
         return if (question) Kind.QUESTION else Kind.REQUEST
     }
+
+    private val CLAUSE_SPLIT = Regex("[.،,؛;!؟?\\n]+")
+
+    /** هل في أي جملة بعد الأولى فعل أمر صريح (أصلح/عدّل/أنشئ/شغّل…)؟ */
+    internal fun laterImperative(text: String): Boolean =
+        text.split(CLAUSE_SPLIT).drop(1).any { clause ->
+            val n = TextNorm.forMatch(clause).trim()
+            // «أصلحه» «عدّلها»: نزيل ضمير المفعول من الفعل الأول قبل فحص صيغة الأمر.
+            n.isNotBlank() && (WriteIntent.startsImperative(n) || WriteIntent.startsImperative(PRONOUN_TAIL.replace(n, "\$1")))
+        }
+
+    private val PRONOUN_TAIL = Regex("^(?:و|ف)?(\\p{L}{3,}?)(?:ها|هم|ه)(?=\\s|$)")
 
     fun isCapabilityQuestion(text: String): Boolean = classify(text) == Kind.CAPABILITY
 }
