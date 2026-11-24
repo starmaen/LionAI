@@ -92,4 +92,9 @@ class ApprovalCardTest {
         assertFalse(ToolAgent.isCiPass(result))
     }
 
+    @Test fun apiErrorIsNotARealFailedBuild() {
+        assertFalse(ToolAgent.ciResultFailed(false, "❌ GitHub 401: bad credentials"))
+        assertTrue(ToolAgent.ciResultFailed(true, "❌ فشل البناء #1 (failure)"))
+    }
+
 }

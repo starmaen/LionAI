@@ -1,5 +1,6 @@
 package com.lion.ai
 
+import com.lion.ai.agent.buildWorkflows
 import com.lion.ai.agent.PhaseTracker
 import com.lion.ai.agent.PhaseTracker.Phase
 import org.junit.Assert.assertEquals
@@ -166,6 +167,12 @@ class PhaseTrackerTest {
         assertTrue(t.alreadyCloned("/workspace/repos/a"))
         assertTrue(!t.alreadyCloned("/workspace/repos/b"))
         assertTrue(!t.alreadyCloned(""))
+    }
+
+    @Test fun selectsBuildWorkflowInsteadOfCodeql() {
+        val workflows = listOf(1L to "CodeQL Security Analysis", 2L to "Build Lion AI APK")
+        assertEquals(listOf(2L to "Build Lion AI APK"), buildWorkflows(workflows))
+        assertEquals(2, buildWorkflows(workflows + (3L to "Build backend")).size)
     }
 
 }

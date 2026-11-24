@@ -314,7 +314,7 @@ object AiTools {
         // Developer execution loop
         Def("github_push_workspace", ToolGroup.GITHUB, """{"repo":"owner/name","path":"repos/owner/name","branch":"","message":"...","delete_missing":false,"dry_run":true,"confirm_large":false}""", "رفع مجلد المستودع (لا جذر مساحة العمل) دفعة واحدة عبر مقارنة blob. أكثر من 30 ملفاً جديداً يحتاج confirm_large=true. استعمل dry_run أولاً. اترك branch فارغاً فيُستخدم فرع العمل النشط تلقائياً", true),
         Def("github_get_run", ToolGroup.GITHUB, """{"repo":"owner/name","run_id":0,"branch":""}""", "حالة عملية بناء واحدة (اترك run_id=0 لأحدث عملية على الفرع أو المستودع)"),
-        Def("github_wait_run", ToolGroup.GITHUB, """{"repo":"owner/name","branch":"","run_id":0,"timeout_sec":420}""", "انتظار انتهاء أحدث بناء على فرع العمل النشط (اترك branch فارغاً) ثم إرجاع سجل الفشل تلقائياً"),
+        Def("github_wait_run", ToolGroup.GITHUB, """{"repo":"owner/name","branch":"","workflow_id":0,"run_id":0,"timeout_sec":420}""", "انتظار انتهاء أحدث بناء على فرع العمل النشط (اترك branch فارغاً) ثم إرجاع سجل الفشل تلقائياً"),
         Def("github_run_logs", ToolGroup.GITHUB, """{"repo":"owner/name","run_id":123,"max_chars":12000}""", "سجل وظائف عملية بناء كامل (للفشل والنجاح)"),
         Def("github_compare", ToolGroup.GITHUB, """{"repo":"owner/name","base":"main","head":"feature"}""", "مقارنة فرعين: commits والملفات والفروق"),
         Def("github_pr_files", ToolGroup.GITHUB, """{"repo":"owner/name","number":1}""", "ملفات PR وتغييراتها"),

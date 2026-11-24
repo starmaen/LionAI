@@ -10,6 +10,10 @@ package com.lion.ai.agent
  *  - [directive] «الخطوة التالية» الوحيدة التي يُبلَّغ بها المزود، فلا تصله توجيهات متضاربة.
  * صفّ خالص بلا اعتماد على أندرويد، فيُختبر بوحدة اختبار عادية.
  */
+/** بناء التطبيق أولاً عند وجود CodeQL أو فحوص مستقلة على الفرع نفسه. */
+internal fun buildWorkflows(workflows: List<Pair<Long, String>>): List<Pair<Long, String>> =
+    workflows.filter { Regex("(?i)\\bbuild\\b|بناء").containsMatchIn(it.second) }
+
 internal class PhaseTracker {
     enum class Phase(val label: String) {
         UNDERSTAND("فهم"), CLONED("استنساخ"), BRANCHED("فرع"), EDITING("تعديل"),

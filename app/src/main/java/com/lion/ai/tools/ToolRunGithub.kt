@@ -1,6 +1,7 @@
 package com.lion.ai.tools
 import com.lion.ai.agent.BranchFlow
 import com.lion.ai.agent.BuildDiagnose
+import com.lion.ai.agent.buildWorkflows
 import com.lion.ai.connectors.GitHubClient
 import com.lion.ai.core.ContentGuard
 import com.lion.ai.core.ContextBuilder
@@ -463,6 +464,12 @@ internal suspend fun AiTools.aiRunGithub(
                 val interval = int(args, "interval_sec", 10).coerceIn(5, 60)
                 val branch = args.optString("branch").ifBlank { BranchFlow.current(ctx.prefs, ctx, owner, repo) }
                 val requestedId = args.optLong("run_id", 0L)
+                val explicitWorkflow = args.optLong("workflow_id", 0L)
+                val candidates = if (requestedId <= 0 && explicitWorkflow <= 0) {
+                    buildWorkflows(runCatching { GitHubClient.listWorkflows(token, owner, repo) }.getOrDefault(emptyList()))
+                } else emptyList()
+                require(candidates.size <= 1) { "توجد عدة workflows للبناء؛ حدّد workflow_id أو run_id بدقة." }
+                val workflowId = explicitWorkflow.takeIf { it > 0 } ?: candidates.singleOrNull()?.first
                 val started = System.currentTimeMillis()
                 // الجولة 7: التطبيق يمرر زمن دفعه الفعلي (after_epoch) فلا يفوت البناء المرتبط بالدفع إن تأخر الانتظار.
                 val afterMs = if (args.has("after_epoch")) args.optLong("after_epoch", 0L) else started - 120_000
@@ -474,7 +481,7 @@ internal suspend fun AiTools.aiRunGithub(
                 if (run == null) {
                     while (run == null && System.currentTimeMillis() - started < 90_000) {
                         run = GitHubClient.listWorkflowRuns(
-                            token, owner, repo, perPage = 15, branch = branch
+                            token, owner, repo, perPage = 15, workflowId = workflowId, branch = branch
                         ).firstOrNull { isoEpoch(it.createdAt) >= afterMs }
                         if (run == null) kotlinx.coroutines.delay(5_000)
                     }
@@ -511,7 +518,7 @@ internal suspend fun AiTools.aiRunGithub(
                         }.onFailure { delivered = "\n⚠️ نجح البناء لكن تعذّر تنزيل المخرج تلقائياً (${it.message?.take(80)}). استخدم github_download_artifact id=${art.id}." }
                     }
                     return buildString {
-                        append("✅ نجح البناء #${current.number} خلال ${minutes} ثانية تقريباً.\n")
+                        append("✅ نجح workflow «${current.name}» #${current.number} خلال ${minutes} ثانية تقريباً.\n")
                         append("صفحة البناء: ").append(current.htmlUrl).append('\n')
                         append("🌿 الفرع: ").append(current.branch).append(" · الإصدار: ").append(current.headSha.take(7))
                         append(" · ").append(current.createdAt)

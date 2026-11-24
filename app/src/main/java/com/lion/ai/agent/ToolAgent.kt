@@ -188,6 +188,8 @@ object ToolAgent {
         return BUILD_FAIL.containsMatchIn(head) && !BUILD_PASS.containsMatchIn(head)
     }
 
+    internal fun ciResultFailed(ok: Boolean, output: String): Boolean = ok && buildFailed(output)
+
     /** «لم أجد عملية بناء» ليست فشل بناء: لا يُحظر الختام بفشل لم يحدث أصلاً (كان يوقف مهام ناجحة زائفاً). */
     internal fun noRunFound(output: String): Boolean = output.contains("لم أجد عملية بناء")
 
@@ -1812,8 +1814,9 @@ object ToolAgent {
                 val noRun = noRunFound(result.output)
                 val runTime = runCreatedAt(result.output)
                 val staleRun = runTime != null && pushedAtMs > 0 && runTime + 1_000L < pushedAtMs
-                val staleFailure = staleRun && buildFailed(result.output)
-                phases.onBuild(isCiPass(result.output), buildFailed(result.output), noRun, staleRun)
+                val failedRun = ciResultFailed(result.ok, result.output)
+                val staleFailure = staleRun && failedRun
+                phases.onBuild(result.ok && isCiPass(result.output), failedRun, noRun, staleRun)
                 if (staleFailure && failHint.isBlank()) failHint =
                     "ℹ️ عملية البناء الفاشلة أقدم من آخر دفعة لك (فرع معاد استخدامه يحمل فشلاً قديماً من جلسة سابقة) — " +
                     "لا تصلحها ولا تتحمل تبعاتها؛ أكمل مهمتك. وللتأكد من بنائك أنت: أنشئ PR بـ github_create_pr " +
