@@ -84,7 +84,7 @@ object TextEdit {
         var i = text.indexOf(part)
         while (i >= 0 && found.size < 6) {
             var lo = 0; var hi = lineStarts.size - 1
-            while (lo < hi) { val mid = (lo + hi + 1) / 2; if (lineStarts[mid] <= i) lo = mid else hi = mid - 1 }
+            while (lo < hi) { val mid = (lo + hi + 1) / 2; if (lineStarts[mid] <= i) { lo = mid } else { hi = mid - 1 } }
             found.add(lo)
             i = text.indexOf(part, i + part.length)
         }
