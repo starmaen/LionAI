@@ -196,6 +196,7 @@
  "slack_history",
  "slack_post",
  "storage_list",
+ "task_complete",
  "task_resolve_uncertain",
  "telegram_admin",
  "telegram_chat_info",

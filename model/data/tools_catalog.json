@@ -242,7 +242,7 @@
   "args": {
    "query": "repo:owner/name keyword"
   },
-  "description": "بحث داخل الكود",
+  "description": "بحث في كود مستودع على GitHub دون استنساخه (لمعرفة أين يوجد شيء)؛ ثم اقرأ الملف بنطاق أسطر عبر github_read_file",
   "write": false,
   "connector": null
  },
@@ -479,9 +479,15 @@
   "args": {
    "query": "TODO",
    "path": "",
+   "glob": "*.kt",
+   "regex": false,
+   "whole_word": false,
+   "case_sensitive": false,
+   "context": 0,
+   "files_only": false,
    "max_results": 50
   },
-  "description": "بحث نصي في مساحة العمل (اسم/مسار/محتوى)",
+  "description": "بحث في مساحة العمل (اسم/مسار/محتوى) مع تجاهل build/.git/node_modules. query نص حرفي، أو «A|B» لبدائل، أو regex=true لنمط (مثل (class|object)\\\\s+Name لإيجاد تعريف). glob يصفّي الملفات (*.kt,*.xml)، وcontext=2 يعرض أسطراً حول كل نتيجة، وfiles_only=true يعيد أسماء الملفات فقط. ابدأ به أو بـ repo_map لتحديد الملف والسطر، ثم اقرأ النطاق المطلوب فقط بـ file_read",
   "write": false,
   "connector": null
  },
@@ -636,7 +642,7 @@
    ],
    "max_chars": 6000
   },
-  "description": "قراءة عدة ملفات في طلب واحد",
+  "description": "قراءة عدة ملفات صغيرة معاً في طلب واحد (بدل استدعاءات متتالية). للملف الكبير استخدم file_read بنطاق أسطر",
   "write": false,
   "connector": null
  },
@@ -657,7 +663,7 @@
    "path": "src/Main.kt",
    "content": "..."
   },
-  "description": "إنشاء/تعديل ملف",
+  "description": "إنشاء ملف جديد أو استبدال محتواه كاملاً. لتعديل جزء من ملف موجود استخدم file_edit بدلاً منه",
   "write": true,
   "connector": null
  },
@@ -840,7 +846,7 @@
    "path": "src/Main.kt",
    "max_chars": 12000
   },
-  "description": "قراءة ملف من مساحة العمل (اسم متوافق مع OpenCode)",
+  "description": "مرادف لـ file_read لمن اعتاد هذا الاسم؛ للملفات الكبيرة استخدم file_read مع start_line/end_line",
   "write": false,
   "connector": null
  },
@@ -2057,7 +2063,7 @@
    "patch": "@@ -1,2 +1,2 @@\n ...",
    "backup": true
   },
-  "description": "تطبيق unified diff بدقة ورفض عدم التطابق",
+  "description": "تطبيق unified diff عند تغييرات متعددة المواضع من مصدر خارجي؛ لتعديل بسيط استخدم file_edit",
   "write": true,
   "connector": null
  },
@@ -2087,6 +2093,23 @@
   "group": "meta",
   "args": {},
   "description": "حالة مجموعات الأدوات والموصلات والصلاحيات",
+  "write": false,
+  "connector": null
+ },
+ {
+  "name": "task_complete",
+  "group": "meta",
+  "args": {
+   "summary": "ملخص بسطرين لما أُنجز",
+   "items": [
+    {
+     "text": "البند",
+     "status": "done|skipped|failed",
+     "evidence": "ملف/أداة/نتيجة تثبت التنفيذ"
+    }
+   ]
+  },
+  "description": "إنهاء مهمة تنفيذية: استدعِها مرة واحدة في الختام ببنود الطلب وحالة كل بند ودليله؛ لا تُعتبر المهمة منتهية قبلها",
   "write": false,
   "connector": null
  },
