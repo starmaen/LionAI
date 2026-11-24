@@ -128,12 +128,6 @@ internal object ContextBuilder {
         return if (out.length > SUMMARY_MAX_CHARS) out.takeLast(SUMMARY_MAX_CHARS) else out
     }
 
-    private fun firstSentence(text: String, max: Int): String {
-        val head = text.take(max)
-        val cut = head.indexOfAny(charArrayOf('.', '!', '؟', '?', '。', '\n'))
-        return if (cut in 20 until head.length) head.substring(0, cut + 1) else head
-    }
-
     /** مقتطف ذو معنى من نتيجة سابقة: يحافظ على جوهر الجواب (جملتيه الأوليين) بدل الجملة الأولى فقط. */
     private fun excerpt(text: String, max: Int): String {
         val head = text.take(max)
