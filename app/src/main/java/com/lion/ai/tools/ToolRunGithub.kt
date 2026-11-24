@@ -1,5 +1,7 @@
 package com.lion.ai.tools
 import com.lion.ai.agent.BranchFlow
+import com.lion.ai.agent.BuildDiagnose
+import com.lion.ai.agent.buildWorkflows
 import com.lion.ai.connectors.GitHubClient
 import com.lion.ai.core.ContentGuard
 import com.lion.ai.core.ContextBuilder
@@ -473,6 +475,12 @@ internal suspend fun AiTools.aiRunGithub(
                 val interval = int(args, "interval_sec", 10).coerceIn(5, 60)
                 val branch = args.optString("branch").ifBlank { BranchFlow.current(ctx.prefs, ctx, owner, repo) }
                 val requestedId = args.optLong("run_id", 0L)
+                val explicitWorkflow = args.optLong("workflow_id", 0L)
+                val candidates = if (requestedId <= 0 && explicitWorkflow <= 0) {
+                    buildWorkflows(runCatching { GitHubClient.listWorkflows(token, owner, repo) }.getOrDefault(emptyList()))
+                } else emptyList()
+                require(candidates.size <= 1) { "توجد عدة workflows للبناء؛ حدّد workflow_id أو run_id بدقة." }
+                val workflowId = explicitWorkflow.takeIf { it > 0 } ?: candidates.singleOrNull()?.first
                 val started = System.currentTimeMillis()
                 // الجولة 7: التطبيق يمرر زمن دفعه الفعلي (after_epoch) فلا يفوت البناء المرتبط بالدفع إن تأخر الانتظار.
                 val afterMs = if (args.has("after_epoch")) args.optLong("after_epoch", 0L) else started - 120_000
@@ -484,7 +492,7 @@ internal suspend fun AiTools.aiRunGithub(
                 if (run == null) {
                     while (run == null && System.currentTimeMillis() - started < 90_000) {
                         run = GitHubClient.listWorkflowRuns(
-                            token, owner, repo, perPage = 15, branch = branch
+                            token, owner, repo, perPage = 15, workflowId = workflowId, branch = branch
                         ).firstOrNull { isoEpoch(it.createdAt) >= afterMs }
                         if (run == null) kotlinx.coroutines.delay(5_000)
                     }
@@ -521,9 +529,10 @@ internal suspend fun AiTools.aiRunGithub(
                         }.onFailure { delivered = "\n⚠️ نجح البناء لكن تعذّر تنزيل المخرج تلقائياً (${it.message?.take(80)}). استخدم github_download_artifact id=${art.id}." }
                     }
                     return buildString {
-                        append("✅ نجح البناء #${current.number} خلال ${minutes} ثانية تقريباً.\n")
+                        append("✅ نجح workflow «${current.name}» #${current.number} خلال ${minutes} ثانية تقريباً.\n")
                         append("صفحة البناء: ").append(current.htmlUrl).append('\n')
                         append("🌿 الفرع: ").append(current.branch).append(" · الإصدار: ").append(current.headSha.take(7))
+                        append(" · ").append(current.createdAt)
                         append(delivered)
                         if (artifacts.isEmpty()) append("\nلم ينتج هذا البناء ملفات للتنزيل.")
                         append("\n\nقدّم للمستخدم الآن: ما نجح، رابط البناء أعلاه، وبطاقة التنزيل إن وُجدت. لا تلصق محتوى الملف.")
@@ -532,16 +541,20 @@ internal suspend fun AiTools.aiRunGithub(
                 val jobs = GitHubClient.listRunJobs(token, owner, repo, current.id)
                 val failed = jobs.filter { it.conclusion !in setOf("success", "skipped", "neutral", "") }
                 val logs = failed.take(3).joinToString("\n\n") { job ->
-                    val text = GitHubClient.failureDigest(token, owner, repo, job.id, 8_000, 12_000)
-                    "===== ${job.name} (${job.conclusion}) =====\n$text"
+                    val text = runCatching { GitHubClient.jobLogTail(token, owner, repo, job.id, 500_000) }
+                        .getOrElse { "تعذر جلب سجل المهمة: ${it.message.orEmpty().take(150)}" }
+                    val report = BuildDiagnose.analyze(text)
+                    val details = (report.errors + report.failedTests).take(15).joinToString("\n")
+                    "===== ${job.name} (${job.conclusion}) =====\n" +
+                        if (details.isNotBlank()) details else text.takeLast(8_000)
                 }
                 buildString {
-                    append("❌ فشل البناء #${current.number} (${current.conclusion}).\n")
+                    append("❌ فشل البناء #${current.number} (${current.conclusion}). run_id=${current.id}\n")
                     append("🔗 ").append(current.htmlUrl).append('\n')
                     append(runSummary(current)).append('\n')
                     append(failed.joinToString("\n") { "• ${it.name}: ${it.conclusion}" })
                     if (logs.isNotBlank()) append("\n\nسجل الفشل:\n").append(logs.take(16_000))
-                    append("\n\nاشرح للمستخدم بإيجاز: أين فشل البناء (الخطوة والملف والسطر) وما السبب، ثم أخبره أنك تصلحه الآن، أصلح السبب وأعد الرفع والبناء حتى ينجح. يمكنك أيضاً github_rerun أو github_job_log.")
+                    append("\n\nشخّص العملية نفسها بـ build_diagnose run_id=${current.id}، وأصلح السبب المثبت. إن غاب الدليل اذكر ذلك ولا تكرر المحاولات عشوائياً.")
                 }
             }
             "github_run_logs" -> {

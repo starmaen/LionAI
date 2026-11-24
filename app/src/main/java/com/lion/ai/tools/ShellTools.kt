@@ -298,14 +298,13 @@ object ShellTools {
 
     fun parseBuildErrors(raw: String): List<String> {
         val results = LinkedHashSet<String>()
-        Regex("""(?m)^e:\s+file://([^:]+):\s*\((\d+),\s*(\d+)\):\s*(.+)$""").findAll(raw).forEach {
-            results.add("${it.groupValues[1]}:${it.groupValues[2]} — ${it.groupValues[4].trim()}")
-        }
-        Regex("""(?m)^(.+?\.(?:kt|java|xml|gradle|kts)):(\d+):\s*(?:error:\s*)?(.+)$""").findAll(raw).forEach {
-            results.add("${it.groupValues[1]}:${it.groupValues[2]} — ${it.groupValues[3].trim()}")
-        }
-        Regex("""(?m)^(.+?\.(?:kt|java)):(\d+),\s*(\d+):\s*(.+)$""").findAll(raw).forEach {
-            results.add("${it.groupValues[1]}:${it.groupValues[2]} — ${it.groupValues[4].trim()}")
+        val kotlinLegacy = Regex("""^e:\s+file://([^:]+):\s*\((\d+),\s*\d+\):\s*(.+)$""")
+        val located = Regex("""^(?:e:\s*)?(?:file://)?(.+?\.(?:kt|java|xml|gradle|kts)):(\d+)(?:(?:[:,]\s*)\d+)?(?::|\s)\s*(?:error:\s*)?(.+)$""")
+        raw.lineSequence().forEach { line ->
+            val match = kotlinLegacy.find(line) ?: located.find(line)
+            if (match != null) {
+                results.add("${match.groupValues[1]}:${match.groupValues[2]} — ${match.groupValues[3].trim()}")
+            }
         }
         return results.toList()
     }

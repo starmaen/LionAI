@@ -86,4 +86,15 @@ class ApprovalCardTest {
         val branch = RiskPolicy.assess(ToolCall("github_delete_branch", org.json.JSONObject().put("branch", "dev")))!!
         assertFalse(RiskPolicy.requestNames(branch, "احذف المزودين المعطلين"))
     }
+    @Test fun failureHeaderWinsOverSuccessMessagesInLogs() {
+        val result = "❌ فشل البناء #10 (failure).\n• compile: success\n• detekt: failure"
+        assertTrue(ToolAgent.buildFailed(result))
+        assertFalse(ToolAgent.isCiPass(result))
+    }
+
+    @Test fun apiErrorIsNotARealFailedBuild() {
+        assertFalse(ToolAgent.ciResultFailed(false, "❌ GitHub 401: bad credentials"))
+        assertTrue(ToolAgent.ciResultFailed(true, "❌ فشل البناء #1 (failure)"))
+    }
+
 }

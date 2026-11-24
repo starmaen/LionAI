@@ -1,6 +1,7 @@
 package com.lion.ai.tools
 import com.lion.ai.agent.AgentSessions
 import com.lion.ai.agent.BuildDiagnose
+import com.lion.ai.agent.BranchFlow
 import com.lion.ai.connectors.GitHubClient
 import com.lion.ai.data.DependencyAudit
 import com.lion.ai.data.LibraryAudit
@@ -152,10 +153,11 @@ $code
                         val (owner, repo) = repoOf(ctx, args)
                         var runId = args.optLong("run_id", 0L)
                         if (runId <= 0L) {
-                            val runs = GitHubClient.listWorkflowRuns(token, owner, repo, 15)
-                            runId = runs.firstOrNull { it.conclusion == "failure" }?.id ?: runs.firstOrNull()?.id ?: 0L
+                            val branch = args.optString("branch").ifBlank { BranchFlow.current(ctx.prefs, ctx, owner, repo) }
+                            val runs = GitHubClient.listWorkflowRuns(token, owner, repo, 30, branch = branch)
+                            runId = runs.firstOrNull { it.conclusion == "failure" }?.id ?: 0L
                         }
-                        if (runId <= 0L) throw IllegalArgumentException("لا توجد عمليات بناء لهذا المستودع")
+                        if (runId <= 0L) throw IllegalArgumentException("لم أجد عملية فاشلة لهذا الفرع؛ حدّد branch أو run_id من صفحة البناء.")
                         val jobs = GitHubClient.listRunJobs(token, owner, repo, runId)
                         val failing = jobs.filter { it.conclusion == "failure" }.ifEmpty { jobs }
                         // الأخطاء في ذيل سجل Gradle: نقرأ آخر 500KB فقط ونكتفي بثلاث مهام فاشلة كي لا تنتهي المهلة.
