@@ -56,6 +56,27 @@ class StopAndRiskTest {
         assertNotNull(RiskPolicy.assess(call("file_write", """{"path":"keystore/release.jks","content":"x"}""")))
     }
 
+    @Test fun genericBranchDeleteCommandIsAuthorizedButMainIsProtected() {
+        val side = RiskPolicy.assess(call("github_delete_branch", """{"repo":"a/b","branch":"bench/smoke"}"""))!!
+        assertTrue(RiskPolicy.requestNames(side, "احذف الفروع الجانبية وابق main"))
+        assertFalse(RiskPolicy.requestNames(side, "حسّن الأداء"))
+        assertFalse(RiskPolicy.isProtected(side))
+        val main = RiskPolicy.assess(call("github_delete_branch", """{"repo":"a/b","branch":"main"}"""))!!
+        assertTrue(RiskPolicy.isProtected(main))
+        assertFalse(RiskPolicy.requestNames(main, "احذف الفروع الجانبية وابق main"))
+    }
+
+    @Test fun branchRiskKeyIsStableAndApprovalCoversWholeBatch() {
+        val k1 = RiskPolicy.assess(call("github_delete_branch", """{"repo":"a/b","branch":"x"}"""))!!.key
+        val k2 = RiskPolicy.assess(call("github_delete_branch", """{"branch":"x","repo":"a/b","force":true}"""))!!.key
+        assertEquals(k1, k2)
+        val m = TaskContinuity()
+        m.begin("نظّف المشروع", false)
+        m.pendingRisk.add(k1)
+        m.begin("موافق", true, answering = true)
+        assertTrue("cat:github_delete_branch" in m.riskApproved)
+    }
+
     @Test fun ordinaryWorkIsNotBlocked() {
         assertNull(RiskPolicy.assess(call("file_write", """{"path":"app/src/Main.kt","content":"x"}""")))
         assertNull(RiskPolicy.assess(call("shell_exec", """{"command":"git status"}""")))
