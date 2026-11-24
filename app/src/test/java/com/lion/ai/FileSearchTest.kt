@@ -41,8 +41,10 @@ class FileSearchTest {
 
     @Test fun wholeWordAvoidsPartialMatches() {
         val root = tree()
-        assertEquals(0, run(root, "Main", FileSearch.Options(wholeWord = true, glob = "*.kt")).matches)
-        assertTrue(run(root, "Main", FileSearch.Options(glob = "*.kt")).matches > 0)
+        // «Agent» جزء من MainAgent فقط (لا في اسم أي ملف): كلمة كاملة لا تطابقه، والبحث العادي يطابقه.
+        assertEquals(0, run(root, "Agent", FileSearch.Options(wholeWord = true, glob = "*.kt")).matches)
+        assertTrue(run(root, "Agent", FileSearch.Options(glob = "*.kt")).matches > 0)
+        assertTrue(run(root, "MainAgent", FileSearch.Options(wholeWord = true, glob = "*.kt")).matches > 0)
     }
 
     @Test fun contextLinesAreMarkedAndLimitIsReported() {
