@@ -1323,6 +1323,16 @@ object ToolAgent {
                     false, "لم يُنفَّذ أي تعديل"
                 ).copy(stalled = true))
             }
+            // خطوة مطلوبة صراحةً لم تُنفَّذ (فتح PR / دمجه بعد نجاح البناء): لا يُقبل الختام قبلها.
+            if (System.currentTimeMillis() + 45_000L < deadline) {
+                phases.requiredStep(userRequest, used)?.let { step ->
+                    session?.recordNote("خطوة مطلوبة لم تُنفَّذ؛ دُفع المزود إليها")
+                    historyBuffer.add(ChatTurn("user", current))
+                    historyBuffer.add(ChatTurn("assistant", reply))
+                    current = step
+                    return Turn.Next(current)
+                }
+            }
             // خطوة مطلوبة صراحةً لم تُنفَّذ (حذف الفرع التجريبي الذي أُنشئ): لا يُقبل الختام قبلها.
             if (endNudges < 2 && "github_create_branch" in used &&
                 "github_delete_branch" !in used && "github_delete_branches" !in used &&
@@ -1692,7 +1702,7 @@ object ToolAgent {
                             "(file_read/github_read_file) ثم أعد تنفيذ التعديل بناءً على ما قرأته."
                     },
                     receipt.optString("state") == "done")
-                cached != null -> ToolResult(call.name, "نتيجة قراءة محفوظة لهذه المهمة (refresh=true لإعادة التحقق):\n" + cached, true)
+                cached != null -> ToolResult(call.name, "نتيجة قراءة محفوظة لهذه المهمة (refresh=true لإعادة التحقق):\n" + cached + phases.repeatHint(fingerprint), true)
                 mutating -> {
                     check(memory.beginMutation(fingerprint)) { "بلغ سجل العمليات حدّه؛ توقف آمن دون تنفيذ إضافي" }
                     memory.checkpoint(historyBuffer, current)
