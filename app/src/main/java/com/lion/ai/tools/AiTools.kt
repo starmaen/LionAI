@@ -189,8 +189,7 @@ object AiTools {
 
         // Files
         Def("file_list", ToolGroup.FILES, """{"path":""}""", "عرض ملفات مساحة العمل"),
-        Def("file_search", ToolGroup.FILES, """{"query":"TODO","path":"","max_results":50}""", "بحث نصي في مساحة العمل (اسم/مسار/محتوى). ابدأ به أو بـ repo_map لتحديد الملف والسطر، ثم اقرأ النطاق المطلوب فقط بـ file_read"),
-        Def("file_read", ToolGroup.FILES, """{"path":"src/Main.kt","start_line":1,"end_line":120}""", "قراءة ملف من مساحة العمل؛ الملف الكبير يُعرض على صفحات: التذييل يخبرك بآخر سطر عُرض فتابع بـ start_line التالي؛ max_chars لصفحة أكبر (حتى 60000)"),
+        Def("file_search", ToolGroup.FILES, """{"query":"TODO","path":"","glob":"*.kt","regex":false,"whole_word":false,"case_sensitive":false,"context":0,"files_only":false,"max_results":50}""", "بحث في مساحة العمل (اسم/مسار/محتوى) مع تجاهل build/.git/node_modules. query نص حرفي، أو «A|B» لبدائل، أو regex=true لنمط (مثل (class|object)\\s+Name لإيجاد تعريف). glob يصفّي الملفات (*.kt,*.xml)، وcontext=2 يعرض أسطراً حول كل نتيجة، وfiles_only=true يعيد أسماء الملفات فقط. ابدأ به أو بـ repo_map لتحديد الملف والسطر، ثم اقرأ النطاق المطلوب فقط بـ file_read"),        Def("file_read", ToolGroup.FILES, """{"path":"src/Main.kt","start_line":1,"end_line":120}""", "قراءة ملف من مساحة العمل؛ الملف الكبير يُعرض على صفحات: التذييل يخبرك بآخر سطر عُرض فتابع بـ start_line التالي؛ max_chars لصفحة أكبر (حتى 60000)"),
         Def("repo_map", ToolGroup.FILES, """{"path":"","max_files":200,"max_chars":12000}""", "خريطة المشروع: الملفات مع تواقيع الأصناف والدوال فقط بلا أجسام؛ ابدأ بها ثم اقرأ نطاق أسطر محدداً"),
         Def("boot_info", ToolGroup.FILES, """{"path":"uploads/boot.img"}""", "تحليل ترويسة boot/recovery.img (إصدار، أحجام، cmdline)"),
         Def("boot_unpack", ToolGroup.FILES, """{"path":"uploads/boot.img","out_dir":"boot_unpacked"}""", "فك boot/recovery.img: kernel وramdisk (إلى مجلد) وdtb وheader.json", true),
