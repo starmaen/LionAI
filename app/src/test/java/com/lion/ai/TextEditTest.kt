@@ -54,4 +54,20 @@ class TextEditTest {
         val expected = "class Demo {\n    val sum = a + b + 1\n    if (sum > 0) {\n        return sum\n    }\n}\n"
         assertEquals(expected, r.text)
     }
+
+    @Test fun tinyOldWithManyMatchesIsRejectedEvenWithReplaceAll() {
+        val text = (1..20).joinToString("\n") { "f($it)" }
+        try { TextEdit.replace(text, ")", "}", all = true); fail() } catch (e: IllegalArgumentException) {
+            assertTrue(e.message!!.contains("قصير جداً"))
+            assertTrue(e.message!!.contains("1: f(1)"))
+        }
+    }
+
+    @Test fun ambiguousErrorListsLineNumbers() {
+        val text = "a\nb\na\nb\n"
+        try { TextEdit.replace(text, "a", "c"); fail() } catch (e: IllegalArgumentException) {
+            assertTrue(e.message!!.contains("1: a"))
+            assertTrue(e.message!!.contains("3: a"))
+        }
+    }
 }

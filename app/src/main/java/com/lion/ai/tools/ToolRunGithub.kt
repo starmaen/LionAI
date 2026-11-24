@@ -274,6 +274,17 @@ internal suspend fun AiTools.aiRunGithub(
                     obj.keys().asSequence().associateWith { obj.optString(it) }
                 }.orEmpty()
                 val wf = args.opt("workflow_id")?.toString()?.trim().orEmpty()
+                // رقم مخترَع يعطي 404 مبهماً: نتحقق منه مقابل workflows الحقيقية ونعرضها.
+                wf.toLongOrNull()?.let { id ->
+                    val known = runCatching { GitHubClient.listWorkflows(token, owner, repo) }.getOrNull()
+                    if (known != null && known.none { it.first == id }) {
+                        throw IllegalArgumentException(
+                            "workflow_id=$id غير موجود في $owner/$repo. المتاح: " +
+                                known.joinToString("، ") { "${it.first} (${it.second})" } +
+                                ". أو استخدم اسم الملف مثل build.yml."
+                        )
+                    }
+                }
                 GitHubClient.dispatchWorkflow(
                     token, owner, repo, wf,
                     args.optString("ref"), inputs
