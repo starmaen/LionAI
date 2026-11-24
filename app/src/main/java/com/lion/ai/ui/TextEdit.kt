@@ -78,7 +78,12 @@ object TextEdit {
         val lineStarts = ArrayList<Int>()
         var pos = 0
         lineStarts.add(0)
-        while (true) { val nl = text.indexOf('\n', pos); if (nl < 0) break; pos = nl + 1; lineStarts.add(pos) }
+        while (true) {
+            val nl = text.indexOf('\n', pos)
+            if (nl < 0) break
+            pos = nl + 1
+            lineStarts.add(pos)
+        }
         val lines = text.split("\n")
         val found = LinkedHashSet<Int>()
         var i = text.indexOf(part)
