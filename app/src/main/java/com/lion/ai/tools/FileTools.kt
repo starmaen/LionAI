@@ -139,7 +139,7 @@ object FileTools {
         if (!root.isDirectory) return emptyList()
         return root.walkTopDown()
             .onEnter { !it.name.startsWith(".lion-") }
-            .filter { it.isFile }
+            .filter { it.isFile && !it.name.startsWith(".lion-") }
             .take(maxFiles.coerceIn(1, 5000))
             .map { Entry(relative(context, it), it.length(), false) }
             .toList()

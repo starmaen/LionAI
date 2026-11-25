@@ -60,7 +60,8 @@ internal object RiskPolicy {
         val finalLabel = label ?: "تعديل مسار حساس (توقيع/أسرار): $path"
         val tg = if (label == null) listOf(path) else targets
         // مفتاح ثابت للفرع (المستودع@الفرع): لا يتغيّر مع ترتيب معاملات النموذج فلا تتكرر البطاقة لنفس العملية.
-        val keyTail = if (call.name == "github_delete_branch") s("repo") + "@" + s("branch") else a.toString().hashCode().toString(16)
+        val keyTail = if (call.name == "github_delete_branch") s("repo") + "@" + s("branch")
+        else (finalLabel + "|" + tg.joinToString("|")).replace(Regex("\\s+"), " ").trim().lowercase().hashCode().toString(16)
         return Risk(call.name + "|" + keyTail, finalLabel, tg.filter { it.isNotBlank() })
     }
 

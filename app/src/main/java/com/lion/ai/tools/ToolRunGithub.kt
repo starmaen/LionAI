@@ -311,6 +311,16 @@ internal suspend fun AiTools.aiRunGithub(
             }
             "github_clone" -> {
                 val (owner, repo) = repoOf(ctx, args)
+                // نسخة مستنسخة سابقاً في المجلد نفسه: لا نعيد الاستنساخ (ينقل المجلد وفيه تعديلات غير مدفوعة إلى النسخ
+                // الاحتياطية ويكرّر العمل). إعادة النسخ صراحةً بـ refresh=true فقط، وبعد الدمج تُسقَط البصمة تلقائياً.
+                val existingTarget = args.optString("target").ifBlank { "repos/$owner/$repo" }
+                val existingDir = resolveWorkspace(ctx, existingTarget)
+                val marker = if (!args.optBoolean("refresh", false)) CloneMarker.read(existingDir) else null
+                if (marker != null && marker.optString("repo").equals("$owner/$repo", ignoreCase = true)) {
+                    return "✅ $owner/$repo مستنسخ مسبقاً في $existingTarget (الفرع ${marker.optString("ref").ifBlank { "الافتراضي" }}). " +
+                        "لم أعد الاستنساخ كي لا أمسّ ما عُدّل فيه؛ تابع العمل داخل المجلد نفسه. " +
+                        "نسخة جديدة نظيفة فقط عند الحاجة: github_clone مع refresh=true."
+                }
                 val zip = File(File(FileTools.root(ctx.context), "downloads"), "$repo.zip")
                 val file = GitHubClient.downloadRepoZip(token, owner, repo, args.optString("ref"), zip)
                 val target = args.optString("target").ifBlank { "repos/$owner/$repo" }
@@ -339,6 +349,7 @@ internal suspend fun AiTools.aiRunGithub(
                     args.optBoolean("overwrite", true),
                     stripRoot = true
                 )
+                CloneMarker.write(resolveWorkspace(ctx, target), "$owner/$repo", args.optString("ref"))
                 "✅ نُسخ $owner/$repo إلى $target ($count ملفاً)$cleanNote"
             }
             "github_commit_files" -> {

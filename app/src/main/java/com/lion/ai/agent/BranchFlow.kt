@@ -56,12 +56,20 @@ internal object BranchFlow {
         }
         val k = key(ctx, owner, repo)
         var branch = prefs.getString("wb_$k", "").orEmpty()
-        if (branch.isNotBlank()) return Prep(branch, "")
+        var staleNote = ""
+        if (branch.isNotBlank()) {
+            // فرع العمل المحفوظ قد يكون حُذف (دمج + حذف تلقائي من GitHub أو حذف يدوي): الكتابة عليه كانت تفشل بـ 404
+            // فيدور الوكيل. عند الشك في الشبكة نفترض أنه موجود (فشل مفتوح) ونكمل بلا إنشاء فروع زائدة.
+            val alive = runCatching { GitHubClient.branchExists(token, owner, repo, branch) }.getOrDefault(true)
+            if (alive) return Prep(branch, "")
+            prefs.edit().remove("wb_$k").remove("wbpr_$k").remove("wbpush_$k").apply()
+            staleNote = "ℹ️ فرع العمل السابق «$branch» لم يعد موجوداً في GitHub (دُمج أو حُذف). "
+        }
         branch = workName(ctx)
         return try {
             GitHubClient.createBranch(token, owner, repo, branch, default)
             prefs.edit().putString("wb_$k", branch).remove("wbpr_$k").apply()
-            Prep(branch, "ℹ️ لم يُدفع إلى $default: أُنشئ فرع العمل «$branch» وسيُفتح PR تلقائياً.")
+            Prep(branch, staleNote + "ℹ️ لم يُدفع إلى $default: أُنشئ فرع العمل «$branch» وسيُفتح PR تلقائياً.")
         } catch (e: GitHubException) {
             // حالة شائعة جداً: 422 «Reference already exists» لأن اسم الفرع يتكرر (نفس الدقيقة)
             // أو فرع سابق باسم مطابق. نستخدم الفرع القائم بدل الفشل.
@@ -148,5 +156,7 @@ internal object BranchFlow {
     fun afterMerge(ctx: ToolContext, owner: String, repo: String) {
         val k = key(ctx, owner, repo)
         ctx.prefs.edit().remove("wb_$k").remove("wbpr_$k").remove("wbpush_$k").apply()
+        // النسخة المحلية صارت قديمة بعد الدمج: تُسقَط بصمتها ليبدأ العمل التالي من استنساخ نظيف للفرع الافتراضي المحدّث.
+        runCatching { com.lion.ai.tools.CloneMarker.invalidate(com.lion.ai.tools.FileTools.root(ctx.context), "$owner/$repo") }
     }
 }
