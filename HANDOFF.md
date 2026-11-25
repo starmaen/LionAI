@@ -2,6 +2,12 @@
 
 آخر تحديث: 2026-11-23 · راجع `git log --oneline -5` لمعرفة أحدث commit.
 
+## جولة 2026-11-25: مراجعة شاملة للوكيل + 4 إصلاحات مُثبَتة (دفعة واحدة)
+التفاصيل والأسباب الجذرية والمواضع التي لم تُعالَج عمداً: `docs/AGENT_REVIEW_2026-11-25.md`.
+(1) `AgentInterrupt.DENY_ACTION` لم يعد يطابق «لا مسار/لا دفع/لا تحدث». (2) بصمة استنساخ على القرص `.lion-clone.json`
+(`tools/CloneMarker.kt`) تمنع تكرار الاستنساخ وضياع العمل غير المدفوع. (3) `BranchFlow.prepare` يتحقق من وجود فرع
+العمل المحفوظ. (4) مفتاح بطاقة الإذن ثابت الدلالة. اختبارات: `AgentReviewFixesTest`.
+
 ## جولة 2026-11-23 (4): إصلاح بناء CI لجولة (3)
 **الطلب:** «فشل البناء» — CI (Build #690 + CodeQL #187) فشلا في PR #111 بسبب
 `Unresolved reference 'JSONObject'/'optString'/'optBoolean'` في `tools/ToolRunCode.kt`.

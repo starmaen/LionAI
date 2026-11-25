@@ -1710,7 +1710,16 @@ object ToolAgent {
             if (readOnly || !prefs.getBoolean("require_clone", true)) return false
             if (call.name !in LOCAL_FILE_MUTATIONS && call.name != "github_push_workspace") return false
             if (!path.replace('\\', '/').startsWith("repos/")) return false
-            return !phases.cloned
+            if (phases.cloned) return false
+            // الحقيقة على القرص: مجلد مستنسخ في جولة سابقة (بصمة .lion-clone.json) لا يُعاد استنساخه عند كل رسالة جديدة،
+            // فإعادة الاستنساخ كانت تنقل العمل غير المدفوع إلى النسخ الاحتياطية وتكرر الدورة.
+            val onDisk = runCatching {
+                com.lion.ai.tools.CloneMarker.insideClone(
+                    FileTools.root(toolContext.context), FileTools.file(toolContext.context, path)
+                )
+            }.getOrDefault(false)
+            if (onDisk) phases.onTool("github_clone", true)
+            return !onDisk
         }
 
         private fun cloneTargetPath(call: ToolCall): String {
