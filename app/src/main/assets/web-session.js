@@ -237,6 +237,77 @@
   function modalAuthButton(b) {
     return !!b && inModal(b) && AUTH_LIKE.test(nameKey(b) + ' ' + labelOf(b));
   }
+  // LION-BRIDGE-2: صفحات كثيرة (AIFreeForever وأمثالها) تجعل زر الإرسال أيقونة سهم بلا نص ولا aria-label ولا
+  // اسم صنف يدل عليه، بجوار أزرار مرفق/ميكروفون/نموذج. نختار أيمن زر أيقوني ظاهر ومفعّل في محيط المحرر
+  // بعد استبعاد ما يدل اسمه على غير الإرسال.
+  const NOT_ICON_SEND = /mic|voice|record|speech|dictat|attach|upload|plus|add|file|clip|image|emoji|skill|menu|more|setting|theme|copy|share|model|stop|cancel|regenerat/i;
+  function pickIconSend(cands) {
+    const icons = cands.filter(function (b) {
+      try {
+        if (!b.querySelector || !b.querySelector('svg, img, i, [class*="icon"]')) return false;
+        if (((b.innerText || b.textContent || '') + '').trim().length > 0) return false;
+        if (NOT_ICON_SEND.test(nameKey(b) + ' ' + labelOf(b))) return false;
+        return smallControl(b);
+      } catch (e) { return false; }
+    });
+    if (!icons.length) return null;
+    let best = icons[0], br = rectOf(best);
+    for (let i = 1; i < icons.length; i++) {
+      const r = rectOf(icons[i]);
+      if (r.x > br.x + 4 || (Math.abs(r.x - br.x) <= 4 && r.y > br.y)) { best = icons[i]; br = r; }
+    }
+    return best;
+  }
+  /** حماية Cloudflare أو طلب رمز تحقق بالبريد: ليست «لا يوجد حقل» عادياً، والمستخدم يحتاج أن يعرف السبب. */
+  function challengeKind() {
+    try {
+      const title = (document.title || '').toLowerCase();
+      if (/just a moment|attention required|verify you are human|checking your browser|لحظة/.test(title)) return 'challenge';
+      if (nodes('iframe[src*="challenges.cloudflare.com"], #challenge-form, .cf-turnstile, #cf-challenge-running').some(visible)) return 'challenge';
+      const body = ((document.body && document.body.innerText) || '').slice(0, 6000);
+      if (/(enter|type).{0,30}(one[- ]time|verification|6[- ]digit)?\s*code|verification code|verify your email|رمز التحقق/i.test(body) &&
+          nodes('input[autocomplete="one-time-code"], input[inputmode="numeric"], input[name*="code" i]').some(visible)) return 'email-code';
+    } catch (e) {}
+    return '';
+  }
+  /** الصفحة فُتحت على وضع آخر (نص/صور/ويب): نضغط تبويب «Chat» مرة أو مرتين فقط إن لم يظهر حقل الدردشة. */
+  function ensureChatMode() {
+    try {
+      if ((window.__lionModeClicks || 0) >= 2) return false;
+      const cand = nodes('button, [role="tab"], [role="button"], a, label').find(function (n) {
+        if (!visible(n) || isDisabled(n) || inModal(n)) return false;
+        const t = ((n.innerText || n.textContent || n.getAttribute('aria-label') || '') + '').trim();
+        return /^(chat|chatbot|دردشة|محادثة)$/i.test(t);
+      });
+      if (!cand) return false;
+      window.__lionModeClicks = (window.__lionModeClicks || 0) + 1;
+      cand.click();
+      return true;
+    } catch (e) { return false; }
+  }
+  // حالة الطلب تُحفظ في sessionStorage: إن نقلت الصفحة المستخدم من الواجهة الأولى إلى صفحة المحادثة بتحميل
+  // كامل، يكمل الجسر انتظار الرد بدل الفشل بـ«فُقد سياق الطلب».
+  const REQ_KEY = '__lion_req';
+  function persistState(st) {
+    try {
+      if (!st || st.token !== token) return;
+      sessionStorage.setItem(REQ_KEY, JSON.stringify({token: st.token, clicked: !!st.clicked, sent: !!st.sent,
+        clickedAt: st.clickedAt || 0, sawStop: !!st.sawStop, tapped: !!st.tapped, fromEnter: !!st.fromEnter,
+        clicks: st.clicks || 0, baselineText: (st.baselineText || []).slice(-40).map(function (t) { return String(t).slice(0, 4000); })}));
+    } catch (e) {}
+  }
+  function clearPersisted() { try { sessionStorage.removeItem(REQ_KEY); } catch (e) {} }
+  function restoreState() {
+    try {
+      const raw = sessionStorage.getItem(REQ_KEY);
+      if (!raw) return null;
+      const s = JSON.parse(raw);
+      if (!s || s.token !== token || !s.clicked) return null;
+      return {token: token, baseline: [], baselineText: s.baselineText || [], sent: !!s.sent, clicked: true,
+        clickedAt: s.clickedAt || Date.now(), sawStop: !!s.sawStop, last: '', changed: Date.now(), clicks: s.clicks || 1,
+        before: '', tapped: !!s.tapped, fromEnter: !!s.fromEnter, baselineErr: [], restored: true};
+    } catch (e) { return null; }
+  }
   function findSend() {
     const raw = pickUsable(C.send);
     const explicit = modalAuthButton(raw) ? null : raw;
@@ -268,6 +339,8 @@
         const sendish = cands.find(function (b) { return partial.test(labelOf(b)); });
         if (sendish) return sendish;
         if (cands.length === 1) return cands[0];
+        const iconSend = pickIconSend(cands);
+        if (iconSend) return iconSend;
       }
     }
     // لا شيء في محيط المحرر: أي زر إرسال صغير مسمّى في الصفحة، الأقرب إلى حقل الكتابة أولاً.
@@ -570,7 +643,7 @@
           clicked = true;
         } catch (e) { try { stopBtn.click(); clicked = true; } catch (e2) {} }
       }
-      delete window.__lionSessionRequest;
+      delete window.__lionSessionRequest; clearPersisted();
       return result('halted', {clicked: clicked});
     }
     if (action === 'mirror_tick') {
@@ -599,10 +672,16 @@
       return !!find('input[type="password"]');
     }
     const input = findInput();
+    function needsInput() {
+      const why = challengeKind();
+      if (!why && !input && ensureChatMode()) return result('loading', {diag: 'chat-mode'});
+      return result('needs_input', {diag: why || (looksLikeLogin() ? 'login' : 'no-input')});
+    }
     if (action === 'probe') {
       if (find(C.stop)) return result('site_busy');
-      if (looksLikeLogin()) return result('needs_input');
-      if (!input) return result('needs_input');
+      if (!input && challengeKind()) return needsInput();
+      if (looksLikeLogin()) return needsInput();
+      if (!input) return needsInput();
             if (input.disabled || input.readOnly || input.getAttribute('aria-disabled') === 'true') return result('input_disabled');
       return result('ready', {turns: answers().length});
     }
@@ -649,8 +728,8 @@
     }
     let state = window.__lionSessionRequest;
     if (action === 'prepare') {
-      if (looksLikeLogin()) return result('needs_input');
-      if (!input) return result('needs_input');
+      if (looksLikeLogin()) return needsInput();
+      if (!input) return needsInput();
       if (state && state.token === token) return result(state.sent ? 'sent' : state.clicked ? 'clicked' : 'prepared');
       if (find(C.stop)) return result('site_busy');
       // A hidden document cannot focus or register edits (just re-attached WebView): let the host wake it and retry.
@@ -664,6 +743,7 @@
         last: '', changed: Date.now(), clicks: 0, before: pageText(input), tapped: false,
         baselineErr: C.error ? nodes(C.error).slice() : []};
       window.__lionSessionRequest = state;
+      persistState(state);
       if (!sameText(current, wanted)) {
         writeInput(input, prompt);
         if (!sameText(inputText(input), wanted)) {
@@ -681,10 +761,14 @@
       if (!interactive) { try { input.blur(); } catch (e) {} }
       return result('prepared', rectOf(input));
     }
-    if (!state || state.token !== token) return result('lost');
+    if (!state || state.token !== token) {
+      const saved = restoreState();
+      if (!saved) return result('lost');
+      state = window.__lionSessionRequest = saved;
+    }
     if (action === 'cancel') {
       // No automatic clicks on cancellation: stop locally, don't risk another send.
-      delete window.__lionSessionRequest;
+      delete window.__lionSessionRequest; clearPersisted();
       return result('cancelled');
     }
     if (action === 'locate') {
@@ -697,6 +781,7 @@
       const tap = rectOf(button);
       if (!(tap.w > 0 && tap.h > 0)) return result('needs_send');
       state.clicked = true; state.clickedAt = Date.now(); state.clicks++; state.tap = tap; state.tapped = true;
+      persistState(state);
       return result('located', tap);
     }
     if (action === 'enter') {
@@ -705,6 +790,7 @@
       if (find(C.stop)) return result('site_busy');
       if (!input || !sameText(inputText(input), expectedText())) return result(input && inputText(input) ? 'draft_changed' : 'input_rejected');
       state.clicked = true; state.clickedAt = Date.now(); state.clicks++; state.fromEnter = true;
+      persistState(state);
       pressEnter(input);
       return result('entered');
     }
@@ -716,6 +802,7 @@
       const button = findSend();
       if (!button || button.disabled || button.getAttribute('aria-disabled') === 'true') return result('needs_send');
       state.clicked = true; state.clickedAt = Date.now(); state.clicks++;
+      persistState(state);
       button.click(); // Click is not delivery acknowledgement. Never click this token twice.
       return result('clicked');
     }
@@ -746,7 +833,7 @@
         // started, or our prompt posted in the page after the composer cleared.
         // Leftover page chrome matching the prompt is not acknowledgement.
         if ((isNew && value) || explicitStop || postedInPage(input)) {
-          state.sent = true;
+          state.sent = true; persistState(state);
         } else {
           // النقر الأصلي لم يُرسل (الحقل ما زال يحمل نصنا حرفياً = لم يُسلَّم شيء بعد): جرّب بدائل
           // آمنة بالترتيب، واحدة كل ~4 ثوانٍ: نقر JS على زر الإرسال (يدعم إرسال/Send/Submit بأي لغة)، ثم Enter.
