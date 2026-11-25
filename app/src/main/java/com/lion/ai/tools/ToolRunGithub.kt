@@ -500,14 +500,27 @@ internal suspend fun AiTools.aiRunGithub(
                 } else {
                     null
                 }
+                // LION-WAITFIX-758: الفلترة الزمنية الصمّاء كانت سبب «فشل متابعة عمل الوكيل للبناء»:
+                // after_epoch من ساعة الجهاز يقارن createdAt من ساعة خادم GitHub — أي انحراف للأمام
+                // يجعل أحدث عملية (بناء دفعّنا فعلاً) «أقدم من النافذة»، فظنّ الوكيل أنه لا بناء
+                // وتوقف أو أعاد الدفع. selectBuildRun أدناه تلحق بأحدث عملية نشطة أو حديثة بدل الفشل.
+                var attachedByFallback = false
                 if (run == null) {
                     while (run == null && System.currentTimeMillis() - started < 90_000) {
-                        run = GitHubClient.listWorkflowRuns(
-                            token, owner, repo, perPage = 15, workflowId = workflowId, branch = branch
-                        ).firstOrNull { isoEpoch(it.createdAt) >= afterMs }
+                        val picked = selectBuildRun(
+                            GitHubClient.listWorkflowRuns(
+                                token, owner, repo, perPage = 15, workflowId = workflowId, branch = branch
+                            ),
+                            afterMs,
+                            System.currentTimeMillis()
+                        )
+                        run = picked?.first
+                        attachedByFallback = picked?.second == true
                         if (run == null) kotlinx.coroutines.delay(5_000)
                     }
                 }
+                val waitNote = if (attachedByFallback) "\nℹ️ لم تطابق الفلترة الزمنية أي عملية (انحراف ساعة الجهاز عن خادم GitHub غالباً)، " +
+                    "فقُرنا بأحدث عملية على الفرع — تأكد أنها مرتبطة بدفعّك الأخير قبل إعلان النتيجة.\n" else ""
                 val target = run ?: throw IllegalStateException(
                     "لم أجد عملية بناء حديثة على الفرع ${branch.ifBlank { "الافتراضي" }} بعد الدفع. " +
                         "تذكّر: ملفات build.yml عادة تشغّل البناء على الفرع الأساسي وطلبات السحب فقط، " +
@@ -522,7 +535,7 @@ internal suspend fun AiTools.aiRunGithub(
                     current = GitHubClient.getWorkflowRun(token, owner, repo, current.id)
                 }
                 if (current.status != "completed") {
-                    return "⏳ البناء #${current.number} ما زال ${current.status}.\n${runSummary(current)}"
+                    return "⏳ البناء #${current.number} ما زال ${current.status}.\n${runSummary(current)}" + waitNote
                 }
                 val artifacts = runCatching {
                     GitHubClient.listArtifacts(token, owner, repo, current.id)
@@ -542,6 +555,7 @@ internal suspend fun AiTools.aiRunGithub(
                     return buildString {
                         append("✅ نجح workflow «${current.name}» #${current.number} خلال ${minutes} ثانية تقريباً.\n")
                         append("صفحة البناء: ").append(current.htmlUrl).append('\n')
+                        if (attachedByFallback) append(waitNote)
                         append("🌿 الفرع: ").append(current.branch).append(" · الإصدار: ").append(current.headSha.take(7))
                         append(" · ").append(current.createdAt)
                         append(delivered)
@@ -562,6 +576,7 @@ internal suspend fun AiTools.aiRunGithub(
                 buildString {
                     append("❌ فشل البناء #${current.number} (${current.conclusion}). run_id=${current.id}\n")
                     append("🔗 ").append(current.htmlUrl).append('\n')
+                    if (attachedByFallback) append(waitNote)
                     append(runSummary(current)).append('\n')
                     append(failed.joinToString("\n") { "• ${it.name}: ${it.conclusion}" })
                     if (logs.isNotBlank()) append("\n\nسجل الفشل:\n").append(logs.take(16_000))
