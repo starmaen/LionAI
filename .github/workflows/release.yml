@@ -44,11 +44,22 @@ jobs:
     - name: Grant execute permission for gradlew
       run: chmod +x gradlew
 
+    - name: Fetch proot (Linux environment runtime, checksum-verified)
+      run: bash scripts/fetch-proot.sh
+
     - name: Run unit tests
       run: ./gradlew testDebugUnitTest --stacktrace
 
     - name: Build signed release APK
       run: ./gradlew assembleRelease --stacktrace
+
+    - name: Verify proot libs are inside the APK
+      run: |
+        APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+        for f in libproot.so libproot-loader.so libtalloc.so libandroid-shmem.so; do
+          unzip -l "$APK" | grep -q "lib/arm64-v8a/$f" || { echo "::error::$f missing from APK"; exit 1; }
+        done
+        echo "proot runtime libs present in APK."
 
     - name: Verify signing certificate fingerprint
       if: github.event_name != 'pull_request'

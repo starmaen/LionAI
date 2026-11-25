@@ -200,6 +200,14 @@ jobs:
     - name: Build signed release APK
       run: ./gradlew assembleRelease --stacktrace
 
+    - name: Verify proot libs are inside the APK
+      run: |
+        APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+        for f in libproot.so libproot-loader.so libtalloc.so libandroid-shmem.so; do
+          unzip -l "$APK" | grep -q "lib/arm64-v8a/$f" || { echo "::error::$f missing from APK"; exit 1; }
+        done
+        echo "proot runtime libs present in APK."
+
     - name: Report dex register pressure (giant methods break the ART verifier)
       continue-on-error: true
       run: python3 scripts/dex_registers.py app/build/outputs/apk/release/*.apk
