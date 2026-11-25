@@ -1629,7 +1629,7 @@ fun LionApp() {
                                     image = turnImage,
                                     systemPrompt = systemPrompt,
                                     readTimeoutMs = minOf(
-                                        attemptCap,
+                                        attemptCap.toLong(),
                                         (deadline - System.currentTimeMillis()).coerceAtLeast(5_000L)
                                     ).toInt(),
                                     chatModeHint = chatMode,
