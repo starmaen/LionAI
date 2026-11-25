@@ -218,6 +218,14 @@ object WebSiteAdapters {
             error = "#errorpopup",
             settleMs = 3500
         ),
+        // AIFreeForever خلف حماية Cloudflare: جلب HTML الخام يعيد صفحة «Just a moment…» بلا محرر،
+        // فلا محددات مُتحقَّق منها من الصفحة. نكتفي بالمحددات العامة (union) مع التقاط احتياطي بنص
+        // الصفحة، وتُضبط محددات أدق من «محددات المطور» أو تقرير البنية عند الحاجة.
+        "aifreeforever_web" to Spec(
+            url = "https://aifreeforever.com",
+            hosts = setOf("aifreeforever.com", "www.aifreeforever.com"),
+            settleMs = 3000
+        ),
         "aistudio_web" to Spec(
             hosts = setOf("aistudio.google.com", "makersuite.google.com"),
             input = "ms-autosize-textarea textarea, textarea",

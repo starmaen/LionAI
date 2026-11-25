@@ -779,6 +779,23 @@ val BUILTIN_PROVIDERS = listOf(
         keyless = true,
         webviewUrl = "https://deepai.org/chat"
     ),
+    // LION-WEBFIX-758: كانت محاولة سابقة تُسجّل هذا المزود يدوياً عبر WebProviders.kt بصنف
+    // ProviderRegistry غير موجود فكسرت الترجمة (البناء 758/759). التسجيل هنا وحده كافٍ:
+    // webviewUrl يشتق المجموعة WEB فيلتقطها الجسر والمنتقي والإعدادات والتوجيه تلقائياً،
+    // ومحددات DOM له في WebSiteAdapters.SPECS. لا قائمة تسجيل يدوي ولا سكربت JS خاص.
+    ProviderInfo(
+        id = "aifreeforever_web",
+        label = "AIFreeForever (بدون مفتاح)",
+        tagline = "مجاني — دردشة AIFreeForever بنماذج متعددة (Claude Haiku وغيرها)",
+        docsUrl = "https://aifreeforever.com",
+        defaultModel = "default",
+        shortName = "AIFreeForever",
+        modelHint = "صفحة دردشة مجانية بموديلات متعددة؛ الموقع خلف حماية Cloudflare وقد يطلب " +
+            "التحقق بشرياً عند أول فتح. من بطاقة «Lion Chat»: فحص الصفحة وضبط المهلة ومحددات المطور.",
+        models = listOf("default"),
+        keyless = true,
+        webviewUrl = "https://aifreeforever.com"
+    ),
     ProviderInfo(
         id = "aistudio_web",
         label = "Google AI Studio (بدون مفتاح)",

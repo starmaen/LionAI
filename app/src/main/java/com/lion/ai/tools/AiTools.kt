@@ -1912,6 +1912,30 @@ object AiTools {
     internal fun isoEpoch(value: String): Long =
         runCatching { java.time.Instant.parse(value).toEpochMilli() }.getOrDefault(0L)
 
+    /**
+     * اختيار عملية البناء المرتبطة بالدفع الأخير من قائمة عمليات فرع (LION-WAITFIX-758).
+     *
+     * المقارنة الزمنية بين ساعة الجهاز (after_epoch) وساعة خادم GitHub (createdAt) قد تنحرف،
+     * وكانت الفلترة الصمّاء `createdAt >= afterMs` تفشل رغم وجود البناء فيتوقف الوكيل أو يعيد الدفع.
+     * الترتيب: أول عملية أحدث من afterMs؛ وإلا فأحدث عملية على الفرع إن كانت نشطة (queued/in_progress)
+     * أو أُنشئت خلال 10 دقائق قبل النافذة — مع علم fallback ليعرض الرد ملاحظة التحقق. null = لا مرشح.
+     * دالة نقية بلا شبكة ولا Android فتُختبر بوحدة اختبار عادية.
+     */
+    internal fun selectBuildRun(
+        runs: List<GitHubClient.WorkflowRun>,
+        afterMs: Long,
+        nowMs: Long,
+        fallbackGraceMs: Long = 600_000L
+    ): Pair<GitHubClient.WorkflowRun, Boolean>? {
+        val sorted = runs.sortedByDescending { isoEpoch(it.createdAt) }
+        sorted.firstOrNull { isoEpoch(it.createdAt) >= afterMs }?.let { return it to false }
+        val newest = sorted.firstOrNull() ?: return null
+        val created = isoEpoch(newest.createdAt)
+        val active = newest.status == "queued" || newest.status == "in_progress"
+        val recent = created >= afterMs - fallbackGraceMs && created <= nowMs
+        return if (active || recent) newest to true else null
+    }
+
     internal fun notificationPackages(raw: String): List<String> = when (raw.trim().lowercase()) {
         "whatsapp", "واتساب", "واتس" -> listOf("com.whatsapp", "com.whatsapp.w4b")
         "telegram", "تلغرام", "تيليجرام" ->
