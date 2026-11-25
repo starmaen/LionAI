@@ -37,14 +37,14 @@ object WebChatRuntime {
             .filter { prefs.getBoolean("web_session_verified_${it.id}", false) }
             .map { Route(it.id, model(prefs, it.id), Channel.WEB) }
 
-    fun test(prefs: SharedPreferences, id: String): String {
+    fun test(prefs: SharedPreferences, id: String, timeoutOverrideMs: Long? = null): String {
         if (!isWeb(id)) return "❌ الفحص لموقع واحد فقط — اختر الموقع من زر فحص بجانبه."
         LlmClient.reloadOverrides(prefs)
         val start = System.currentTimeMillis()
         val reply = LlmClient.ask(
             "أجب بكلمة واحدة: تم", "", id, emptyList(),
             systemPrompt = "",
-            readTimeoutMs = timeoutMs(prefs, id).toInt()
+            readTimeoutMs = (timeoutOverrideMs ?: timeoutMs(prefs, id)).toInt()
         )
         val ok = !LlmClient.isErrorReply(reply) && reply.isNotBlank()
         SmartRouter.record(Route(id, "web-session", Channel.WEB), ok, System.currentTimeMillis() - start)

@@ -37,6 +37,7 @@ import androidx.webkit.WebViewFeature
 import org.json.JSONTokener
 import org.json.JSONObject
 import com.lion.ai.agent.ActiveChat
+import com.lion.ai.data.UserWebSites
 import com.lion.ai.providers.providerEnabled
 import com.lion.ai.providers.providerInfo
 
@@ -75,6 +76,20 @@ internal class AndroidWebSessionHost(
             .replace("__LION_INTERACTIVE__", if (interactive) "true" else "false")
             .replace("__LION_FILES__", files)
             .replace("__LION_PROMPT__", JSONObject.quote(prompt))
+
+    /**
+     * صفحة أضافها المستخدم بالرابط قد تحوّل إلى نطاق شقيق (www ← chat، أو app.<النطاق>): كان ذلك يُعدّ «صفحة
+     * أخرى» فيُرفض الطلب ولا يرتبط الموقع بالجسر. نتعلّم النطاق الشقيق (نفس النطاق الجذر وبـ https فقط)
+     * فوراً في الذاكرة ونحفظه في بطاقة الصفحة. المواقع المدمجة لها نطاقات معرَّفة صراحةً ولا تُمَسّ.
+     */
+    private fun learnRedirect(adapter: WebSiteAdapter, url: String) {
+        if (!adapter.id.startsWith(UserWebSites.PREFIX) || !url.startsWith("https://") || adapter.accepts(url)) return
+        val host = UserWebSites.hostOf(url)
+        fun root(h: String) = h.removePrefix("www.").split('.').takeLast(2).joinToString(".")
+        if (host.isBlank() || root(host) != root(UserWebSites.hostOf(adapter.url))) return
+        WebSiteAdapter.learn(adapter.id, host)
+        runCatching { UserWebSites.storeDetection(prefs, adapter.id, UserWebSites.Detected(), finalHost = host) }
+    }
 
     private fun keepAlive(on: Boolean) { if (on) WebSessionService.start(activity) else WebSessionService.stop(activity) }
     private fun chatUrlKey(provider: String, chat: String) = "web_chat_url_${provider}_$chat"
@@ -359,16 +374,19 @@ internal class AndroidWebSessionHost(
         }
         view.webViewClient = object : WebViewClient() {
             override fun onPageStarted(v: WebView, url: String, favicon: Bitmap?) {
+                learnRedirect(adapter, url)
                 load.start(url)
                 softHttp.remove(v)
                 level(adapter.id, WebSessionStatus.Level.AMBER, "جارٍ تحميل الصفحة")
                 reportLoad(adapter, "جارٍ تحميل ${load.origin}")
             }
             override fun onPageCommitVisible(v: WebView, url: String) {
+                learnRedirect(adapter, url)
                 load.commit(url, adapter.accepts(url))
                 reportCommitted(adapter, load)
             }
             override fun onPageFinished(v: WebView, url: String) {
+                learnRedirect(adapter, url)
                 load.commit(url, adapter.accepts(url))
                 CookieManager.getInstance().flush()
                 reportCommitted(adapter, load)
@@ -849,7 +867,12 @@ internal class AndroidWebSessionHost(
                 "needs_input", "origin", "loading" ->
                     if (p.adapter.id == "gemini_web")
                         "Gemini لم يفتح الدردشة في هذه الجلسة (وضع الضيف قد يعتمد على البلد أو على تسجيل الدخول، وجوجل تقيّد الدخول داخل WebView). استخدم مزود «Google Gemini (API)» المجاني من AI Studio بدلاً منه."
-                    else "لم يظهر حقل الدردشة. أكمل تسجيل الدخول/التحقق يدوياً أو حدّث محدد حقل الإدخال."
+                    else when (p.lastDiag) {
+                        "challenge" -> "الصفحة تعرض تحقق حماية (Cloudflare). افتح «الجلسة» وأكمل التحقق مرة واحدة ثم أعد المحاولة؛ لم تُرسل الرسالة."
+                        "email-code" -> "الموقع يطلب رمز تحقق بالبريد (يظهر بعد عدة رسائل مجانية). افتح «الجلسة» وأدخله ثم أعد المحاولة؛ لم تُرسل الرسالة."
+                        "login" -> "الصفحة تطلب تسجيل الدخول. افتح «الجلسة» وسجّل الدخول ثم أعد المحاولة؛ لم تُرسل الرسالة."
+                        else -> "لم يظهر حقل الدردشة. أكمل التحقق يدوياً من «الجلسة»، أو حدّث محدد حقل الإدخال من «محددات المطور»."
+                    }
                 "needs_send" -> "لم يُعثر على زر إرسال جاهز. حدّث محدد زر الإرسال."
                 "awaiting_ack", "clicked" -> "نُقر الإرسال لكن الموقع لم يؤكد استقبال الرسالة. لم أعِد الإرسال." +
                     (if (p.lastDiag.isNotBlank()) " [" + p.lastDiag + "]" else "")

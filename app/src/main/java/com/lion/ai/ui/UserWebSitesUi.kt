@@ -101,7 +101,7 @@ fun AddWebSiteDialog(prefs: SharedPreferences, onDismiss: () -> Unit, onAdded: (
                             entry
                         }
                         result.onSuccess {
-                            status = "✅ أُضيفت ${it.label} — فَعّلها من بطاقة «Lion Chat» ثم اخترها للشات."
+                            status = "✅ أُضيفت ${it.label} وفُعّلت وربطت بالجسر والأدوات تلقائياً، ويجري فحصها الآن."
                             onAdded(); onDismiss()
                         }
                         result.onFailure { status = "❌ ${it.message ?: it.javaClass.simpleName}" }
@@ -254,8 +254,8 @@ fun UserWebSitesSection(prefs: SharedPreferences) {
                         runCatching { LlmClient.reloadOverrides(prefs) }
                         name = ""; url = ""
                         version++
-                        "✅ أُضيفت ${entry.label} (${entry.id}). فعّلها من المفتاح أعلاه ثم اخترها للشات، " +
-                            "أو من «🌐 مزودات صفحات الويب». تُقرأ صفحتها الآن لإقران زر الإرسال."
+                        "✅ أُضيفت ${entry.label} (${entry.id}) وفُعّلت وربطت بالجسر والأدوات تلقائياً. " +
+                            "يجري فحصها الآن؛ إن طلبت الصفحة تحققاً أو دخولاً فأكمله من «الجلسة» مرة واحدة."
                     }.getOrElse { "❌ ${it.message ?: it.javaClass.simpleName}" }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF6D00))

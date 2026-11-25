@@ -347,15 +347,54 @@ object UserWebSites {
         return synchronized(lock) {
             val existing = list(prefs)
             val covered = WebSiteAdapters.byHost(clean)?.takeIf { !it.id.startsWith(PREFIX) }
-            require(covered == null) {
+            // موقع مدمج يملك صفحات دردشة كثيرة (مثل AIFreeForever: صفحة لكل نموذج): تُقبل صفحة بمسار مختلف
+            // وتأخذ محددات الموقع المعروف، ويُرفض تكرار صفحة المدخل نفسها.
+            require(covered == null || isOtherPage(covered.url, clean)) {
                 "هذه الصفحة مضافة أصلاً باسم «${providerInfo(covered!!.id).shortName}» — فعّلها من بطاقة «Lion Chat» بدل إضافة نسخة."
             }
+            require(existing.none { it.url == clean }) { "هذه الصفحة مضافة من قبل." }
             val entry = Entry(idFor(existing.map { it.id }.toSet(), label, clean), label, clean)
             prefs.edit().putString(KEY, serialize(existing + entry)).apply()
             cacheRaw = null
-            if (ContextHolder.peek() != null) detectAsync(prefs, entry.id, entry.url, entry.label)
+            // ربط تلقائي كامل: التفعيل في الجسر والعقل المركزي، ثم فحص فعلي يعتمد الصفحة (verified) فتدخل
+            // التوجيه التلقائي وأدوات الجسر دون أي خطوة يدوية.
+            autoLink(prefs, entry.id)
+            if (ContextHolder.peek() != null) {
+                detectAsync(prefs, entry.id, entry.url, entry.label)
+                verifyAsync(prefs, entry.id)
+            }
             entry
         }
+    }
+
+    private fun pathOf(url: String): String =
+        runCatching { URI(url).path.orEmpty().trimEnd('/') }.getOrDefault("")
+
+    /** هل [candidate] صفحة دردشة مختلفة عن مدخل الموقع المدمج [builtin]؟ (مسار غير فارغ ومختلف) */
+    internal fun isOtherPage(builtin: String, candidate: String): Boolean {
+        val c = pathOf(candidate)
+        return c.isNotEmpty() && c != pathOf(builtin)
+    }
+
+    /** تفعيل كامل لصفحة أضافها المستخدم: مزود مفعّل + جسر الجلسات + تفعيل الصفحة نفسها. */
+    fun autoLink(prefs: SharedPreferences, id: String) {
+        prefs.edit().putBoolean("enabled_$id", true).apply()
+        setBridgeEnabled(prefs, id, true)
+    }
+
+    /**
+     * فحص تلقائي بعد الإضافة (نفس «فحص» اليدوي): نجاحه يضع web_session_verified فتصير الصفحة مرشّحة
+     * للعقل المركزي وغرفة العمليات. فشله (دخول/تحقق مطلوب) لا يحذف شيئاً: تبقى مفعّلة وتُفحص برسالة المستخدم.
+     */
+    fun verifyAsync(prefs: SharedPreferences, id: String, delayMs: Long = 3_500L) {
+        val thread = Thread {
+            runCatching {
+                Thread.sleep(delayMs)
+                WebChatRuntime.test(prefs, id, 45_000L)
+            }
+        }
+        thread.isDaemon = true
+        thread.start()
     }
 
     /** حذف نهائي: بطاقة الصفحة وإعدادات الجسر والمهلة والمحددات الخاصة بها. */

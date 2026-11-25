@@ -144,17 +144,54 @@ class UserWebSitesTest {
         assertTrue(UserWebSites.list(prefs).isEmpty())
     }
 
-    @Test fun bridgeSwitchConsentsTheSiteToSessions() {
+    @Test fun addingASiteLinksItToTheBridgeAutomatically() {
         val prefs = FakePrefs()
         val entry = UserWebSites.add(prefs, "Example", "https://chat.example.com/room")
-        assertFalse(prefs.getBoolean("web_chat_enabled_${entry.id}", false))
-        UserWebSites.setBridgeEnabled(prefs, entry.id, true)
+        // الإضافة تفعّل المزود والجسر والصفحة بلا أي خطوة يدوية (كان المستخدم يضطر لتفعيلها من «Lion Chat»).
+        assertTrue(prefs.getBoolean("enabled_${entry.id}", false))
         assertTrue(prefs.getBoolean(WebChatRuntime.ENABLED, false))
         assertTrue(prefs.getBoolean("web_chat_enabled_${entry.id}", false))
         UserWebSites.setBridgeEnabled(prefs, entry.id, false)
         // إيقاف موقع لا يُطفئ المفتاح العام لغيره
         assertFalse(prefs.getBoolean("web_chat_enabled_${entry.id}", false))
         assertTrue(prefs.getBoolean(WebChatRuntime.ENABLED, false))
+        UserWebSites.setBridgeEnabled(prefs, entry.id, true)
+        assertTrue(prefs.getBoolean("web_chat_enabled_${entry.id}", false))
+    }
+
+    @Test fun anotherChatPageOfAKnownSiteIsAcceptedAndInheritsItsSelectors() {
+        val prefs = FakePrefs()
+        val entry = UserWebSites.add(prefs, "", "https://aifreeforever.com/chat/gpt-5-mini")
+        val adapter = WebSiteAdapters.build(listOf(UserWebSites.toInfo(entry)), listOf(entry)).single()
+        assertEquals("https://aifreeforever.com/chat/gpt-5-mini", adapter.url)
+        assertTrue(adapter.input, adapter.input.contains("Ask AI"))
+        assertTrue(adapter.accepts("https://aifreeforever.com/chat/claude-haiku-5-5"))
+        // مدخل الموقع نفسه (أو جذره) يبقى مرفوضاً: مزوّده المدمج موجود.
+        assertThrows(IllegalArgumentException::class.java) {
+            UserWebSites.add(FakePrefs(), "", "https://aifreeforever.com/chat/claude-haiku-5-5")
+        }
+        assertThrows(IllegalArgumentException::class.java) { UserWebSites.add(FakePrefs(), "", "https://aifreeforever.com") }
+        assertThrows(IllegalArgumentException::class.java) {
+            UserWebSites.add(prefs, "", "https://aifreeforever.com/chat/gpt-5-mini")
+        }
+    }
+
+    @Test fun aiFreeForeverOpensDirectlyOnAChatPage() {
+        val adapter = requireNotNull(WebSiteAdapters.get("aifreeforever_web"))
+        assertEquals("https://aifreeforever.com/chat/claude-haiku-5-5", adapter.url)
+        assertTrue(adapter.accepts("https://aifreeforever.com/chat/gpt-5-mini"))
+        assertTrue(adapter.input.startsWith("textarea[placeholder*='Ask AI' i]"))
+        assertTrue(adapter.entries().contains("https://aifreeforever.com"))
+    }
+
+    @Test fun redirectHostLearnedForAUserPageIsAcceptedAfterwards() {
+        val entry = UserWebSites.Entry("web_learn-test", "L", "https://learn.example.com/chat")
+        val adapter = WebSiteAdapters.build(listOf(UserWebSites.toInfo(entry)), listOf(entry)).single()
+        assertFalse(adapter.accepts("https://app.example.com/chat"))
+        com.lion.ai.web.WebSiteAdapter.learn("web_learn-test", "app.example.com")
+        assertTrue(adapter.accepts("https://app.example.com/chat"))
+        assertTrue(adapter.json().getJSONArray("hosts").toString().contains("app.example.com"))
+        assertFalse(adapter.accepts("http://app.example.com/chat"))
     }
 
     @Test fun detectionReadsTheComposersOwnNamesFromHtml() {

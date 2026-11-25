@@ -24,20 +24,33 @@ data class WebSiteAdapter(
     /** مداخل بديلة لنفس الخدمة تُجرَّب آلياً عند فشل تحميل المدخل الأساسي (رفض/تحويل). */
     val altUrls: List<String> = emptyList()
 ) {
+    /** النطاقات المقبولة: المعرَّفة + ما تعلّمه الجسر من تحويل صفحة أضافها المستخدم (www ← chat وأمثالها). */
+    fun allHosts(): Set<String> = hosts + (learnedHosts[id] ?: emptySet())
+
     fun accepts(url: String): Boolean {
+        val known = allHosts()
         val strict = runCatching {
             val uri = URI(url)
-            uri.scheme == "https" && uri.host?.lowercase() in hosts && uri.userInfo == null
+            uri.scheme == "https" && uri.host?.lowercase() in known && uri.userInfo == null
         }.getOrNull()
         if (strict != null) return strict
         // LION-WEBFIX-1: عنوان فيه محارف لا يقبلها java.net.URI كان يُعدّ «صفحة أخرى» فيفشل الطلب قبل الكتابة.
         val m = Regex("^https://([^/?#@\\s]+)", RegexOption.IGNORE_CASE).find(url.trim()) ?: return false
-        return m.groupValues[1].substringBefore(':').lowercase() in hosts
+        return m.groupValues[1].substringBefore(':').lowercase() in known
     }
 
     fun entries(): List<String> = (listOf(url) + altUrls).distinct()
 
-    fun json(): JSONObject = JSONObject().put("id", id).put("hosts", org.json.JSONArray(hosts.toList()))
+    companion object {
+        /** نطاقات تحويل تعلّمها الجسر لصفحات المستخدم (بالمعرّف): في الذاكرة، وتُحفظ أيضاً في بطاقة الصفحة. */
+        val learnedHosts = java.util.concurrent.ConcurrentHashMap<String, Set<String>>()
+        fun learn(id: String, host: String) {
+            val h = host.trim().lowercase()
+            if (h.isNotBlank()) learnedHosts[id] = (learnedHosts[id] ?: emptySet()) + h
+        }
+    }
+
+    fun json(): JSONObject = JSONObject().put("id", id).put("hosts", org.json.JSONArray(allHosts().toList()))
         .put("input", input).put("send", send).put("answer", answer)
         .put("stop", stop).put("complete", complete).put("fallback", fallback).put("joinAnswers", joinAnswers).put("settleMs", settleMs).put("error", error)
 }
@@ -51,7 +64,7 @@ object WebSiteAdapters {
     private const val COMPLETE = "button[aria-label*='Copy'], button[aria-label*='نسخ'], button[data-testid*='copy'], button[data-test-id*='copy'], button[title*='Copy'], button[title*='نسخ'], [data-state='complete']"
     private const val ANSWER = "[data-message-role='assistant'], [data-message-author-role='assistant'], [data-role='assistant'], [data-testid='assistant-message'], [data-testid*='assistant-message']"
 
-    private data class Spec(
+    internal data class Spec(
         val url: String? = null,
         val hosts: Set<String> = emptySet(),
         val input: String = "",
@@ -218,13 +231,22 @@ object WebSiteAdapters {
             error = "#errorpopup",
             settleMs = 3500
         ),
-        // AIFreeForever خلف حماية Cloudflare: جلب HTML الخام يعيد صفحة «Just a moment…» بلا محرر،
-        // فلا محددات مُتحقَّق منها من الصفحة. نكتفي بالمحددات العامة (union) مع التقاط احتياطي بنص
-        // الصفحة، وتُضبط محددات أدق من «محددات المطور» أو تقرير البنية عند الحاجة.
+        // AIFreeForever (Astro): لكل نموذج صفحة دردشة مباشرة /chat/<model> فيها مربع الكتابة مفتوحاً. الجذر
+        // aifreeforever.com يفتح واجهة بوضعي «نص/صور» فلا يصل الجسر إلى حقل الدردشة. المحرر في الصفحة الأولى
+        // textarea بنص إرشادي «Ask AI anything…» وفي صفحة المحادثة «Reply to <النموذج>…»، وزر الإرسال سهم
+        // أيقوني بلا تسمية (يكشفه الجسر بالموضع). الجواب بلا سمة دور ثابتة: نعتمد المحددات العامة والالتقاط
+        // الاحتياطي بنص الصفحة، وتُضبط محددات أدق من «تقرير البنية» عند الحاجة. الموقع خلف Cloudflare وقد يطلب
+        // رمز تحقق بالبريد بعد عدة رسائل: يعرض الجسر سببه ولا يخمّن.
         "aifreeforever_web" to Spec(
-            url = "https://aifreeforever.com",
+            url = "https://aifreeforever.com/chat/claude-haiku-5-5",
             hosts = setOf("aifreeforever.com", "www.aifreeforever.com"),
-            settleMs = 3000
+            input = "textarea[placeholder*='Ask AI' i], textarea[placeholder*='Reply to' i], textarea[placeholder*='Message' i]",
+            settleMs = 3500,
+            altUrls = listOf(
+                "https://aifreeforever.com/chat/claude-sonnet-5-5",
+                "https://aifreeforever.com/chat/gpt-5-mini",
+                "https://aifreeforever.com"
+            )
         ),
         "aistudio_web" to Spec(
             hosts = setOf("aistudio.google.com", "makersuite.google.com"),
@@ -232,6 +254,13 @@ object WebSiteAdapters {
             answer = "ms-chat-turn[data-role='model'], ms-model-turn, .model-response"
         )
     )
+
+    /** مواصفات موقع مدمج يطابق نطاق الرابط؛ null إن لم يُعرف الموقع. */
+    internal fun specForHost(url: String): Spec? {
+        val host = runCatching { URI(url).host?.lowercase() }.getOrNull() ?: return null
+        return SPECS.values.firstOrNull { host in it.hosts }
+            ?.copy(url = null, altUrls = emptyList())
+    }
 
     private fun union(vararg parts: String): String =
         parts.asSequence().flatMap { it.split(',') }.map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(", ")
@@ -255,8 +284,9 @@ object WebSiteAdapters {
      */
     internal fun build(infos: List<ProviderInfo>, added: List<UserWebSites.Entry>): List<WebSiteAdapter> =
         infos.map { info ->
-            val spec = SPECS[info.id] ?: Spec()
             val custom = added.firstOrNull { it.id == info.id }
+            // صفحة أضافها المستخدم لموقع نعرفه (مثل صفحة نموذج آخر في AIFreeForever) ترث محددات الموقع المعروف.
+            val spec = SPECS[info.id] ?: custom?.let { specForHost(it.url) } ?: Spec()
             val url = custom?.url ?: spec.url ?: requireNotNull(info.webviewUrl)
             val settle = if (custom != null && custom.settleMs > 0) custom.settleMs else spec.settleMs
             WebSiteAdapter(

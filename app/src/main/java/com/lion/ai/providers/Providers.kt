@@ -790,11 +790,12 @@ val BUILTIN_PROVIDERS = listOf(
         docsUrl = "https://aifreeforever.com",
         defaultModel = "default",
         shortName = "AIFreeForever",
-        modelHint = "صفحة دردشة مجانية بموديلات متعددة؛ الموقع خلف حماية Cloudflare وقد يطلب " +
-            "التحقق بشرياً عند أول فتح. من بطاقة «Lion Chat»: فحص الصفحة وضبط المهلة ومحددات المطور.",
+        modelHint = "تفتح مباشرة على دردشة Claude Haiku 5.5 (يمكنك إضافة صفحة أي نموذج آخر من الموقع بالرابط " +
+            "مثل aifreeforever.com/chat/gpt-5-mini فتُربط بالجسر والأدوات تلقائياً). الموقع خلف حماية " +
+            "Cloudflare وقد يطلب التحقق مرة واحدة أو رمزاً بالبريد بعد عدة رسائل: أكمله من «الجلسة».",
         models = listOf("default"),
         keyless = true,
-        webviewUrl = "https://aifreeforever.com"
+        webviewUrl = "https://aifreeforever.com/chat/claude-haiku-5-5"
     ),
     ProviderInfo(
         id = "aistudio_web",
