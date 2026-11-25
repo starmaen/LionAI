@@ -604,6 +604,8 @@ object ToolAgent {
         private var readSeekNudges = 0
         private var permissionNudges = 0
         private var contractNudges = 0
+        /** ميزانية مشتركة لكل أنواع التذكير: سقف متتالٍ وكلي ومنع تكرار التذكير نفسه بلا تقدّم (FinishGate.kt). */
+        private val budget = NudgeBudget()
         private var planRejects = 0
         private var repairNudges = 0
         private var transientRetries = 0
@@ -804,27 +806,29 @@ object ToolAgent {
             return Turn.Next(current)
         }
 
-        /** إنهاء مبكر: خطة كتبها المزود بـ todo_write فيها بنود مفتوحة، أو بنود الطلب أكثر بكثير من العمليات الناجحة. تنبيه واحد فقط. */
-        private fun completionGate(reply: String): Turn? {
-            if (planNudges >= 1 || answerOnly || System.currentTimeMillis() + 45_000 >= deadline) return null
+        /** إنهاء مبكر: خطة كتبها المزود بـ todo_write فيها بنود مفتوحة، أو بنود الطلب أكثر بكثير من العمليات الناجحة. */
+        private fun planUnmet(): Unmet? {
+            if (answerOnly) return null
             val chat = session?.chatId.orEmpty()
             val open = if ("todo_write" in used && chat.isNotBlank()) {
                 TodoPlan.load(prefs, chat).filter { it.status != "done" }
             } else emptyList()
             val early = criteria.isNotEmpty() && okCount < AcceptanceCriteria.minExpectedOps(criteria)
             if (open.isEmpty() && !early) return null
-            planNudges++
-            session?.recordNote("بوابة الاكتمال: إنهاء مبكر")
-            historyBuffer.add(ChatTurn("user", current))
-            historyBuffer.add(ChatTurn("assistant", reply))
-            current = if (open.isNotEmpty()) {
-                "⛔ خطتك فيها ${open.size} بنود غير منجزة: " + open.take(6).joinToString("؛ ") { it.text.take(60) } +
-                    ". أكملها الآن بأدواتها، أو حدّث حالتها بـ todo_write مع ذكر سبب ما تعذّر، ثم قدّم الإجابة النهائية."
+            return if (open.isNotEmpty()) {
+                Unmet(
+                    "plan",
+                    "خطتك فيها ${open.size} بنود غير منجزة: " + open.take(6).joinToString("؛ ") { it.text.take(60) } +
+                        ". أكملها بأدواتها، أو حدّث حالتها بـ todo_write مع ذكر سبب ما تعذّر.",
+                    "خطة العمل فيها ${open.size} بنود غير منجزة"
+                )
             } else {
-                "⛔ طلب المستخدم فيه ${criteria.size} بنود ولم أرَ إلا $okCount عملية ناجحة. نفّذ البنود المتبقية بأدواتها " +
-                    "(لا تكتفِ بالوصف)، أو اشرح بوضوح ما تعذّر وسببه."
+                Unmet(
+                    "plan",
+                    "طلب المستخدم فيه ${criteria.size} بنود ولم أرَ إلا $okCount عملية ناجحة: نفّذ المتبقي بأدواته (لا تكتفِ بالوصف) أو اشرح ما تعذّر وسببه.",
+                    "بنود الطلب (${criteria.size}) أكثر من العمليات الناجحة ($okCount)"
+                )
             }
-            return Turn.Next(current)
         }
 
         /** آخر خطوة فشلت بانقطاع الشبكة/DNS: لا يُعلَن الاكتمال؛ تُحفظ الجلسة ويُتابع من النقطة نفسها. */
@@ -839,23 +843,21 @@ object ToolAgent {
             ))
         }
 
-        /** تحليل يذكر ملفاً وسطراً لم يظهر قط فيما قُرئ في هذه المهمة: تنبيه واحد للتحقق أو التراجع. */
-        private fun groundingGate(reply: String): Turn? {
-            if (!analysisRequest || answerOnly || groundingNudges >= 1 || System.currentTimeMillis() + 45_000 >= deadline) return null
+        /** تحليل يذكر ملفاً وسطراً لم يظهر قط فيما قُرئ في هذه المهمة: بند للتحقق أو التراجع. */
+        private fun groundingUnmet(reply: String): Unmet? {
+            if (!analysisRequest || answerOnly) return null
             val corpus = historyBuffer.joinToString("\n") { it.content } + "\n" + userRequest + "\n" + contextText
             val unseen = AnalysisGrounding.ungrounded(reply, readFiles + writtenFiles, corpus)
             val outside = AnalysisGrounding.lineIssues(reply, ledger.coverageByName())
             if (unseen.isEmpty() && outside.isEmpty()) return null
-            groundingNudges++
             session?.recordNote("فحص الأدلة: ${unseen.size} مرجع لم يُقرأ، ${outside.size} خارج المقروء")
-            historyBuffer.add(ChatTurn("user", current))
-            historyBuffer.add(ChatTurn("assistant", reply))
-            current = "⛔ " +
-                (if (unseen.isNotEmpty()) "في تحليلك مراجع لم أجد أنك قرأتَها في هذه المهمة: " + unseen.take(6).joinToString("، ") + ". " else "") +
-                (if (outside.isNotEmpty()) "ومراجع أرقام أسطرها خارج ما قُرئ: " + outside.take(6).joinToString("، ") + ". " else "") +
-                "تحقق منها الآن بأداة قراءة (file_read بنطاق الأسطر أو github_read_file)، ثم صحّح أو احذف أي مرجع " +
-                "لا تؤكده الأداة، وأعد الإجابة النهائية."
-            return Turn.Next(current)
+            return Unmet(
+                "grounding",
+                (if (unseen.isNotEmpty()) "في تحليلك مراجع لم أجد أنك قرأتَها: " + unseen.take(6).joinToString("، ") + ". " else "") +
+                    (if (outside.isNotEmpty()) "ومراجع أرقام أسطرها خارج ما قُرئ: " + outside.take(6).joinToString("، ") + ". " else "") +
+                    "تحقق منها بأداة قراءة (file_read بنطاق الأسطر أو github_read_file) وصحّح أو احذف أي مرجع لا تؤكده الأداة.",
+                "في التحليل مراجع لم تُقرأ فعلاً", soft = true
+            )
         }
 
         /** عدد مرات تدخل كل بوابة في هذه المهمة: يبيّن أي مزود يحتاج «وصاية» أكثر من غيره. */
@@ -1097,7 +1099,7 @@ object ToolAgent {
             CheckpointStore.save(prefs, it)
         }
         // حماية من الحلقة: طلب إذن الكتابة بعد منحه لا يحتاج سؤال المستخدم مرة أخرى.
-        if (memory.writeGranted && permissionNudges < 3 && isPermissionAsk(reply)) {
+        if (memory.writeGranted && permissionNudges < 3 && isPermissionAsk(reply) && budget.allow("permission", 3)) {
             permissionNudges++
             session?.recordNote("النموذج طلب إذناً ممنوحاً بالفعل؛ دُفع للتنفيذ ($permissionNudges/3)")
             publish("✅ الإذن ممنوح — أطلب من $label التنفيذ مباشرة ($permissionNudges/3)")
@@ -1144,7 +1146,7 @@ object ToolAgent {
         // كتلة [[TOOL]] وصلت لكن لم تُحلَّل (JSON معطوب أو اسم أداة غير معروف): لا ننهي المهمة بصمت،
         // نطلب إعادة الكتلة نفسها بصيغة صحيحة (مرتان كحد أقصى).
         if (calls.isEmpty() && ToolMarkup.looksLikeAttempt(reply) && repairNudges < 2 &&
-            System.currentTimeMillis() + 45_000 < deadline
+            System.currentTimeMillis() + 45_000 < deadline && budget.allow("repair", 2)
         ) {
             repairNudges++
             session?.recordNote("كتلة أداة غير صالحة؛ طُلب إصلاحها ($repairNudges/2)")
@@ -1159,7 +1161,8 @@ object ToolAgent {
         }
         // سأل إذناً لقراءة/فحص قبل أي أداة: نُلزمه بالفحص فوراً بدل إيقاف المحادثة بسؤال.
         if (calls.isEmpty() && effectiveGroups.isNotEmpty() && !answerOnly && stepNumber == 0 &&
-            readSeekNudges < 2 && isReadPermissionSeek(reply) && System.currentTimeMillis() + 45_000 < deadline
+            readSeekNudges < 2 && isReadPermissionSeek(reply) && System.currentTimeMillis() + 45_000 < deadline &&
+            budget.allow("readseek", 2)
         ) {
             readSeekNudges++
             session?.recordNote("المزود طلب إذناً لفحص لا يحتاجه؛ دُفع للتنفيذ ($readSeekNudges/2)")
@@ -1171,7 +1174,7 @@ object ToolAgent {
             return Turn.Next(current)
         }
         if (calls.isEmpty() && effectiveGroups.isNotEmpty() && !answerOnly && okCount == 0 && isCapabilityDenial(reply)) {
-            if (capabilityNudges < 3 && System.currentTimeMillis() + 45_000 < deadline) {
+            if (capabilityNudges < 3 && System.currentTimeMillis() + 45_000 < deadline && budget.allow("capability", 3)) {
                 capabilityNudges++
                 session?.recordNote("المزود نفى وصوله للأدوات؛ ذُكّر بالبروتوكول ($capabilityNudges/3)")
                 publish("⚠️ $label ادّعى غياب الأدوات — أذكّره ببروتوكولها ($capabilityNudges/3)")
@@ -1192,7 +1195,7 @@ object ToolAgent {
             ).copy(stalled = true, protocolStall = true))
         }
         if (calls.isEmpty() && forceExecution && !answerOnly && isIntentOnly(reply)) {
-            if (promiseNudges < 3 && System.currentTimeMillis() + 45_000 < deadline) {
+            if (promiseNudges < 3 && System.currentTimeMillis() + 45_000 < deadline && budget.allow("promise", 3)) {
                 promiseNudges++
                 session?.recordNote("المزود اكتفى بوعد بلا تنفيذ؛ دُفع للتنفيذ ($promiseNudges/3)")
                 publish("⚠️ $label وعد بالعمل دون تنفيذ — أطلب منه التنفيذ الآن ($promiseNudges/3)")
@@ -1221,87 +1224,42 @@ object ToolAgent {
             chatMode == ChatMode.CODE && !answerOnly && !readOnly && !memory.resume &&
                 "todo_write" !in used && planRejects < 2
 
-        /** عقد الإنهاء: مهمة تنفيذية بلا task_complete تُردّ مرتين للمزود قبل قبول الختام. */
-        private fun contractGate(reply: String): Turn? {
+        /** عقد الإنهاء: مهمة تنفيذية بلا task_complete يُذكَّر بها ضمن الرسالة المجمّعة (بند ناعم). */
+        private fun contractUnmet(): Unmet? {
             val chat = session?.chatId.orEmpty()
             val needed = TaskContract.required(
                 answerOnly, readOnly || WriteIntent.isReadOnlyRequest(userRequest),
                 used.isNotEmpty(), WriteIntent.hasMutationIntent(userRequest), okMutations
             )
             if (!needed || TaskContract.load(prefs, chat) != null) return null
-            if (contractNudges >= 2 || System.currentTimeMillis() + 45_000L >= deadline) return null
-            contractNudges++
-            session?.recordNote("عقد الإنهاء: لم يُستدعَ task_complete ($contractNudges/2)")
-            historyBuffer.add(ChatTurn("user", current))
-            historyBuffer.add(ChatTurn("assistant", reply))
             val open = if ("todo_write" in used && chat.isNotBlank()) TodoPlan.load(prefs, chat).filter { it.status != "done" } else emptyList()
-            current = "قبل أن تُنهي: استدعِ task_complete الآن مرة واحدة ببنود طلب المستخدم، لكل بند status (done/skipped/failed) وevidence (الملف/الأداة/النتيجة التي تثبته). " +
-                (if (open.isNotEmpty()) "بنود خطتك غير المنجزة: " + open.take(6).joinToString("؛ ") { it.text.take(50) } + ". أنجزها أولاً أو اذكرها skipped/failed بسببها. " else "") +
-                "إن بقي بند لم يُنفَّذ فنفّذه الآن بأدواته بدل أن تُنهي. أرسل الاستدعاء مباشرة."
-            return Turn.Next(current)
+            return Unmet(
+                "contract",
+                "استدعِ task_complete مرة واحدة ببنود طلب المستخدم، لكل بند status (done/skipped/failed) وevidence (الملف/الأداة/النتيجة). " +
+                    (if (open.isNotEmpty()) "بنود خطتك غير المنجزة: " + open.take(6).joinToString("؛ ") { it.text.take(50) } + ". " else "") +
+                    "إن بقي بند لم يُنفَّذ فنفّذه بأدواته بدل أن تُنهي.",
+                "لم يُستدعَ task_complete لتثبيت بنود الطلب", soft = true
+            )
         }
 
         private suspend fun handleNoToolReply(reply: String): Turn {
-
-            // === بوابة التحقق الإلزامية (تعمل مع جميع المزودات) ===
             val wroteCode = codeTouched.isNotEmpty()
             val verifiedCode = used.any { it == "code_doctor" || it == "gate_run" || it == "build_diagnose" || it == "code_analyze_file" ||
                 it == "android_build" || it == "code_run" }
-            
             val needsVerify = wroteCode && (!verifiedCode || codeUnverified)
             autoVerify(reply, needsVerify)?.let { return it }
-            if (needsVerify && !syntaxVerified) {
-                if (gateNudges < 2) {
-                    gateNudges++
-                    session?.recordNote("بوابة التحقق رفضت الإنهاء: تعديل كود دون فحص")
-                    session?.let { CheckpointStore.save(prefs, it) }
-                    historyBuffer.add(ChatTurn("user", current))
-                    historyBuffer.add(ChatTurn("assistant", reply))
-                    current = "⛔ لا يمكن إنهاء المهمة: قمت بتعديل ملفات برمجية دون تشغيل أدوات التحقق. " +
-                              "يجب أن تستدعي `code_doctor` أو `gate_run` الآن للتأكد من سلامة الكود قبل تقديم الإجابة النهائية."
-                    return Turn.Next(current)
-                } else {
-                    // المزود لم يستجب: لا نوقف العمل، لكن نُرفق تحذيراً صارماً للمستخدم
-                    return Turn.Done(finish(
-                        reply + "\n\n⚠️ **تنبيه أمان صارم:** تم تعديل الكود لكن لم يتم تشغيل أدوات الفحص (`code_doctor`/`gate_run`) رغم تنبيه المزود مرتين. يرجى مراجعة التعديلات يدوياً قبل الاعتماد عليها.",
-                        false, "لم يتم الفحص"
-                    ))
-                }
-            }
-
-            completionGate(reply)?.let { return it }
             networkStop(reply)?.let { return it }
-            groundingGate(reply)?.let { return it }
 
-            // بوابة ميكانيكية: لا يُقبل إعلان الانتهاء إذا كان Manifest قائماً والبوابة لم تجتز.
-            val manifest = if (chatMode == ChatMode.CODE && session != null) {
-                ManifestStore.read(prefs, session.chatId)
-            } else null
+            // بوابة ميكانيكية: تقرير فقط هنا، والبند يدخل الرسالة المجمّعة أدناه.
+            val manifest = if (chatMode == ChatMode.CODE && session != null) ManifestStore.read(prefs, session.chatId) else null
+            var manifestText = ""
             if (chatMode == ChatMode.CODE && manifest != null && gatesNeeded(used)) {
                 val report = ManifestStore.gate(prefs, session!!.chatId, manifest.root)
                 lastGateOk = report.ok
                 lastGateText = report.text()
-                // تخفيف البوابة الميكانيكية: فرصة إصلاح واحدة فقط بدل اثنتين، ثم يُرفض الإنهاء بتقرير واضح بلا حلقات إضافية.
-                if (!report.ok && gateNudges < 1) {
-                    gateNudges++
-                    session.recordNote("البوابة الميكانيكية رفضت الإنهاء")
-                    CheckpointStore.save(prefs, session)
-                    historyBuffer.add(ChatTurn("user", current))
-                    historyBuffer.add(ChatTurn("assistant", reply))
-                    current = "⛔ لا يمكن إنهاء المهمة: البوابة الميكانيكية لم تجتز.\n" +
-                        report.text() + "\n\nأصلح الأخطاء المذكورة أعلاه (ملفات ناقصة/فارغة/يتيمة/اختبارات معبوث بها) " +
-                        "ثم استخدم gate_run مرة أخرى قبل تقديم إجابة نهائية."
-                    return Turn.Next(current)
-                }
-                if (!report.ok) {
-                    return Turn.Done(finish(
-                        reply + "\n\nلم أعلن الاكتمال لأن البوابة رفضت:\n" + report.text(),
-                        false, "بوابة الجودة رفضت الإنهاء"
-                    ))
-                }
+                if (!report.ok) manifestText = report.text()
             }
-            // طلب إذن كتابة لم يُمنح بعد: اعرضه كسؤال قرار صريح واحفظ الجلسة،
-            // حتى تصل موافقة المستخدم إلى نفس الحالة بدل أن يُغلق الدور كأن المهمة اكتملت.
+            // طلب إذن كتابة لم يُمنح بعد: سؤال قرار صريح واحد يُحفظ معه الدور، لا حلقة.
             if (!answerOnly && !memory.writeGranted && isPermissionAsk(reply)) {
                 val question = reply.trim()
                 session?.askQuestion(question)
@@ -1310,158 +1268,152 @@ object ToolAgent {
                 onProgress?.invoke("💬 بانتظار قرارك بشأن الإذن")
                 return Turn.Done(Result(askWithReport(question), used, complete = false, responded = memory.responded))
             }
-            // مهمة تنفيذية بلا أي أداة = غالباً النموذج اكتفى بالكلام. ندفعه للتنفيذ مرتين قبل القبول.
-            if (forceExecution && !answerOnly && used.isEmpty() && nudges < 2 && groups.isNotEmpty() &&
-                System.currentTimeMillis() + 45_000 < deadline
-            ) {
+            val inTime = System.currentTimeMillis() + 45_000L < deadline
+            // مهمة تنفيذية بلا أي أداة = غالباً النموذج اكتفى بالكلام: دفعة واحدة ثم يُحكم بالنتيجة (الميزانية المشتركة).
+            if (forceExecution && !answerOnly && used.isEmpty() && nudges < 2 && groups.isNotEmpty() && inTime) {
                 val trimmed = reply.trim()
                 if (nudges == 0 && TRAILING_QUESTION.containsMatchIn(trimmed.takeLast(400))) {
                     session?.askQuestion(trimmed)
                     memory.checkpoint(historyBuffer + ChatTurn("user", current) + ChatTurn("assistant", reply), current)
                     session?.let { CheckpointStore.save(prefs, it) }
-                    return Turn.Done(Result(
-                        askWithReport(trimmed),
-                        used,
-                        complete = false,
-                        responded = memory.responded
-                    ))
+                    return Turn.Done(Result(askWithReport(trimmed), used, complete = false, responded = memory.responded))
                 }
-                nudges++
-                historyBuffer.add(ChatTurn("user", current))
-                historyBuffer.add(ChatTurn("assistant", reply))
-                current = "لم تستخدم أي أداة بعد، وهذه مهمة تتطلب تنفيذاً فعلياً. " +
-                    "لا تطلب من المستخدم إرفاق ملفات ولا تدّعِ أنك عدّلت أو رفعت شيئاً. " +
-                    "ابدأ الآن باستدعاء أداة مناسبة (مثل file_tree أو github_list_tree ثم file_read/github_read_file) " +
-                    "بصيغة [[TOOL]]{\"name\":\"...\",\"args\":{...}}[[/TOOL]]. " +
-                    "إن كانت الأداة أو المفتاح غير متاح فاذكر ذلك بصراحة واقترح الخطوة التالية."
-                return Turn.Next(current)
-            }
-            if (memory.hasUncertainMutation()) {
-                // لا نتوقف عند أول شك: ندفع النموذج للتحقق الفعلي بأداة قراءة ثم المتابعة (حتى 3 مرات).
-                if (endNudges < 3 && System.currentTimeMillis() + 45_000L < deadline) {
-                    endNudges++
+                if (budget.allow("start", 2)) {
+                    nudges++
                     historyBuffer.add(ChatTurn("user", current))
                     historyBuffer.add(ChatTurn("assistant", reply))
-                    current = "توجد عملية تعديل سابقة غير مؤكدة النتيجة. تحقق من حالتها الفعلية الآن بأداة قراءة (file_read بنطاق الأسطر أو github_read_file) " +
-                        "ثم أكمل المهمة: إن لم يُطبَّق التعديل فنفّذه بـ file_edit، وإن طُبّق فتابع الخطوة التالية."
+                    current = "لم تستخدم أي أداة بعد، وهذه مهمة تتطلب تنفيذاً فعلياً. " +
+                        "لا تطلب من المستخدم إرفاق ملفات ولا تدّعِ أنك عدّلت أو رفعت شيئاً. " +
+                        "ابدأ الآن باستدعاء أداة مناسبة (مثل file_tree أو github_list_tree ثم file_read/github_read_file) " +
+                        "بصيغة [[TOOL]]{\"name\":\"...\",\"args\":{...}}[[/TOOL]]. " +
+                        "إن كانت الأداة أو المفتاح غير متاح فاذكر ذلك بصراحة واقترح الخطوة التالية."
                     return Turn.Next(current)
                 }
-                // بعد ثلاث محاولات تحقق لا نُنهي المهمة فاشلة: العملية قد تكون نُفذت أو لا، ولا قراءة تحسمها. نسجّل ذلك
-                // في سجل العمل ونتابع الختام الصادق (الملخص يذكر أن الأثر لم يُحسم) بدل إيقاف مهمة سليمة.
-                session?.recordNote("عملية تعديل بقيت غير مؤكدة بعد التحقق؛ تُذكر في الملخص ولا توقف المهمة")
-                memory.resolveUncertain("")
             }
             if (AnswerGuard.claimsCompletedAction(reply) && okMutations == 0 && !memory.hasConfirmedMutation()) {
                 return Turn.Done(finish("رفضت إعلان تعديل أو رفع بلا نتيجة أداة تؤكده. لم أعتبر المهمة مكتملة.", false, "لا دليل على تنفيذ التعديل"))
             }
-            // ردّ فارغ المعنى («(استدعاء أدوات)») أو مهمة تعديل لم تُنفَّذ فيها أي خطوة كتابة: لا يُعلَن الاكتمال.
+
+            // ===== بوابة الإنهاء الموحّدة: اجمع كل البنود المتبقية =====
+            val unmet = mutableListOf<Unmet>()
             val bareReply = ToolMarkup.strip(reply).replace(ASK, "").replace(ASK_ALT, "").trim()
+            val readOnlyTask = readOnly || WriteIntent.isReadOnlyRequest(userRequest)
+            val mutationIntent = WriteIntent.hasMutationIntent(userRequest)
+            if (needsVerify && !syntaxVerified) {
+                unmet += Unmet(
+                    "verify",
+                    "عدّلت ملفات برمجية دون تشغيل أدوات التحقق: استدعِ code_doctor أو gate_run الآن.",
+                    "تعديل كود دون فحص (code_doctor/gate_run) — راجع التعديلات يدوياً قبل الاعتماد عليها"
+                )
+            }
+            if (manifestText.isNotBlank()) {
+                unmet += Unmet(
+                    "manifest",
+                    "البوابة الميكانيكية لم تجتز:\n" + manifestText + "\nأصلح الأخطاء (ملفات ناقصة/فارغة/يتيمة) ثم gate_run.",
+                    "البوابة الميكانيكية رفضت: " + manifestText.lineSequence().firstOrNull().orEmpty().take(140)
+                )
+            }
+            planUnmet()?.let { unmet += it }
+            groundingUnmet(reply)?.let { unmet += it }
+            if (memory.hasUncertainMutation()) {
+                unmet += Unmet(
+                    "uncertain",
+                    "توجد عملية تعديل سابقة غير مؤكدة النتيجة: تحقق من حالتها بأداة قراءة (file_read بنطاق الأسطر أو github_read_file) ثم أكمل؛ " +
+                        "إن لم يُطبَّق التعديل فنفّذه بـ file_edit.",
+                    "عملية تعديل بقيت غير مؤكدة", soft = true
+                )
+            }
+            val unfinishedWork = mutationIntent && okMutations == 0 && !answerOnly && !readOnlyTask
             val placeholderReply = bareReply.length < 90 && PLACEHOLDER_REPLY.containsMatchIn(bareReply)
-            val unfinishedWork = WriteIntent.hasMutationIntent(userRequest) && okMutations == 0 &&
-                !answerOnly && !readOnly && !WriteIntent.isReadOnlyRequest(userRequest)
-            if ((placeholderReply || unfinishedWork) && endNudges < 4 && System.currentTimeMillis() + 45_000L < deadline) {
-                endNudges++
-                historyBuffer.add(ChatTurn("user", current))
-                historyBuffer.add(ChatTurn("assistant", reply))
-                current = "ردّك السابق لا يتضمن نتيجة فعلية، ولم تُنفَّذ بعد خطوات التعديل المطلوبة في طلب المستخدم. " +
-                    "نفّذ الخطوة التالية الآن بإرسال استدعاء الأداة نفسه ([[TOOL]]{\"name\":...}[[/TOOL]]) دون وصف أو عبارة مثل «استدعاء أدوات». " +
-                    "إن احتجت إذناً أو توضيحاً فاسأل المستخدم بسؤال واضح."
-                return Turn.Next(current)
-            }
             if (unfinishedWork) {
-                session?.let { CheckpointStore.save(prefs, it) }
-                return Turn.Done(finish(
-                    reply.trim() + "\n\n⚠️ لم أعتبر المهمة مكتملة: طلبك يتضمن تعديلاً ولم يُنفَّذ أي تعديل فعلي.",
-                    false, "لم يُنفَّذ أي تعديل"
-                ).copy(stalled = true))
+                unmet += Unmet(
+                    "nochange",
+                    "لم تُنفَّذ بعد أي خطوة تعديل مما طلبه المستخدم: نفّذ الخطوة التالية الآن باستدعاء الأداة نفسه دون وصف. إن احتجت إذناً أو توضيحاً فاسأل بسؤال واضح.",
+                    "طلبك يتضمن تعديلاً ولم يُنفَّذ أي تعديل فعلي", stalls = true
+                )
+            } else if (placeholderReply) {
+                unmet += Unmet(
+                    "placeholder",
+                    "ردّك السابق بلا نتيجة فعلية: أرسل استدعاء الأداة نفسه أو الإجابة الفعلية دون عبارة مثل «استدعاء أدوات».",
+                    "ردّ بلا مضمون", soft = true
+                )
             }
-            // خطوة مطلوبة صراحةً لم تُنفَّذ (فتح PR / دمجه بعد نجاح البناء): لا يُقبل الختام قبلها.
-            if (System.currentTimeMillis() + 45_000L < deadline) {
-                phases.requiredStep(userRequest, used)?.let { step ->
-                    session?.recordNote("خطوة مطلوبة لم تُنفَّذ؛ دُفع المزود إليها")
-                    historyBuffer.add(ChatTurn("user", current))
-                    historyBuffer.add(ChatTurn("assistant", reply))
-                    current = step
-                    return Turn.Next(current)
-                }
-            }
-            // خطوة مطلوبة صراحةً لم تُنفَّذ (حذف الفرع التجريبي الذي أُنشئ): لا يُقبل الختام قبلها.
-            if (endNudges < 2 && "github_create_branch" in used &&
-                "github_delete_branch" !in used && "github_delete_branches" !in used &&
-                DELETE_BRANCH_REQUEST.containsMatchIn(userRequest) &&
-                System.currentTimeMillis() + 45_000L < deadline
+            if (inTime) phases.requiredStep(userRequest, used)?.let { unmet += Unmet("step", it, "خطوة طلبتَها صراحةً لم تُنفَّذ", soft = true) }
+            if ("github_create_branch" in used && "github_delete_branch" !in used && "github_delete_branches" !in used &&
+                DELETE_BRANCH_REQUEST.containsMatchIn(userRequest)
             ) {
-                endNudges++
-                historyBuffer.add(ChatTurn("user", current))
-                historyBuffer.add(ChatTurn("assistant", reply))
-                current = "لم تكتمل المهمة: طلب المستخدم حذف الفرع الذي أنشأته ولم تستدعِ github_delete_branch (أو github_delete_branches) بعد. " +
-                    "استدعِه الآن للفرع التجريبي نفسه (وليس الفرع الافتراضي) ثم أعطِ الملخص النهائي."
-                return Turn.Next(current)
-            }
-            // تدقيق ختامي عند الشك فقط (تخفيف الحراسة): مهمة موثقة بنتيجة أداة ناجحة وبلا فشل في الذيل تُختَم مباشرة.
-            if (!finalAuditDone &&
-                needsFinalAudit(
-                    mutationIntent = WriteIntent.hasMutationIntent(userRequest),
-                    readOnly = readOnly,
-                    answerOnly = answerOnly,
-                    toolsUsed = used.isNotEmpty(),
-                    okMutations = okMutations,
-                    trailingFails = trailingFails
-                ) &&
-                System.currentTimeMillis() + 45_000L < deadline
-            ) {
-                finalAuditDone = true
-                session?.recordNote("تدقيق ختامي: مطابقة كل بنود الطلب بأدلة قبل إعلان الاكتمال")
-                publish("🧾 مطابقة بنود طلبك قبل إعلان الاكتمال")
-                historyBuffer.add(ChatTurn("user", current))
-                historyBuffer.add(ChatTurn("assistant", reply))
-                current = "قبل أن تُنهي: أعد قراءة طلب المستخدم الحرفي:\n«" + userRequest.replace('\n', ' ').take(600) + "»\n" +
-                    "قسّمه إلى بنوده، وتحقق من كل بند بأداة قراءة إن لم تكن متأكداً (مثلاً ابحث عن اسم ما طُلب حذفه فلا يظهر). " +
-                    "إن بقي بند لم يُنفَّذ فنفّذه الآن بالأدوات ولا تُنهِ. " +
-                    "فقط إذا اكتملت كل البنود فاكتب ختاماً بلغة بسيطة يفهمها المستخدم بهذا الشكل: " +
-                    "«تم: …» (ما تغيّر ولماذا)، «الدليل: …» (ملف/أداة/نتيجة)، «لم يتم: …» (إن وُجد، وسببه)، «المطلوب منك: …» (إن وُجد). " +
-                    "ولا تدّعِ شيئاً لم تؤكده أداة."
-                return Turn.Next(current)
+                unmet += Unmet(
+                    "branchdel",
+                    "طلب المستخدم حذف الفرع الذي أنشأته ولم تستدعِ github_delete_branch بعد: استدعِه للفرع التجريبي نفسه (لا الافتراضي).",
+                    "لم يُحذف الفرع التجريبي المطلوب حذفه", soft = true
+                )
             }
             if (ciGateNeeded(phases.awaitingCi, false, readOnly, answerOnly) && !phases.buildFailed) {
-                if (ciNudges < 3 && System.currentTimeMillis() + 45_000L < deadline) {
-                    ciNudges++
-                    session?.recordNote("دفع بلا بناء ناجح مؤكد؛ دُفع المزود لانتظار CI ($ciNudges/3)")
-                    publish("🔎 لم يتأكد نجاح البناء بعد — أطلب من $label انتظاره ($ciNudges/3)")
-                    historyBuffer.add(ChatTurn("user", current))
-                    historyBuffer.add(ChatTurn("assistant", reply))
-                    current = "دفعت تعديلات ولم يتأكد نجاح البناء، فلا يُقبل إعلان الاكتمال. إذا لم توجد عملية بناء فأنشئ PR أو شغّل workflow_dispatch، وإلا استدعِ github_wait_run بفرع العمل، " +
-                        "وإن نجح فأبلغ المستخدم برابط PR (الدمج يحتاج طلبه الصريح فستظهر له بطاقة موافقة)، وإن فشل فاستدعِ build_diagnose وأصلح وادفع إلى الفرع نفسه. أرسل الاستدعاء مباشرة بلا مقدمة."
-                    return Turn.Next(current)
-                }
-                session?.let { CheckpointStore.save(prefs, it) }
-                return Turn.Done(finish(
-                    reply + "\n\n⚠️ لم أعتبر المهمة مكتملة: دُفعت تعديلات ولم يتأكد نجاح بنائها بعد. حُفظت الجلسة ويُتابع من النقطة نفسها.",
-                    false, "بناء غير متحقق"
-                ))
+                unmet += Unmet(
+                    "ci",
+                    "دفعت تعديلات ولم يتأكد نجاح البناء: إن لم توجد عملية بناء فأنشئ PR أو شغّل workflow_dispatch، وإلا استدعِ github_wait_run بفرع العمل؛ " +
+                        "عند الفشل build_diagnose ثم أصلح وادفع للفرع نفسه، وعند النجاح أبلغ المستخدم برابط PR (الدمج بطلبه الصريح).",
+                    "دُفعت تعديلات ولم يتأكد نجاح بنائها بعد"
+                )
             }
             if (phases.buildFailed && !readOnly && !answerOnly) {
-                if (buildNudges < 4 && System.currentTimeMillis() + 45_000L < deadline) {
-                    buildNudges++
-                    session?.recordNote("فشل البناء قائم؛ دُفع المزود للفحص والإصلاح ($buildNudges/4)")
-                    publish("🔧 البناء فاشل — أطلب من $label الفحص والإصلاح ($buildNudges/4)")
-                    historyBuffer.add(ChatTurn("user", current))
-                    historyBuffer.add(ChatTurn("assistant", reply))
-                    current = "آخر بناء فشل ولم يُصلَح بعد، فلا يُقبل ختام المهمة. لا تكتب تقرير فشل ولا تنتظر أمراً. " +
-                        "استدعِ الآن build_diagnose على سجل الفشل (أو github_run_logs)، ثم صحّح الملفات، ثم github_push_workspace، " +
-                        "ثم تابع تشغيل CI المناسب وgithub_wait_run. إن تعذّر تشخيص السبب فتوقف واذكر الدليل بدل تكرار المحاولة بلا تغيير. أرسل استدعاء الأداة مباشرة بلا مقدمة."
-                    return Turn.Next(current)
-                }
-                session?.providerFailed(label, "توقف بعد فشل البناء دون إصلاحه")
-                session?.let { CheckpointStore.save(prefs, it) }
-                return Turn.Done(finish(
-                    "فشل البناء لم يُصلَح، وحُفظ السياق ليتابع مزود بديل من النقطة نفسها.",
-                    false, "فشل البناء لم يُصلَح"
-                ).copy(stalled = true, protocolStall = true))
+                unmet += Unmet(
+                    "build",
+                    "آخر بناء فشل ولم يُصلَح: استدعِ build_diagnose على سجل الفشل (أو github_run_logs) ثم صحّح الملفات دفعة واحدة، " +
+                        "ثم github_push_workspace وتابع github_wait_run. إن تعذّر التشخيص فاذكر الدليل بدل تكرار المحاولة بلا تغيير.",
+                    "آخر بناء فشل ولم يُصلَح", stalls = true, protocol = true
+                )
             }
-            contractGate(reply)?.let { return it }
-            val contract = if (TaskContract.required(answerOnly, readOnly || WriteIntent.isReadOnlyRequest(userRequest),
-                    used.isNotEmpty(), WriteIntent.hasMutationIntent(userRequest), okMutations)
+            contractUnmet()?.let { unmet += it }
+            // تدقيق ختامي عند الشك فقط، ولا يُضاف إن كان هناك بند فعلي آخر.
+            if (unmet.none { !it.soft } && !finalAuditDone && inTime &&
+                needsFinalAudit(
+                    mutationIntent = mutationIntent, readOnly = readOnly, answerOnly = answerOnly,
+                    toolsUsed = used.isNotEmpty(), okMutations = okMutations, trailingFails = trailingFails
+                )
+            ) {
+                finalAuditDone = true
+                unmet += Unmet(
+                    "audit",
+                    "أعد قراءة طلب المستخدم الحرفي «" + userRequest.replace('\n', ' ').take(600) + "» وقسّمه إلى بنود وتحقق من كل بند بأداة إن لم تكن متأكداً؛ " +
+                        "ثم اكتب ختاماً بسيطاً: «تم: …» «الدليل: …» «لم يتم: …» «المطلوب منك: …» ولا تدّعِ شيئاً لم تؤكده أداة.",
+                    "تدقيق ختامي لبنود الطلب", soft = true
+                )
+            }
+
+            if (unmet.isNotEmpty() && inTime && budget.allow("finish", 3)) {
+                for (u in unmet) when (u.kind) {
+                    "verify" -> gateNudges++
+                    "plan" -> planNudges++
+                    "grounding" -> groundingNudges++
+                    "ci" -> ciNudges++
+                    "build" -> buildNudges++
+                    "contract" -> contractNudges++
+                    else -> endNudges++
+                }
+                session?.recordNote("بوابة الإنهاء الموحّدة: ${unmet.size} بنود في رسالة واحدة (" + unmet.joinToString("،") { it.kind } + ")")
+                session?.let { CheckpointStore.save(prefs, it) }
+                publish("🔎 ${unmet.size} بنود قبل الإنهاء — أطلبها من $label دفعة واحدة")
+                historyBuffer.add(ChatTurn("user", current))
+                historyBuffer.add(ChatTurn("assistant", reply))
+                current = FinishReport.pushPrompt(unmet)
+                return Turn.Next(current)
+            }
+            // الميزانية نفدت أو لم يتقدّم النموذج بعد التذكير: لا تذكير ثانٍ أعمى.
+            if (unmet.any { it.kind == "uncertain" }) memory.resolveUncertain("")
+            val hard = unmet.filter { !it.soft }
+            if (hard.isNotEmpty()) {
+                if (hard.any { it.kind == "build" }) session?.providerFailed(label, "توقف بعد فشل البناء دون إصلاحه")
+                session?.recordNote("توقف صادق: " + hard.joinToString("،") { it.kind } + " (نفدت ميزانية التذكير أو لا تقدّم)")
+                session?.let { CheckpointStore.save(prefs, it) }
+                val head = reply.trim().takeIf { it.isNotBlank() && !it.contains("استدعاء أدوات") }.orEmpty()
+                return Turn.Done(finish(
+                    (if (head.isNotBlank()) head + "\n\n" else "") + FinishReport.stopText(hard),
+                    false, hard.first().summary.take(80)
+                ).copy(stalled = hard.any { it.stalls }, protocolStall = hard.any { it.protocol }))
+            }
+
+            val contract = if (TaskContract.required(answerOnly, readOnlyTask, used.isNotEmpty(), mutationIntent, okMutations)
             ) TaskContract.load(prefs, session?.chatId.orEmpty()) else null
             val modelAnswer = finalAnswer(reply, used, lastSubstantive)
             val answer = if (contract == null) modelAnswer else listOf(
@@ -1474,13 +1426,13 @@ object ToolAgent {
                 return Turn.Done(finish(answer, false, "بنود لم تُنجز في عقد الإنهاء"))
             }
             val verdict = CompletionGuard.verdict(
-                mutationIntent = WriteIntent.hasMutationIntent(userRequest),
-                readOnly = readOnly || WriteIntent.isReadOnlyRequest(userRequest),
+                mutationIntent = mutationIntent,
+                readOnly = readOnlyTask,
                 answerOnly = answerOnly,
                 toolsUsed = used.size,
                 okMutations = okMutations,
                 trailingFailures = trailingFails,
-                replyBlank = ToolMarkup.strip(reply).replace(ASK, "").replace(ASK_ALT, "").isBlank()
+                replyBlank = bareReply.isBlank()
             )
             if (!verdict.complete) {
                 session?.recordNote("رُفض إعلان الاكتمال: " + verdict.why)
@@ -1496,8 +1448,6 @@ object ToolAgent {
                 answer + if (lastGateText.isNotBlank() && lastGateOk) "\n\nبوابة الجودة: " + lastGateText.lineSequence().firstOrNull().orEmpty() else "",
                 true
             ))
-        // غير قابل للوصول: كل المسارات أعلاه تعيد قراراً.
-        return Turn.Next(current)
         }
 
         /** مسار الرد بأدوات: بطاقات الإذن والمخاطر والوصول، تنفيذ الدفعة، سجل النتائج، وتمديد الميزانية. */
@@ -1520,7 +1470,7 @@ object ToolAgent {
             lastSignature = signature
         }
         if (repeated >= 2) {
-            if (repeatNudges < 2) {
+            if (repeatNudges < 2 && budget.allow("repeat", 2)) {
                 repeatNudges++
                 session?.recordNote("تكرار نفس الاستدعاء؛ صُحّح مسار المزود ($repeatNudges/2)")
                 historyBuffer.add(ChatTurn("user", current))
@@ -1998,7 +1948,10 @@ object ToolAgent {
                         }
                         continue
                     }
-                    when (val out = stats.timedTools { executeBatch(reply, calls) }) {
+                    val handledBefore = okCount + failCount
+                    val batchOut = stats.timedTools { executeBatch(reply, calls) }
+                    if (okCount + failCount > handledBefore) budget.progress()
+                    when (val out = batchOut) {
                         is Turn.Done -> return out.result
                         is Turn.Next -> current = out.prompt
                         is Turn.Proceed -> {}
