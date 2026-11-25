@@ -41,6 +41,9 @@ internal class PhaseTracker {
     /** دُفعت تعديلات ولم يتأكد نجاح بنائها بعد (والبحث بلا نتيجة لا يثبت غياب CI). يبقى صحيحاً حتى لو عُدّلت ملفات بعد الدفع. */
     val awaitingCi: Boolean get() = unverifiedPush
 
+    /** بحث CI انتهى بلا عملية بناء: بوابة الـCI لا تُلزم حينها. كان هذا العلم داخلياً فتُمرَّر false دائماً. */
+    val ciMissingKnown: Boolean get() = ciMissing
+
     /** آخر نتيجة بناء حقيقية فاشلة ولم تُستبدل بنتيجة أحدث (الفشل الأقدم من دفعتنا لا يُحسب). */
     val buildFailed: Boolean get() = buildBroken
 

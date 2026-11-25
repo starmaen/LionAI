@@ -767,6 +767,7 @@ object ToolAgent {
                 workLog.takeLast(8).forEach { sb.append("- ").append(it.take(140)).append('\n') }
             }
             if (!complete) sb.append(ledger.render())
+            else if (failCount > 0) sb.append(ledger.render().take(400))
             return sb.toString().trimEnd()
         }
         /** بنود الطلب المرقّمة تصير معيار إنجاز يراه المزود من أول خطوة (للمهام الجديدة فقط، لا للاستئناف). */
@@ -1348,7 +1349,7 @@ object ToolAgent {
                     "لم يُحذف الفرع التجريبي المطلوب حذفه", soft = true
                 )
             }
-            if (ciGateNeeded(phases.awaitingCi, false, readOnly, answerOnly) && !phases.buildFailed) {
+            if (ciGateNeeded(phases.awaitingCi, phases.ciMissingKnown, readOnly, answerOnly) && !phases.buildFailed) {
                 unmet += Unmet(
                     "ci",
                     "دفعت تعديلات ولم يتأكد نجاح البناء: إن لم توجد عملية بناء فأنشئ PR أو شغّل workflow_dispatch، وإلا استدعِ github_wait_run بفرع العمل؛ " +
@@ -1454,9 +1455,11 @@ object ToolAgent {
         private suspend fun executeBatch(reply: String, calls: List<ToolCall>): Turn {
 
         // شرح النموذج المرافق للأدوات يظهر في المحادثة بدل أن يضيع داخل مسار التنفيذ.
+        // بند إعلان التقدم (3): نص «سأقرأ الملف ثم أعدّل…» مع دفعة أدوات هو إعلان مرحلة حقيقي
+        // (الأدوات بعده تثبت أنه سيُنفّذ)، فلا يُصفّى بعد الآن بفلتر الوعود الذي كان يحجبه.
         if (onNarration != null) {
             val narration = ToolMarkup.strip(reply).replace(ASK, "").replace(ASK_ALT, "").trim()
-            if (narration.length >= 12 && narration != lastNarration && !isIntentOnly(narration)) {
+            if (narration.length >= 12 && narration != lastNarration) {
                 lastNarration = narration
                 onNarration.invoke(narration.take(700))
             }
@@ -1746,15 +1749,33 @@ object ToolAgent {
                     receipt.optString("state") == "done")
                 cached != null -> ToolResult(call.name, "نتيجة قراءة محفوظة لهذه المهمة (refresh=true لإعادة التحقق):\n" + cached + phases.repeatHint(fingerprint), true)
                 mutating -> {
-                    check(memory.beginMutation(fingerprint)) { "بلغ سجل العمليات حدّه؛ توقف آمن دون تنفيذ إضافي" }
+                    // بند تصحيح الأخطاء (6): فشل حفظ نقطة الأمان لا يُسقط الحلقة كلها بخطأ عام،
+                    // بل يُعاد كنتيجة أداة واضحة (كان check يرمي استثناءً يلغي التقرير النهائي كله).
+                    val beganMutation = memory.beginMutation(fingerprint)
                     memory.checkpoint(historyBuffer, current)
-                    check(session != null && prefs.edit().putString("ckpt_" + session.chatId, session.toJson().toString()).commit()) {
-                        "تعذر حفظ نقطة أمان قبل التعديل؛ لم أنفذ العملية"
-                    }
-                    AiTools.execute(toolContext, call).also {
-                        // رفض قبل التنفيذ (وسائط/إذن): لا أثر له، فلا يُسجَّل «غير مؤكد» ولا يُمنع تكراره بعد التصحيح.
-                        if (it.executed) memory.recordMutation(fingerprint, it.output, it.ok, call.name in LOCAL_FILE_MUTATIONS || serverRejected(it), path, remote = call.name.startsWith("github_"))
-                        else memory.discardMutation(fingerprint)
+                    val sess = session
+                    val saved = beganMutation && sess != null && runCatching {
+                        prefs.edit().putString("ckpt_" + sess.chatId, sess.toJson().toString()).commit()
+                    }.getOrDefault(false)
+                    when {
+                        !beganMutation -> ToolResult(
+                            call.name,
+                            "⛔ بلغ سجل العمليات حدّه؛ توقف آمن دون تنفيذ إضافي. اختم بالمتوفر من العمل أو اطلب توجيهاً.",
+                            false, executed = false
+                        )
+                        !saved -> {
+                            memory.discardMutation(fingerprint)
+                            ToolResult(
+                                call.name,
+                                "⛔ تعذر حفظ نقطة الأمان قبل التعديل؛ لم أنفذ العملية حفاظاً على تقدّمك. أعد المحاولة، وإن تكرر فاختم بما أُنجز واطلب توجيهاً.",
+                                false, executed = false
+                            )
+                        }
+                        else -> AiTools.execute(toolContext, call).also {
+                            // رفض قبل التنفيذ (وسائط/إذن): لا أثر له، فلا يُسجَّل «غير مؤكد» ولا يُمنع تكراره بعد التصحيح.
+                            if (it.executed) memory.recordMutation(fingerprint, it.output, it.ok, call.name in LOCAL_FILE_MUTATIONS || serverRejected(it), path, remote = call.name.startsWith("github_"))
+                            else memory.discardMutation(fingerprint)
+                        }
                     }
                 }
                 else -> (prefetched[call] ?: AiTools.execute(toolContext, call)).also {
@@ -1788,12 +1809,21 @@ object ToolAgent {
                 call.name, result.ok, call.args.optBoolean("dry_run", false),
                 call.name in LOCAL_FILE_MUTATIONS, call.name in VERIFY_TOOLS
             )
-            phases.takeChange()?.let { session?.recordNote("المرحلة: " + it.label) }
+            phases.takeChange()?.let {
+                session?.recordNote("المرحلة: " + it.label)
+                // بند إعلان التقدم (3): تغيّر مرحلة العمل يُعلن في بطاقة الحالة فوراً لا في السجل الداخلي وحده.
+                publish("🧭 المرحلة: " + it.label)
+            }
             workLog.add(
                 if (result.ok) "✅ $desc"
                 else "❌ $desc — " + result.output.lineSequence().map { it.trim() }.firstOrNull { it.isNotBlank() }.orEmpty().take(110)
             )
             ledger.record(call.name, path.ifBlank { target }, result.ok, result.output)
+            // بند الخطة المرئية (1): كتابة الخطة أو تحديثها تظهر كرسالة في الشات فوراً،
+            // وكانت تُحفظ داخلياً فقط فلا يرى المستخدم خطة مهمته أبداً.
+            if (call.name == "todo_write" && result.ok && onNarration != null && result.output.isNotBlank()) {
+                onNarration.invoke(result.output.take(700))
+            }
             if (result.ok && call.name == "file_present") {
                 FileDelivery.paths(result.output).forEach { presented.add(it) }
             }

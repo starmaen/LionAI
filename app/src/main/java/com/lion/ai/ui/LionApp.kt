@@ -1450,13 +1450,21 @@ fun LionApp() {
             var promptForApi = llmPrompt
             var promptForWeb = llmPromptWeb
             if (image != null && routesToTry.isNotEmpty()) {
-                val seeing = routesToTry.filter {
+                val seesImage: (Route) -> Boolean = {
                     WebChatRuntime.handles(it.provider) || LlmClient.supportsVision(it.provider, it.model)
                 }
-                if (seeing.isNotEmpty()) {
-                    routesToTry = seeing
-                } else {
-                    toolStatus[chatId] = "🖼️ لا يوجد مزود رؤية في الخطة — أحوّل الصور إلى نص ثم أرسل الرسالة…"
+                val seeing = routesToTry.filter { seesImage(it) }
+                // مزودك المثبّت إن لم يرَ الصور يبقى في القائمة (تُحوَّل الصورة إلى نص) ولا يُحذف —
+                // كان الفلتر يسقطه صامتاً ويحرم المستخدم من مزوده المختار.
+                val pinnedLacksVision = routesToTry.any {
+                    (it.provider == chosenProvider || it.provider == stickProvider) && !seesImage(it)
+                }
+                if (seeing.isEmpty() || pinnedLacksVision) {
+                    toolStatus[chatId] = if (pinnedLacksVision) {
+                        "🖼️ مزودك المثبّت لا يرى الصور — أحوّل الصور إلى نص وأبقيه في القائمة كما وعدتك…"
+                    } else {
+                        "🖼️ لا يوجد مزود رؤية في الخطة — أحوّل الصور إلى نص ثم أرسل الرسالة…"
+                    }
                     val vision = withContext(Dispatchers.IO) { ImageToText.describe(prefs, image, prompt) }
                     val block = if (vision != null) {
                         ImageToText.asPromptBlock(image.displayName(), vision)
@@ -1468,6 +1476,8 @@ fun LionApp() {
                     promptForWeb = llmPromptWeb + "\n\n" + block
                     turnImage = null
                     toolStatus.remove(chatId)
+                } else {
+                    routesToTry = seeing
                 }
             }
             // التحية لا تحتاج سجل الحوار كاملاً؛ نرسل آخر دورين فقط لتقليل الزمن.
@@ -1499,9 +1509,19 @@ fun LionApp() {
                     opsDone = true
                 }
             }
-            for (route in (if (opsDone) emptyList() else routesToTry)) {
+            // بند المتابعة حتى الاكتمال (7): إن نفدت قائمة المحاولات الأولى بلا نجاح وبقي زمن المهمة،
+            // تُوسَّع القائمة من مسارات الإنقاذ حتى جولتين إضافيتين بدل الخروج مبكراً بلا إجابة.
+            var persistencePass = 0
+            var attemptList = if (opsDone) emptyList<Route>() else routesToTry
+            var routeCursor = 0
+            while (routeCursor < attemptList.size) {
+                val route = attemptList[routeCursor]
+                routeCursor++
                 if (System.currentTimeMillis() > deadline) break
                 val started = System.currentTimeMillis()
+                // بند إعلان التقدم (3): كل محاولة مزود تُعلن في بطاقة الحالة فور بدئها (كانت المحاولات تجري صامتة).
+                toolStatus[chatId] = "⏳ المحاولة $routeCursor/${attemptList.size}: " +
+                    SmartRouter.label(route, kind) + " عبر " + Channel.label(route.via)
                 val pinned = route.provider == chosenProvider || route.provider == stickProvider
                 // المزود العامل/المختار يأخذ مهلة المهمة كاملة. لا يُستبدل لأنه بطيء.
                 val routeBudget = when {
@@ -1560,13 +1580,17 @@ fun LionApp() {
                                     toolStatus[chatId] = composeProgress(chatId)
                                 }
                             )
-                        }.getOrElse { ToolAgent.Result("⚠️ تعذر تشغيل الأدوات: ${it.message ?: it.javaClass.simpleName}", emptyList(), complete = false, responded = session.continuity.responded) }
+                        }.getOrElse { e ->
+                            // إلغاء المستخدم (زر التوقف) لا يُبتلَع كخطأ مزود: يُعاد رفعه كي لا تُستهلك محاولات بديلة بعد الإيقاف.
+                            if (e is kotlinx.coroutines.CancellationException) throw e
+                            ToolAgent.Result("⚠️ تعذر تشغيل الأدوات: ${e.message ?: e.javaClass.simpleName}", emptyList(), complete = false, responded = session.continuity.responded)
+                        }
                     }
                 } else {
                     null
                 }
                 // No tool-less retry: it would discard execution state and can invent completion.
-                val r = agentResult?.answer ?: withContext(Dispatchers.IO) {
+                var r = agentResult?.answer ?: withContext(Dispatchers.IO) {
                     LlmClient.ask(
                         message = if (WebChatRuntime.handles(route.provider)) promptForWeb else promptForApi,
                         apiKey = keyOf(route.provider),
@@ -1581,6 +1605,41 @@ fun LionApp() {
                         via = route.via,
                         chatId = chatId
                     )
+                }
+                // بند تصحيح الأخطاء (6): خطأ عابر أو حدّ طلبات من المزود نفسه يُعاد مرة واحدة بانتظار قصير
+                // قبل التبديل (كان التبديل فورياً يهدر محاولة قد تنجح بعد ثوانٍ).
+                if (agentResult == null && LlmClient.isErrorReply(r)) {
+                    val failKind = QuotaGuard.classify(r)
+                    if (QuotaGuard.retryable(failKind)) {
+                        val waitMs = QuotaGuard.backoffMs(failKind, 1)
+                        if (System.currentTimeMillis() + waitMs + 10_000L < deadline) {
+                            toolStatus[chatId] = "♻️ " +
+                                (if (failKind == QuotaGuard.Kind.RATE) "حدّ طلبات" else "خطأ عابر") +
+                                " من " + RoutePolicy.shortName(route.provider) + " — إعادة المحاولة بعد " +
+                                (waitMs / 1000) + "ث قبل التبديل…"
+                            delay(waitMs)
+                            val retried = withContext(Dispatchers.IO) {
+                                LlmClient.ask(
+                                    message = if (WebChatRuntime.handles(route.provider)) promptForWeb else promptForApi,
+                                    apiKey = keyOf(route.provider),
+                                    provider = route.provider,
+                                    history = requestHistory,
+                                    modelOverride = route.model,
+                                    accountId = accountId(),
+                                    image = turnImage,
+                                    systemPrompt = systemPrompt,
+                                    readTimeoutMs = minOf(
+                                        attemptCap,
+                                        (deadline - System.currentTimeMillis()).coerceAtLeast(5_000L)
+                                    ).toInt(),
+                                    chatModeHint = chatMode,
+                                    via = route.via,
+                                    chatId = chatId
+                                )
+                            }
+                            if (!LlmClient.isErrorReply(retried)) r = retried
+                        }
+                    }
                 }
                 // Local pauses/budgets are not evidence that a responsive provider failed.
                 val stalled = agentResult?.stalled == true && !(manualMode && agentResult.protocolStall)
@@ -1601,21 +1660,40 @@ fun LionApp() {
                     // Reject an unsupported claim without silently replacing a responsive provider.
                     break
                 }
-                val low = !error && noTools && falseClaim
+                // بند الدقة: الرد الضعيف (رديء/متكرر/جدول غير مطلوب) لا يُقبَل نجاحاً كاملاً — يذهب للبدائل.
+                // (كانت قيمة low هنا دائماً false لأن falseClaim تُكسر الحلقة قبل حسابها، فلا تُستشار AnswerGuard أبداً.)
+                val low = !error && noTools && AnswerGuard.isLowQuality(r, kind, prompt)
                 SmartRouter.record(route, !error && !low, System.currentTimeMillis() - started)
                 if (!error && !low) {
                     reply = r
                     used = route
                     toolNames = agentResult?.tools.orEmpty()
-                    LlmClient.recordSuccess(route.provider, route.model)
-                    LastRoute.set(prefs, chatId, route)
-                    if (!manualMode) ProviderStick.set(prefs, chatId, route.provider, route.model)
+                    // الوكيل أجاب لكن الرد النهائي نفسه نص خطأ: يُعرض للمستخدم دون تسجيل نجاح للمزود
+                    // (كان يُسجّل المزود الفاشل سليماً ويُثبَّت لكل المهام التالية).
+                    if (!LlmClient.isErrorReply(r)) {
+                        LlmClient.recordSuccess(route.provider, route.model)
+                        LastRoute.set(prefs, chatId, route)
+                        if (!manualMode) ProviderStick.set(prefs, chatId, route.provider, route.model)
+                    }
                     break
                 }
                 if (!error && !falseClaim && fallback == null) fallback = route to r
                 failed.add(providerInfo(route.provider).shortName + if (low) " (رد غير موثوق)" else "")
-                if (agentRequested && routesToTry.indexOf(route) < routesToTry.lastIndex) {
+                if (agentRequested && routeCursor < attemptList.size) {
                     toolStatus[chatId] = "⏸ توقف المزود وحُفظ العمل السابق — نتابع مع مزود بديل"
+                }
+                // المتابعة حتى الاكتمال (بند 7): نفدت القائمة بلا نجاح ويبقى زمن — نضيف بدائل من مسارات الإنقاذ.
+                if (used == null && persistencePass < 2 && !manualMode && !agentRequested &&
+                    routeCursor >= attemptList.size && System.currentTimeMillis() < deadline - 15_000
+                ) {
+                    persistencePass++
+                    val fresh = RoutePolicy.mergeAttempts(plan, rescueRoutes, stickProvider)
+                        .filterNot { candidate -> attemptList.any { it == candidate } }
+                    if (fresh.isNotEmpty()) {
+                        toolStatus[chatId] = "🔁 لم ينجح أي مزود بعد ويبقى زمن المهمة — أضيف " + fresh.size +
+                            " بديلاً وأواصل (جولة استمرار " + persistencePass + ")"
+                        attemptList = fresh
+                    }
                 }
             }
             if (used == null) {

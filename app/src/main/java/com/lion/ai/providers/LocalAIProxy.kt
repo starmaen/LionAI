@@ -10,6 +10,7 @@ import com.lion.ai.agent.AnswerMode
 import com.lion.ai.agent.ChatMode
 import com.lion.ai.agent.ContextStore
 import com.lion.ai.agent.ProviderStick
+import com.lion.ai.agent.QuotaGuard
 import com.lion.ai.agent.Route
 import com.lion.ai.agent.RoutePolicy
 import com.lion.ai.agent.SmartRouter
@@ -468,6 +469,9 @@ object LocalAIProxy {
                     via = route.via
                 )
                 val ok = !LlmClient.isErrorReply(candidate)
+                // بند تصحيح الأخطاء (6): مزود فاشل هنا يُبرَّد مثل المسار الرئيسي،
+                // (كان يُسجّل فشله فقط فتُهدر محاولات لاحقة على حصة منتهية في كل طلب قادم عبر الوكيل المحلي).
+                if (!ok) QuotaGuard.mark(route.provider, QuotaGuard.classify(candidate))
                 SmartRouter.record(route, ok, System.currentTimeMillis() - started)
                 if (ok) {
                     reply = candidate
