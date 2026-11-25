@@ -148,6 +148,7 @@ import com.lion.ai.agent.ActiveChat
 import com.lion.ai.agent.AgentAsk
 import com.lion.ai.agent.AgentGate
 import com.lion.ai.agent.AgentInterrupt
+import com.lion.ai.agent.AutoResume
 import com.lion.ai.agent.AgentSessions
 import com.lion.ai.agent.AlarmIntents
 import com.lion.ai.agent.AnswerAttempt
@@ -347,6 +348,7 @@ fun LionApp() {
     // ملاحظة مقاطعة تنتظر انتهاء توقف الوكيل لتُرسل بعده في المحادثة نفسها.
     var queuedAfterRun by remember { mutableStateOf<String?>(null) }
     var suppressUserBubble by remember { mutableStateOf(false) }
+    val autoResumes = remember { mutableStateMapOf<String, Int>() }
     /** الرد الذي يستكمل المستخدم سياقه عبر زر "رد على هذا الرد". */
     var replyingTo by remember { mutableStateOf<Message?>(null) }
     val loadingChats = remember { mutableStateMapOf<String, Boolean>() }
@@ -1916,6 +1918,18 @@ fun LionApp() {
                     if (chatId == currentChat) queuedAfterRun = pending
                 }
             }
+            // متابعة تلقائية: توقف بلا اكتمال ولا سؤال معلّق ولا إيقاف من المستخدم ⇒ نكمل من النقطة نفسها بدل انتظار «تابع».
+            // ملاحظة المستخدم المنتظرة لها الأولوية، والسقف 3 دورات متتالية بلا تدخل منه.
+            if (queuedAfterRun == null && chatId == currentChat && used != null && AutoResume.shouldContinue(
+                    agentRan = agentRequested, standalone = standalone, complete = agentComplete, asked = agentAsked || session.pendingQuestion != null,
+                    usedTools = toolNames.isNotEmpty(), stopRequested = AgentInterrupt.isPending(chatId),
+                    replyText = reply, doneSoFar = autoResumes[chatId] ?: 0
+                )
+            ) {
+                autoResumes[chatId] = (autoResumes[chatId] ?: 0) + 1
+                suppressUserBubble = true
+                queuedAfterRun = "تابع"
+            }
             if (autoSpeak && chatId == currentChat) {
                 tts?.speak(reply.take(500), TextToSpeech.QUEUE_FLUSH, null, null)
             }
@@ -2076,6 +2090,7 @@ fun LionApp() {
         if (suppressUserBubble) {
             suppressUserBubble = false
         } else {
+            autoResumes[chatId] = 0
             messages = messages + Message(displayText, true, replyTo = reply?.text)
         }
         input = ""
