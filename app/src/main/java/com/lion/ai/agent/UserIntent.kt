@@ -23,14 +23,34 @@ object UserIntent {
             "(?:^|\\s)(?:هذا|هذه|هذي|ذلك|تلك)(?:\\s|$)"
     )
 
+    /** شكوى من سلوك المساعد نفسه في المحادثة («انت تكرر»، «سالتك»): ليست طلب عمل على المشروع. */
+    private val META = Regex(
+        "(?:^|\\s)(?:انت|انتا)\\s+(?:تكرر|تعيد|لا\\s+تفهم|ما\\s+تفهم|لا\\s+تجيب|ما\\s+تجيب)|" +
+            "(?:تكرر|تعيد|تكرار)\\s+(?:ال)?(?:نفس|جواب|رد)|نفس\\s+(?:ال)?(?:جواب|اجابه)|" +
+            "(?:^|\\s)سالتك(?:\\s|$)|لم\\s+تجب|لا\\s+تتفاعل"
+    )
+
+    /** سؤال توفر الأدوات/القدرة مدسوس في جملة لا تبدأ به: «سالتك هل الادوات موجوده وهل انت قادر للوصول». */
+    private val CAPABILITY_ANYWHERE = Regex(
+        "(?:^|\\s)(?:و|ف)?هل\\s+(?:ال)?(?:ادوات|اداه)\\s*(?:موجود|متاح|مفعل)|" +
+            "(?:^|\\s)(?:و|ف)?هل\\s+(?:انت\\s+)?(?:قادر|تستطيع|تقدر)\\s+(?:على\\s+|لل|ل)?(?:ال)?(?:وصول|استخدام)"
+    )
+
+    /** رسالة عن سلوك المساعد لا عن المشروع، وبلا أمر تنفيذ بعدها: تُجاب مباشرة بلا أدوات ولا استئناف مهمة. */
+    fun isConversationMeta(text: String): Boolean =
+        META.containsMatchIn(TextNorm.forMatch(text)) && !laterImperative(text)
+
     fun classify(text: String): Kind {
         val t = TextNorm.forMatch(text)
         if (t.isBlank()) return Kind.REQUEST
         val specific = SPECIFIC_TARGET.containsMatchIn(t)
-        if (CAPABILITY.containsMatchIn(t)) return if (specific) Kind.REQUEST else Kind.CAPABILITY
+        if (CAPABILITY.containsMatchIn(t) || (CAPABILITY_ANYWHERE.containsMatchIn(t) && !laterImperative(text))) {
+            return if (specific) Kind.REQUEST else Kind.CAPABILITY
+        }
         val question = t.endsWith("؟") || t.endsWith("?") || INTERROGATIVE.containsMatchIn(t)
         // «ما زال لا يعمل؟ أصلحه» / «المشكلة كذا. عدّل X»: جملة لاحقة بصيغة أمر تجعل الرسالة طلب تنفيذ لا سؤالاً.
         if (question && laterImperative(text)) return Kind.REQUEST
+        if (!question && isConversationMeta(text)) return Kind.QUESTION
         return if (question) Kind.QUESTION else Kind.REQUEST
     }
 

@@ -172,6 +172,7 @@ import com.lion.ai.agent.PermissionStore
 import com.lion.ai.agent.ProjectContext
 import com.lion.ai.agent.ProviderStick
 import com.lion.ai.agent.QuickReply
+import com.lion.ai.agent.ToolsStatusReply
 import com.lion.ai.agent.QuotaGuard
 import com.lion.ai.agent.Recipient
 import com.lion.ai.agent.RepeatFmt
@@ -290,6 +291,7 @@ internal fun shouldForceExecution(chatMode: ChatMode, kind: TaskKind, hasWork: B
     // سؤال القدرة/الاستفسار («هل تستطيع تنفيذها؟ اجب بنعم») لا يُفرض عليه استدعاء أداة حتى مع مهمة
     // مفتوحة: جوابه كلمة، والإجبار يدفعه لتشغيل أدوات التطوير لسؤال استفساري. التنفيذ يأتي بأمر لاحق.
     if (prompt != null && UserIntent.classify(prompt.trim().lowercase()) == UserIntent.Kind.CAPABILITY) return false
+    if (prompt != null && UserIntent.isConversationMeta(prompt)) return false
     // سؤال التعليل الموجّه للمزوّد نفسه («لماذا لم تستطع قراءة الملفات؟») يُجاب شرحاً مباشراً:
     // لا إجبار على استدعاء أداة حتى مع مهمة/جلسة عمل مفتوحة، فلا يبدأ التنفيذ قبل أن يُجاب السؤال.
     if (prompt != null && AgentGate.isSelfDirectedWhyQuestion(prompt.trim().lowercase())) return false
@@ -1533,7 +1535,9 @@ fun LionApp() {
                                 timeoutMs = (deadline - System.currentTimeMillis()).coerceAtLeast(30_000L),
                                 session = session,
                                 chatMode = chatMode,
-                                forceExecution = shouldForceExecution(chatMode, kind, session.hasWork(), prompt) || DevTask.matches(toolText),
+                                forceExecution = shouldForceExecution(chatMode, kind, session.hasWork(), prompt) ||
+                                    (DevTask.matches(toolText) && UserIntent.classify(prompt) == UserIntent.Kind.REQUEST &&
+                                        !UserIntent.isConversationMeta(prompt)),
                                 providerLabel = if (opsActive) OperationsRoom.BRAND else SmartRouter.label(route, kind),
                                 via = route.via,
                                 userRequest = prompt,
@@ -1994,7 +1998,7 @@ fun LionApp() {
 
         // تحية فورية للمزودات API فقط. جلسات الويب يجب أن تصل للموقع حتى للرسائل القصيرة.
         if (file == null && image == null && !WebChatRuntime.handles(selectedProvider)) {
-            QuickReply.forText(text)?.let { quick ->
+            (QuickReply.forText(text) ?: ToolsStatusReply.forText(text, currentMode, prefs))?.let { quick ->
                 val reply = replyingTo
                 replyingTo = null
                 messages = messages + Message(text, true, replyTo = reply?.text) + Message(quick, false, via = "⚡ رد فوري")

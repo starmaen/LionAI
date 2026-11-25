@@ -154,6 +154,7 @@ internal object AgentGate {
         // حتى لو كانت هناك جلسة عمل مفتوحة، فلا تُشغَّل أدوات التطوير لسؤال لا يحتاجها.
         // الهدف المحدد («هل تستطيع إصلاح الملف Main.kt») يعيده UserIntent إلى REQUEST أصلاً.
         if (intent == UserIntent.Kind.CAPABILITY) return false
+        if (UserIntent.isConversationMeta(text)) return false
         // سؤال التعليل الموجّه للمزوّد نفسه («لماذا لم تستطع قراءة الملفات؟») جوابه شرح مباشر
         // حتى مع جلسة عمل مفتوحة: لا تُشغَّل أدوات ولا يبدأ التنفيذ قبل أن يُجاب السؤال.
         if (isSelfDirectedWhyQuestion(text)) return false

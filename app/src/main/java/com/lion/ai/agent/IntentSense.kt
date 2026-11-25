@@ -47,6 +47,7 @@ internal object IntentSense {
         val n = TextNorm.forMatch(text)
         if (n.length < 4 || CHAT_ONLY.containsMatchIn(n)) return false
         if (UserIntent.classify(text) == UserIntent.Kind.CAPABILITY) return false
+        if (UserIntent.isConversationMeta(text)) return false
         return hasStateSignal(n) || (WISH.containsMatchIn(n) && PROJECT_NOUN.containsMatchIn(n))
     }
 
@@ -63,6 +64,7 @@ internal object IntentSense {
         if (n.length < 4 || CHAT_ONLY.containsMatchIn(n)) return false
         val intent = UserIntent.classify(text)
         if (intent == UserIntent.Kind.CAPABILITY) return false
+        if (UserIntent.isConversationMeta(text)) return false
         if (hasStateSignal(n)) return true
         if (textObject) return false
         if (PROJECT_NOUN.containsMatchIn(n)) return true
