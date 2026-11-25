@@ -113,6 +113,13 @@ jobs:
         echo "browser tests needed: $run"
         echo "run=$run" >> "$GITHUB_OUTPUT"
 
+    - name: Guard - native libs must be extracted (proot runs from nativeLibraryDir)
+      run: |
+        if grep -q 'extractNativeLibs="false"' app/src/main/AndroidManifest.xml; then
+          echo "::error::extractNativeLibs=false leaves nativeLibraryDir empty and breaks proot"
+          exit 1
+        fi
+
     - name: Fetch proot (Linux environment runtime, checksum-verified)
       run: bash scripts/fetch-proot.sh
 
