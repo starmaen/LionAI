@@ -222,8 +222,10 @@ internal class AndroidWebSessionHost(
 
     /** حالات ما بعد تسليم الرسالة تدل أن الصفحة حيّة وتعمل على الرد (حتى لو بلا نص مرئي بعد). */
     private val liveAfterSubmit = setOf("awaiting_ack", "clicked", "sent", "waiting", "streaming")
-    /** أقصى عدد تمديدات 60ث فوق المهلة الأساسية؛ السقف المطلق hardLimit يبقى الحماية النهائية. */
-    private val maxPollExtends = 4
+    /** أقصى عدد تمديدات 90ث فوق المهلة الأساسية؛ السقف المطلق hardLimit يبقى الحماية النهائية.
+     *  LION-HEARTBEAT-1: كانت 4 تمديدات فقط فكانت مهمة برمجة طويلة في الصفحة (نموذج يكتب كوداً
+     *  كبيراً بصمت) تُقطع بـ«لم يتم تأكيد اكتمال الجواب» رغم أن الصفحة تعمل فعلاً وترد على الاستطلاع. */
+    private val maxPollExtends = 10
 
     private data class Pending(
         var request: WebSessionTransport.Request,
@@ -259,6 +261,10 @@ internal class AndroidWebSessionHost(
         /** محاولة استشفاء تلقائية واحدة فقط قبل الإرسال (لا تتكرر أبداً بعد الإرسال). */
         var recovered: Boolean = false,
         var tickRunnable: Runnable? = null,
+        /** لخّ بداية الطلب لنبض الانتظار: «الصفحة تعمل منذ Xث» بدل صمت يبدو تعليقاً. */
+        val startedAt: Long = System.currentTimeMillis(),
+        /** منذ متى يولّد الموقع ردًا سابقًا (site_busy): صبر زمني طويل بدل عدّاد نبضات قصير. */
+        var siteBusySince: Long = 0L,
         /** السقف المطلق للطلب مهما تجددت المهلة. */
         val hardLimit: Long = System.currentTimeMillis() + 25 * 60_000L
     )
@@ -724,6 +730,13 @@ internal class AndroidWebSessionHost(
                 done(WebSessionTransport.Reply("⚠️ لا يوجد موصّل لهذا الموقع.", false))
                 return@run
             }
+            // LION-MANUAL-LINK: صفحة أضافها المستخدم: نضمن عملها مباشرة مع الجسر والأدوات —
+            // تفعيل كامل (جسر + مزود) إن غاب، وإعادة كشف محدداتها من رابطها النهائي بحد ساعة
+            // إن فشل الكشف الأول (جلب قرائي خلفي لا يفتح الصفحة ولا يكتب فيها).
+            if (adapter.id.startsWith(UserWebSites.PREFIX)) {
+                UserWebSites.autoLink(prefs, adapter.id)
+                UserWebSites.refreshDetectionIfNeeded(prefs, adapter.id, adapter.url)
+            }
             val viewExisted = pool.containsKey(adapter.id)
             val view = viewFor(adapter)
             var reloaded = false
@@ -777,6 +790,26 @@ internal class AndroidWebSessionHost(
         if (now - lastStreamNoteAt < 1500L) return
         lastStreamNoteAt = now
         status(p, "يصل الرد مباشرة من الصفحة ($chars حرفاً)")
+    }
+
+    /**
+     * LION-HEARTBEAT-1: نبض انتظار دوري أثناء توليد الصفحة للرد.
+     * الصمت في الواجهة كان يُقرأ «الصفحة لا تجيب» رغم أنها تعمل (تفكير عميق/كتابة كود طويلة)،
+     * فيبدو إغلاق الرد أو التوقف بلا مبرر. هنا نعرض أن الصفحة حيّة مع الزمن المنقضي
+     * وآخر لحظة نما فيها النص، كل 6 ثوانٍ أثناء الانتظار.
+     */
+    private var lastWaitNoteAt = 0L
+    private fun waitNote(p: Pending) {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastWaitNoteAt < 6_000L) return
+        lastWaitNoteAt = now
+        val total = (System.currentTimeMillis() - p.startedAt) / 1000
+        val sinceText = if (p.lastTextAt > 0L) (System.currentTimeMillis() - p.lastTextAt) / 1000 else -1
+        val text = if (p.lastText.isNotBlank() && sinceText >= 0)
+            "الصفحة تعمل على الرد (${total}ث)؛ آخر تقدّم في النص قبل ${sinceText}ث — لا نقطع الرد قيد الكتابة"
+        else
+            "الصفحة تعمل على الرد (${total}ث)؛ تفكير أو بحث قبل ظهور النص — لا نقطع الرد"
+        status(p, text)
     }
     private fun status(p: Pending, text: String) {
         prefs.edit().putString("web_session_status_${p.adapter.id}", text)
@@ -841,14 +874,14 @@ internal class AndroidWebSessionHost(
         if (System.currentTimeMillis() >= p.deadline) {
             // الرسالة سُلّمت والصفحة ما زالت ترد على الاستطلاع (يعني أن محرك الصفحة حيّ): نمهدد
             // الانتظار بدل قطع نموذج تفكير عميق يعمل بصمت بلا نص مرئي وبلا مؤشر توليد قابل للكشف
-            // (لذلك لم يكن bump() يُستدعى أصلًا). كل تمديد 60ث وبحد 4 مرات، والسقف المطلق يبقى مطبقاً.
+            // (لذلك لم يكن bump() يُستدعى أصلًا). كل تمديد 90ث وبحد 10 مرات، والسقف المطلق يبقى مطبقاً.
             // وإن أعلن الجسر «send_unconfirmed» بعد 45ث من النقرة فشل الطلب فوراً في الاستطلاع التالي.
             if (p.submitted && p.lastStatus in liveAfterSubmit && p.pollExtends < maxPollExtends) {
                 p.pollExtends++
                 p.stage = "poll"
-                p.deadline = minOf(System.currentTimeMillis() + 60_000L, p.hardLimit)
+                p.deadline = minOf(System.currentTimeMillis() + 90_000L, p.hardLimit)
                 WebSessionTransport.extend(p.request.token, p.deadline)
-                status(p, "الصفحة ما زالت تعمل على الرد؛ أمهلته 60ث إضافية (${p.pollExtends}/$maxPollExtends)")
+                status(p, "الصفحة ما زالت تعمل على الرد؛ أمهلته 90ث إضافية (${p.pollExtends}/$maxPollExtends)")
                 scheduleTick(p, 700L)
                 return
             }
@@ -1044,25 +1077,31 @@ internal class AndroidWebSessionHost(
                     "site_busy" -> {
                         // الموقع ما زال يولّد ردًا سابقًا: ننتظر انتهاءه بدل إنهاء الخطوة فوراً،
                         // وإلا تقطعت سلسلة أدوات الوكيل بعد أول تبادلين.
+                        // LION-HEARTBEAT-1: عدّاد 25 ثانية كان يقطع الصفحة وهي تكتب فعلاً (كود طويل).
+                        // صبر زمني 8 دقائق مع نبض دوري وتمديد المهلة: الصفحة ترد على الاستطلاع فهي حيّة.
                         p.submitted = false
-                        p.busyTicks++
-                        if (p.busyTicks > 100) {
-                            fail(p, "بقي الموقع يولّد ردًا سابقًا لأكثر من 25 ثانية. أوقفه من الجلسة ثم أعد المحاولة؛ لم تُرسل الرسالة.")
+                        if (p.siteBusySince == 0L) p.siteBusySince = System.currentTimeMillis()
+                        val busySec = (System.currentTimeMillis() - p.siteBusySince) / 1000
+                        if (System.currentTimeMillis() - p.siteBusySince > 8 * 60_000L) {
+                            fail(p, "بقي الموقع يولّد ردًا سابقًا لأكثر من 8 دقائق. أوقفه من الجلسة ثم أعد المحاولة؛ لم تُرسل الرسالة.")
                             return@evaluateJavascript
                         }
-                        status(p, "الموقع يولّد ردًا سابقًا؛ ننتظر انتهاءه قبل كتابة رسالتك")
+                        bump(p)
+                        status(p, "الموقع يولّد ردًا سابقًا؛ ننتظر انتهاءه قبل كتابة رسالتك (${busySec}ث) — الصفحة حيّة وترد")
                     }
                     "sent" -> {
                         p.submitted = true
                         p.stage = "poll"
+                        p.siteBusySince = 0L
                         releaseEditorFocus()
                         status(p, "أُرسلت الرسالة إلى الصفحة؛ بانتظار جواب جديد")
                     }
-                                        "streaming" -> {
+                    "streaming" -> {
                         // الصفحة عادت للكتابة: أبطل أي تأكيد اكتمال سابق.
                         p.completeSeenAt = 0L
                         p.completeText = ""
-                                        val streamed = result.optString("text")
+                        p.siteBusySince = 0L
+                        val streamed = result.optString("text")
                         if (streamed.isNotBlank()) {
                             if (streamed != p.lastText) {
                                 bump(p)
@@ -1070,9 +1109,19 @@ internal class AndroidWebSessionHost(
                                 p.lastTextAt = System.currentTimeMillis()
                                 // بث حي: النص كاملاً كما في الصفحة، فقاعة تنمو لحظة بلحظة.
                                 WebSessionMirror.partial(p.chatId, p.adapter.id, streamed)
+                            } else {
+                                waitNote(p)
                             }
                             streamNote(p, streamed.length)
+                        } else {
+                            waitNote(p)
                         }
+                    }
+                    "waiting" -> {
+                        // الصفحة حيّة وتولّد (زر إيقاف/مؤشر كتابة/بث) بلا نص مرئي بعد: نبض يوضح ذلك
+                        // بدل صمت يُقرأ «لا تجيب»، مع تمديد المهلة ما دامت الصفحة تعمل.
+                        if (result.optBoolean("generating", false)) bump(p)
+                        waitNote(p)
                     }
                                         "complete" -> {
                                         val text = result.optString("text").trim()
