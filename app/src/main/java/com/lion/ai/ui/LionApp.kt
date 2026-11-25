@@ -1543,9 +1543,11 @@ fun LionApp() {
                                 providerLabel = if (opsActive) OperationsRoom.BRAND else SmartRouter.label(route, kind),
                                 via = route.via,
                                 userRequest = prompt,
-                                // شرح النموذج بين الأدوات يبقى في مسار العمل (سطر واحد) ولا يُغرق الشات؛ يمكن إظهاره من الإعداد.
+                                // LION-STEPBYSTEP-1: ردود صفحة الويب تصل تباعاً في الشات أثناء مهمة الوكيل
+                                // (وضع المطوّر) لا ملخصاً نهائياً وحيداً: كل جولة وكيل تُظهر نص الصفحة فور وصوله.
+                                // الإعداد يبقى لمن يريد مساراً صامتاً (القيمة القديمة محفوظة تُحترم كما هي).
                                 onNarration = { text ->
-                                    if (prefs.getBoolean("show_agent_narration", false)) {
+                                    if (prefs.getBoolean("show_agent_narration", true)) {
                                         scope.launch { appendToChat(chatId, Message(text, false)) }
                                     } else {
                                         pageEvents[chatId] = "💬 " + text.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().take(90)

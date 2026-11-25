@@ -463,4 +463,22 @@ object UserWebSites {
         thread.isDaemon = true
         thread.start()
     }
+
+    /**
+     * LION-MANUAL-LINK: إعادة كشف خلفي لمحددات صفحة أضافها المستخدم من رابطها النهائي (بعد
+     * تحويلاتها) بحد مرة كل ساعة. يخدم الصفحات التي فشل كشفها الأول (شبكة/Cloudflare لحظة
+     * الإضافة) أو تحوّل نطاقها، فتعمل مباشرة مع الجسر وأدوات الوكيل دون خطوة يدوية.
+     * الجلب قرائي فقط: لا يفتح الصفحة ولا يكتب فيها ولا يرسل رسالة اختبار.
+     */
+    fun refreshDetectionIfNeeded(prefs: SharedPreferences, id: String, url: String) {
+        if (!id.startsWith(PREFIX)) return
+        val clean = runCatching { normalizeUrl(url) }.getOrDefault("")
+        if (hostOf(clean).isBlank()) return
+        val key = "web_detect_at_$id"
+        val last = prefs.getLong(key, 0L)
+        val now = System.currentTimeMillis()
+        if (now - last < 60 * 60_000L) return
+        prefs.edit().putLong(key, now).apply()
+        detectAsync(prefs, id, clean)
+    }
 }

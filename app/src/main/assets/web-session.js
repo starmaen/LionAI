@@ -872,8 +872,10 @@
         (age >= 700 && (state.sawStop || completeInside || completeNearby)) ||
         age >= settle
       );
-            return result(completed ? 'complete' : 'streaming',
-        {text: value, observedStop: state.sawStop, viaFallback: viaFallback, diag: info});
+      // LION-HEARTBEAT-1: علامة «الصفحة تولّد الآن» في البث أيضاً: مؤشرات التوليد قد تكون ظاهرة
+      // والنص ساكن لحظة (تفكير/بحث/استدعاء أدوات داخل الصفحة) — التطبيق يمدّ المهلة بدل القطع.
+      return result(completed ? 'complete' : 'streaming',
+        {text: value, generating: stopping, observedStop: state.sawStop, viaFallback: viaFallback, diag: info});
     }
     return result('unknown_action');
   } catch (e) { return result('selector_error', {error: String(e.message || e).slice(0, 160)}); }
