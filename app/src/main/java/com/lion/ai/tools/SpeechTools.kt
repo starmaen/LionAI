@@ -57,6 +57,7 @@ object SpeechTools {
 
     // ---------------- STT ----------------
 
+    @Suppress("EmptyFunctionBlock") // دوال الاستدعاء الفارغة مقصودة في واجهة RecognitionListener
     fun listen(ctx: ToolContext, args: JSONObject): String {
         val timeoutMs = args.optInt("timeout_sec", 8).coerceIn(3, 30) * 1000
         val context = ctx.context
