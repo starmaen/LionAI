@@ -1127,6 +1127,7 @@
   "group": "code",
   "args": {
    "repo": "owner/name",
+   "branch": "",
    "run_id": 0,
    "file": "",
    "text": ""
@@ -1291,6 +1292,27 @@
    "ignore_case": false
   },
   "description": "استبدال بتعبير نمطي",
+  "write": false,
+  "connector": null
+ },
+ {
+  "name": "speak_text",
+  "group": "util",
+  "args": {
+   "text": "مرحبا بك",
+   "lang": "ar"
+  },
+  "description": "نطق النص بصوت الجهاز (TTS النظام بلا أي مفتاح خارجي)",
+  "write": false,
+  "connector": null
+ },
+ {
+  "name": "listen_speech",
+  "group": "util",
+  "args": {
+   "timeout_sec": 8
+  },
+  "description": "جلسة استماع قصيرة وتحويل الكلام إلى نص (STT النظام)",
   "write": false,
   "connector": null
  },
@@ -1784,6 +1806,7 @@
   "args": {
    "repo": "owner/name",
    "branch": "",
+   "workflow_id": 0,
    "run_id": 0,
    "timeout_sec": 420
   },
