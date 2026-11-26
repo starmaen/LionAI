@@ -107,7 +107,7 @@ fun TabsBar(
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
-                    .background(if (selected) Color(0xFFFFB800) else Color(0xFF262626))
+                    .background(if (selected) Color(0xFFEDEDED) else Color(0xFF262626))
                     .clickable { onSelect(tab.id) }
                     .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -134,7 +134,7 @@ fun TabsBar(
             }
         }
         IconButton(onClick = onAdd, modifier = Modifier.size(32.dp)) {
-            Icon(Icons.Filled.Add, "علامة جديدة", tint = Color(0xFFFFB800))
+            Icon(Icons.Filled.Add, "علامة جديدة", tint = Color(0xFFEDEDED))
         }
     }
 }

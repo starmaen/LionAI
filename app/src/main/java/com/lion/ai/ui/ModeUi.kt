@@ -62,7 +62,7 @@ fun ModePickerDialog(
         title = {
             Text(
                 "وضع المحادثة",
-                color = Color(0xFFFFB800),
+                color = Color(0xFFEDEDED),
                 fontSize = 17.sp,
                 fontWeight = FontWeight.Bold
             )
@@ -84,12 +84,12 @@ fun ModePickerDialog(
                             .padding(vertical = 3.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(
-                                if (selected) Color(0xFFFFB800).copy(alpha = 0.12f)
+                                if (selected) Color(0xFFEDEDED).copy(alpha = 0.12f)
                                 else Color(0xFF1B1B1B)
                             )
                             .border(
                                 1.dp,
-                                if (selected) Color(0xFFFFB800).copy(alpha = 0.60f)
+                                if (selected) Color(0xFFEDEDED).copy(alpha = 0.60f)
                                 else Color(0xFF2A2A2A),
                                 RoundedCornerShape(14.dp)
                             )
@@ -102,7 +102,7 @@ fun ModePickerDialog(
                         Column(Modifier.weight(1f)) {
                             Text(
                                 mode.label + if (selected) "  • الحالي" else "",
-                                color = if (selected) Color(0xFFFFB800) else Color.White,
+                                color = if (selected) Color(0xFFEDEDED) else Color.White,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -119,7 +119,7 @@ fun ModePickerDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("إغلاق", color = Color(0xFFFFB800), fontWeight = FontWeight.Bold)
+                Text("إغلاق", color = Color(0xFFEDEDED), fontWeight = FontWeight.Bold)
             }
         }
     )
@@ -134,7 +134,7 @@ fun PromotionDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Color(0xFF1A1A1A),
-        title = { Text("🛠️ ترقية إلى وضع البرمجة", color = Color(0xFF2196F3)) },
+        title = { Text("ترقية إلى وضع البرمجة", color = Color(0xFFEDEDED)) },
         text = {
             Text(
                 ModeGuard.promotionOffer(mode) +
@@ -145,7 +145,7 @@ fun PromotionDialog(
         },
         confirmButton = {
             TextButton(onClick = onPromote) {
-                Text("ترقية هذه المحادثة إلى وضع البرمجة", color = Color(0xFF2196F3))
+                Text("ترقية هذه المحادثة إلى وضع البرمجة", color = Color(0xFFEDEDED))
             }
         },
         dismissButton = {

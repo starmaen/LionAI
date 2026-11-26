@@ -108,7 +108,7 @@ enum class HubCategory(val icon: String, val label: String, val hint: String) {
     MEDIA("🎨", "ميديا", "توليد الصور والصوت والفيديو")
 }
 
-private val Gold = Color(0xFFFFB800)
+private val Gold = Color(0xFFEDEDED)
 private val Card = Color(0xFF1E1E1E)
 private val Muted = Color(0xFF9A9A9A)
 private val Line = Color(0xFF2A2A2A)
@@ -179,7 +179,7 @@ fun HubChipsRow(
     ) {
         // أيقونة محادثة واحدة: تفتح الوضعين (عام / المطوّر) للانتقاء.
         HubPill(
-            text = "💬 ${mode.short} ▾",
+            text = "${mode.short} ▾",
             selected = true,
             accent = Color(mode.color),
             onClick = onOpenMode
@@ -191,7 +191,7 @@ fun HubChipsRow(
                 .background(Color(0xFF333333))
         )
         HubPill(
-            (if (autoRoute) "تلقائي" else "✋ يدوي") +
+            (if (autoRoute) "تلقائي" else "يدوي") +
                 (if (channelSummary.isNotBlank()) " · $channelSummary" else ""),
             selected = autoRoute,
             onClick = onToggleAuto
@@ -202,7 +202,7 @@ fun HubChipsRow(
             HubPill(
                 "${category.icon} ${category.label}",
                 selected = currentKind == category,
-                accent = if (category == HubCategory.LION) Color(0xFFFF6D00) else Gold,
+                accent = if (category == HubCategory.LION) Color(0xFFEDEDED) else Gold,
                 onClick = { onOpenCategory(category) }
             )
         }
@@ -266,7 +266,7 @@ private fun ToggleRow(
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(checkedThumbColor = Gold)
+            colors = SwitchDefaults.colors()
         )
     }
 }
@@ -335,7 +335,7 @@ private fun ChannelCard(
             } else {
                 "الترتيب الحالي: " + active.joinToString(" ← ") { Channel.label(it) }
             },
-            color = if (active.isEmpty()) Color(0xFFFFB300) else Gold,
+            color = if (active.isEmpty()) Color(0xFFEDEDED) else Gold,
             fontSize = 10.sp,
             modifier = Modifier.padding(top = 4.dp)
         )
@@ -457,10 +457,10 @@ fun ProviderHubSheet(
                                     .padding(top = 6.dp),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                HubPill("🔌 مباشر", gatewayMode == WebGateway.MODE_OFF) {
+                                HubPill("مباشر", gatewayMode == WebGateway.MODE_OFF) {
                                     onGatewayMode(WebGateway.MODE_OFF)
                                 }
-                                HubPill("🌐 خادم أولاً", gatewayMode == WebGateway.MODE_AUTO) {
+                                HubPill("خادم أولاً", gatewayMode == WebGateway.MODE_AUTO) {
                                     onGatewayMode(WebGateway.MODE_AUTO)
                                 }
                                 HubPill("☁️ خادم فقط", gatewayMode == WebGateway.MODE_ONLY) {
@@ -729,12 +729,12 @@ private fun ProviderRow(
                     on = it
                     onToggle(it)
                 },
-                colors = SwitchDefaults.colors(checkedThumbColor = Gold)
+                colors = SwitchDefaults.colors()
             )
             Spacer(Modifier.width(4.dp))
             if (onOpen != null) {
                 TextButton(onClick = onOpen) {
-                    Text("فتح ↗", color = Color(0xFF64B5F6), fontSize = 11.sp)
+                    Text("فتح ↗", color = Color(0xFFEDEDED), fontSize = 11.sp)
                 }
             }
             TextButton(onClick = onSelect) {
@@ -817,8 +817,8 @@ internal fun LionComposer(
                 ) {
                     Text(
                         listOfNotNull(
-                            file?.let { "📎 ${it.name}" },
-                            image?.let { "🖼️ ${it.displayName()}" }
+                            file?.let { "${it.name}" },
+                            image?.let { "${it.displayName()}" }
                         ).joinToString("  ·  "),
                         color = Gold,
                         fontSize = 12.sp,
@@ -835,7 +835,7 @@ internal fun LionComposer(
                         Icon(
                             Icons.Filled.Close,
                             "إزالة المرفق",
-                            tint = Color(0xFFFF8C00),
+                            tint = Color(0xFFEDEDED),
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -843,7 +843,7 @@ internal fun LionComposer(
                 val quickPrompts = if (image != null) {
                     listOf(
                         "صف الصورة" to "صف هذه الصورة بالتفصيل.",
-                        "🔤 استخرج النص" to "استخرج كل النص الظاهر في هذه الصورة كما هو.",
+                        "استخرج النص" to "استخرج كل النص الظاهر في هذه الصورة كما هو.",
                         "ترجم النص" to "استخرج النص الظاهر في الصورة ثم ترجمه إلى العربية.",
                         "حلّل" to "حلّل هذه الصورة: العناصر والألوان والسياق وأي تفاصيل مهمة."
                     )
@@ -852,7 +852,7 @@ internal fun LionComposer(
                         "لخّص" to "لخّص هذا الملف في نقاط واضحة.",
                         "استخرج الأهم" to "استخرج أهم المعلومات والأرقام من هذا الملف.",
                         "ترجم" to "ترجم محتوى هذا الملف إلى العربية.",
-                        "🛠 راجع" to "راجع هذا الملف وأخبرني بالأخطاء والتحسينات الممكنة."
+                        "راجع" to "راجع هذا الملف وأخبرني بالأخطاء والتحسينات الممكنة."
                     )
                 }
                 Row(
@@ -871,14 +871,14 @@ internal fun LionComposer(
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 val boxShape = RoundedCornerShape(28.dp)
                 Surface(
-                    color = Color(0xFF1B1B1A),
+                    color = Color(0xFF1B1B1B),
                     shape = boxShape,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 6.dp, vertical = 4.dp)
                         .border(
                             1.dp,
-                            if (input.isNotBlank()) Color(0xFF5A5340) else Color(0xFF2E2D2B),
+                            if (input.isNotBlank()) Color(0xFF3A3A3A) else Color(0xFF2D2D2D),
                             boxShape
                         )
                 ) {
@@ -895,7 +895,7 @@ internal fun LionComposer(
                                 if (input.isEmpty()) {
                                     Text(
                                         "اكتب رسالتك…",
-                                        color = Color(0xFF7C7A76),
+                                        color = Color(0xFF7A7A7A),
                                         fontSize = 16.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -905,7 +905,7 @@ internal fun LionComposer(
                                 BasicTextField(
                                     value = input,
                                     onValueChange = onInputChange,
-                                    textStyle = TextStyle(color = Color(0xFFECE9E4), fontSize = 16.sp, lineHeight = 24.sp),
+                                    textStyle = TextStyle(color = Color(0xFFE9E9E9), fontSize = 16.sp, lineHeight = 24.sp),
                                     cursorBrush = SolidColor(Gold),
                                     maxLines = 6,
                                     modifier = Modifier.fillMaxWidth()
@@ -932,17 +932,13 @@ internal fun LionComposer(
                                 shape = CircleShape,
                                 colors = IconButtonDefaults.filledIconButtonColors(
                                     containerColor = when {
-                                        sending -> Color(0xFF4C8DFF)
-                                        loading -> Color(0xFF3A2A28)
-                                        else -> Gold
+                                        sending -> Color(0xFFFFB800)
+                                        loading -> Color(0xFFEDEDED)
+                                        else -> Color(0xFFFFB800)
                                     },
-                                    contentColor = when {
-                                        sending -> Color.White
-                                        loading -> Color(0xFFFF8A80)
-                                        else -> Color(0xFF1A1A1A)
-                                    },
-                                    disabledContainerColor = Color(0xFF2A2927),
-                                    disabledContentColor = Color(0xFF6B6965)
+                                    contentColor = Color(0xFF0D0D0D),
+                                    disabledContainerColor = Color(0xFF2A2A2A),
+                                    disabledContentColor = Color(0xFF6A6A6A)
                                 )
                             ) {
                                 Icon(
@@ -957,7 +953,7 @@ internal fun LionComposer(
                             }
                             Spacer(Modifier.width(8.dp))
                             SoftCircleButton(onClick = onVoice, description = "مكرفون المساعد") {
-                                Icon(Icons.Filled.Mic, null, tint = Color(0xFFCFCCC6), modifier = Modifier.size(20.dp))
+                                Icon(Icons.Filled.Mic, null, tint = Color(0xFFCCCCCC), modifier = Modifier.size(20.dp))
                             }
                             Spacer(Modifier.weight(1f))
                             ChatOptionsBubble(mode, autoRoute, onOpenMode, onToggleAuto, onOpenSettings)
@@ -966,11 +962,11 @@ internal fun LionComposer(
                                 onClick = onChooseModel,
                                 modifier = Modifier.size(34.dp).semantics { contentDescription = "اختيار المزود" }
                             ) {
-                                Icon(Icons.Filled.ArrowDropDown, null, tint = Color(0xFF8E8B85), modifier = Modifier.size(24.dp))
+                                Icon(Icons.Filled.ArrowDropDown, null, tint = Color(0xFF8B8B8B), modifier = Modifier.size(24.dp))
                             }
                             Spacer(Modifier.width(4.dp))
                             SoftCircleButton(onClick = onAttachFile, description = "إرفاق صورة أو ملف") {
-                                Icon(Icons.Filled.Add, null, tint = Color(0xFFCFCCC6), modifier = Modifier.size(22.dp))
+                                Icon(Icons.Filled.Add, null, tint = Color(0xFFCCCCCC), modifier = Modifier.size(22.dp))
                             }
                         }
                     }
@@ -983,7 +979,7 @@ internal fun LionComposer(
                 }
                 Text(
                     providerLine,
-                    color = Color(0xFF8E8B85).copy(alpha = 0.85f),
+                    color = Color(0xFF8B8B8B).copy(alpha = 0.85f),
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.Light,
                     maxLines = 1,
@@ -1033,11 +1029,11 @@ private fun ChatOptionsBubble(
                 onClick = { open = false; onOpenMode() }
             )
             DropdownMenuItem(
-                text = { Text(if (autoRoute) "✋ التحويل إلى الاختيار اليدوي" else "🤖 التحويل إلى التلقائي", color = Color.White, fontSize = 13.sp) },
+                text = { Text(if (autoRoute) "التحويل إلى الاختيار اليدوي" else "التحويل إلى التلقائي", color = Color.White, fontSize = 13.sp) },
                 onClick = { open = false; onToggleAuto() }
             )
             DropdownMenuItem(
-                text = { Text("⚙️ إعدادات المحادثة", color = Color.White, fontSize = 13.sp) },
+                text = { Text("إعدادات المحادثة", color = Color.White, fontSize = 13.sp) },
                 onClick = { open = false; onOpenSettings() }
             )
         }
@@ -1048,7 +1044,7 @@ private fun ChatOptionsBubble(
 @Composable
 private fun SoftCircleButton(onClick: () -> Unit, description: String, content: @Composable () -> Unit) {
     Surface(
-        color = Color(0xFF262624),
+        color = Color(0xFF262626),
         shape = CircleShape,
         modifier = Modifier
             .size(42.dp)

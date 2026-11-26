@@ -46,7 +46,7 @@ fun UserPlatformsSection(prefs: SharedPreferences) {
     var models by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("") }
     var confirmId by remember { mutableStateOf<String?>(null) }
-    val gold = Color(0xFFFFB800)
+    val gold = Color(0xFFEDEDED)
     val muted = Color(0xFF9A9A9A)
     val platforms = remember(version) { UserPlatforms.list(prefs) }
     val colors = OutlinedTextFieldDefaults.colors(
@@ -55,7 +55,7 @@ fun UserPlatformsSection(prefs: SharedPreferences) {
     )
 
     SettingsSection(
-        title = "➕ منصاتي الخاصة",
+        title = "منصاتي الخاصة",
         initiallyExpanded = true,
         subtitle = "أضف أي منصة متوافقة مع OpenAI بمفتاحها وموديلاتها، واحذفها متى شئت",
         badge = "${platforms.size} منصة"
@@ -77,10 +77,10 @@ fun UserPlatformsSection(prefs: SharedPreferences) {
                         confirmId = null
                         status = "حُذفت ${p.label}"
                         version++
-                    }) { Text("تأكيد الحذف", color = Color(0xFFFF9A9A), fontSize = 12.sp) }
+                    }) { Text("تأكيد الحذف", color = Color(0xFFEDEDED), fontSize = 12.sp) }
                     TextButton(onClick = { confirmId = null }) { Text("إلغاء", color = muted, fontSize = 12.sp) }
                 } else {
-                    TextButton(onClick = { confirmId = p.id }) { Text("حذف", color = Color(0xFFFF9A9A), fontSize = 12.sp) }
+                    TextButton(onClick = { confirmId = p.id }) { Text("حذف", color = Color(0xFFEDEDED), fontSize = 12.sp) }
                 }
             }
         }
@@ -103,12 +103,12 @@ fun UserPlatformsSection(prefs: SharedPreferences) {
                         "✅ أُضيفت ${e.label}. تجدها الآن في قائمة اختيار المزود."
                     }.getOrElse { "❌ ${it.message ?: it.javaClass.simpleName}" }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF6D00))
-            ) { Text("إضافة المنصة", color = Color.White) }
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEDEDED))
+            ) { Text("إضافة المنصة", color = Color(0xFF0D0D0D)) }
             if (status.isNotBlank()) {
                 Text(
                     status,
-                    color = if (status.startsWith("❌")) Color(0xFFFF9A9A) else Color(0xFF7CC47C),
+                    color = if (status.startsWith("❌")) Color(0xFFEDEDED) else Color(0xFFEDEDED),
                     fontSize = 11.sp
                 )
             }
@@ -125,7 +125,7 @@ fun UserPlatformsSection(prefs: SharedPreferences) {
 fun AddPlatformDialog(prefs: SharedPreferences, onDismiss: () -> Unit, onAdded: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val gold = Color(0xFFFFB800)
+    val gold = Color(0xFFEDEDED)
     val muted = Color(0xFF9A9A9A)
     var forOpenCode by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
@@ -141,19 +141,19 @@ fun AddPlatformDialog(prefs: SharedPreferences, onDismiss: () -> Unit, onAdded: 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         containerColor = Color(0xFF1A1A1A),
-        title = { Text("➕ إضافة منصة أو مزود", color = gold, fontSize = 16.sp) },
+        title = { Text("إضافة منصة أو مزود", color = gold, fontSize = 16.sp) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("تعمل مع أي منصة متوافقة مع OpenAI (عامة أو خاصة أو محلية).", color = muted, fontSize = 11.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Button(
                         onClick = { forOpenCode = false },
-                        colors = ButtonDefaults.buttonColors(containerColor = if (!forOpenCode) Color(0xFFFF6D00) else Color(0xFF2A2A2A))
-                    ) { Text("للتطبيق", color = Color.White, fontSize = 12.sp) }
+                        colors = ButtonDefaults.buttonColors(containerColor = if (!forOpenCode) Color(0xFFEDEDED) else Color(0xFF2A2A2A))
+                    ) { Text("للتطبيق", color = if (!forOpenCode) Color(0xFF0D0D0D) else Color.White, fontSize = 12.sp) }
                     Button(
                         onClick = { forOpenCode = true },
-                        colors = ButtonDefaults.buttonColors(containerColor = if (forOpenCode) Color(0xFFFF6D00) else Color(0xFF2A2A2A))
-                    ) { Text("لـ OpenCode Local", color = Color.White, fontSize = 12.sp) }
+                        colors = ButtonDefaults.buttonColors(containerColor = if (forOpenCode) Color(0xFFEDEDED) else Color(0xFF2A2A2A))
+                    ) { Text("لـ OpenCode Local", color = if (forOpenCode) Color(0xFF0D0D0D) else Color.White, fontSize = 12.sp) }
                 }
                 OutlinedTextField(name, { name = it }, singleLine = true, label = { Text("اسم المنصة") }, colors = colors, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(url, { url = it.trim() }, singleLine = true, label = { Text("Base URL (https://…/v1 أو http://192.168…/v1)") }, colors = colors, modifier = Modifier.fillMaxWidth())
@@ -176,7 +176,7 @@ fun AddPlatformDialog(prefs: SharedPreferences, onDismiss: () -> Unit, onAdded: 
                     }
                 ) { Text("جلب الموديلات تلقائياً من المنصة", color = gold, fontSize = 12.sp) }
                 if (status.isNotBlank()) {
-                    Text(status, color = if (status.startsWith("❌")) Color(0xFFFF9A9A) else if (status.startsWith("⏳")) muted else Color(0xFF7CC47C), fontSize = 11.sp)
+                    Text(status, color = if (status.startsWith("❌")) Color(0xFFEDEDED) else if (status.startsWith("⏳")) muted else Color(0xFFEDEDED), fontSize = 11.sp)
                 }
             }
         },
@@ -209,8 +209,8 @@ fun AddPlatformDialog(prefs: SharedPreferences, onDismiss: () -> Unit, onAdded: 
                         busy = false
                     }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF6D00))
-            ) { Text(if (busy) "…" else "إضافة", color = Color.White) }
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEDEDED))
+            ) { Text(if (busy) "…" else "إضافة", color = Color(0xFF0D0D0D)) }
         },
         dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("إلغاء", color = muted) } }
     )

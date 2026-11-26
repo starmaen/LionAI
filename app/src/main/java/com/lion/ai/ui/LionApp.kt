@@ -2750,7 +2750,7 @@ fun LionApp() {
         AlertDialog(
             onDismissRequest = { renameTarget = null },
             containerColor = Color(0xFF1A1A1A),
-            title = { Text("تغيير اسم المحادثة", color = Color(0xFFFFB800)) },
+            title = { Text("تغيير اسم المحادثة", color = Color(0xFFEDEDED)) },
             text = {
                 OutlinedTextField(
                     value = renameText,
@@ -2758,11 +2758,11 @@ fun LionApp() {
                     singleLine = true,
                     textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color(0xFFFFB800),
+                        focusedBorderColor = Color(0xFFEDEDED),
                         unfocusedBorderColor = Color(0xFF2A2A2A),
                         focusedTextColor = Color.White,
                         unfocusedTextColor = Color.White,
-                        cursorColor = Color(0xFFFFB800)
+                        cursorColor = Color(0xFFEDEDED)
                     )
                 )
             },
@@ -2771,7 +2771,7 @@ fun LionApp() {
                     ChatRepository.rename(prefs, renaming.id, renameText)
                     refreshChats()
                     renameTarget = null
-                }) { Text("حفظ", color = Color(0xFFFFB800)) }
+                }) { Text("حفظ", color = Color(0xFFEDEDED)) }
             },
             dismissButton = {
                 TextButton(onClick = { renameTarget = null }) { Text("إلغاء", color = Color.White) }
@@ -2784,7 +2784,7 @@ fun LionApp() {
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
             containerColor = Color(0xFF1A1A1A),
-            title = { Text("حذف المحادثة", color = Color(0xFFE94560)) },
+            title = { Text("حذف المحادثة", color = Color(0xFFD0D0D0)) },
             text = { Text("سيتم حذف «${deleting.title}» نهائياً.", color = Color.White) },
             confirmButton = {
                 TextButton(onClick = {
@@ -2796,7 +2796,7 @@ fun LionApp() {
                         detachChatFromTabs(victim.id)
                         refreshChats()
                     }
-                }) { Text("حذف", color = Color(0xFFE94560)) }
+                }) { Text("حذف", color = Color(0xFFD0D0D0)) }
             },
             dismissButton = {
                 TextButton(onClick = { deleteTarget = null }) { Text("إلغاء", color = Color.White) }
@@ -2808,7 +2808,7 @@ fun LionApp() {
         AlertDialog(
             onDismissRequest = { showDeleteAll = false },
             containerColor = Color(0xFF1A1A1A),
-            title = { Text("حذف كل المحادثات", color = Color(0xFFE94560)) },
+            title = { Text("حذف كل المحادثات", color = Color(0xFFD0D0D0)) },
             text = { Text("سيتم حذف جميع المحادثات (${chatMetas.size}) نهائياً بما فيها الأرشيف. لا يمكن التراجع.", color = Color.White) },
             confirmButton = {
                 TextButton(onClick = {
@@ -2820,7 +2820,7 @@ fun LionApp() {
                         refreshChats()
                         scope.launch { drawerState.close() }
                     }
-                }) { Text("حذف الكل", color = Color(0xFFE94560)) }
+                }) { Text("حذف الكل", color = Color(0xFFD0D0D0)) }
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteAll = false }) { Text("إلغاء", color = Color.White) }
@@ -2920,7 +2920,7 @@ fun LionApp() {
                             )
                             Spacer(Modifier.width(8.dp))
                             Column {
-                                Text("Lion AI", color = Color(0xFFFFB800), fontWeight = FontWeight.Bold)
+                                Text("Lion AI", color = Color(0xFFEDEDED), fontWeight = FontWeight.Bold)
                                 // لا زر أوضاع في الأعلى: انتقاء الوضع كله من أيقونة
                                 // المحادثة في الشريط السفلي (💬 عام/برمجة/تعلّم).
                                 Text(
@@ -2936,13 +2936,13 @@ fun LionApp() {
                     },
                     navigationIcon = {
                         IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                            Icon(Icons.Filled.Menu, "القائمة", tint = Color(0xFFFFB800))
+                            Icon(Icons.Filled.Menu, "القائمة", tint = Color(0xFFEDEDED))
                         }
                     },
                     actions = {
                         WebStatusDot(selectedProvider)
                         IconButton(onClick = { addTab() }) {
-                            Icon(Icons.Filled.Add, "علامة تبويب جديدة", tint = Color(0xFFFFB800))
+                            Icon(Icons.Filled.Add, "علامة تبويب جديدة", tint = Color(0xFFEDEDED))
                         }
                         IconButton(onClick = {
                             val newValue = !autoSpeak
@@ -2953,11 +2953,11 @@ fun LionApp() {
                             Icon(
                                 imageVector = if (autoSpeak) Icons.Filled.VolumeUp else Icons.Filled.VolumeOff,
                                 contentDescription = if (autoSpeak) "إيقاف القراءة التلقائية" else "تفعيل القراءة التلقائية",
-                                tint = if (autoSpeak) Color(0xFFFFB800) else Color(0xFF555555)
+                                tint = if (autoSpeak) Color(0xFFEDEDED) else Color(0xFF555555)
                             )
                         }
                         IconButton(onClick = { showSettings = true }) {
-                            Icon(Icons.Filled.Settings, "الإعدادات", tint = Color(0xFFFFB800))
+                            Icon(Icons.Filled.Settings, "الإعدادات", tint = Color(0xFFEDEDED))
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF1A1A1A))

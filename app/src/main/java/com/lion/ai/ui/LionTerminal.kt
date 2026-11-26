@@ -52,8 +52,8 @@ import com.lion.ai.data.LinuxEnv
 import com.lion.ai.providers.OpenCodeLocal
 import com.lion.ai.tools.FileTools
 
-private val LION_GOLD = Color(0xFFFFB800)
-private val LION_ORANGE = Color(0xFFFF6D00)
+private val LION_GOLD = Color(0xFFEDEDED)
+private val LION_ORANGE = Color(0xFFEDEDED)
 private val TERM_BG = Color(0xFF0B0B0B)
 private val TERM_TEXT = Color(0xFFEDEDED)
 private val TERM_MUTED = Color(0xFF9A9A9A)
@@ -73,7 +73,7 @@ fun LionTerminal() {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
-    var output by remember { mutableStateOf("🦁 Lion Terminal — Alpine /workspace\n") }
+    var output by remember { mutableStateOf("Lion Terminal — Alpine /workspace\n") }
     var input by remember { mutableStateOf("") }
     var running by remember { mutableStateOf(false) }
     var process by remember { mutableStateOf<Process?>(null) }
@@ -135,7 +135,7 @@ fun LionTerminal() {
     }
 
     Column(Modifier.fillMaxWidth()) {
-        Text("🦁 Terminal", color = LION_GOLD, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        Text("Terminal", color = LION_GOLD, fontWeight = FontWeight.Bold, fontSize = 16.sp)
         Text(
             "طرفية Alpine حقيقية: المخرجات تظهر لحظياً، وأثناء تشغيل أمر يصبح الحقل إدخالاً للعملية نفسها.",
             color = TERM_MUTED, fontSize = 11.sp
@@ -199,10 +199,10 @@ fun LionTerminal() {
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(enabled = running, onClick = { process?.destroy() }) {
-                Text("■ إيقاف", color = Color(0xFFE94560), fontSize = 12.sp)
+                Text("■ إيقاف", color = Color(0xFFD0D0D0), fontSize = 12.sp)
             }
-            TextButton(onClick = { output = "🦁 Lion Terminal — Alpine /workspace\n" }) {
-                Text("🧹 مسح", color = LION_GOLD, fontSize = 12.sp)
+            TextButton(onClick = { output = "Lion Terminal — Alpine /workspace\n" }) {
+                Text("مسح", color = LION_GOLD, fontSize = 12.sp)
             }
             TextButton(onClick = { clipboard.setText(AnnotatedString(output)) }) {
                 Text("نسخ الكل", color = LION_GOLD, fontSize = 12.sp)
@@ -249,6 +249,6 @@ fun OpenCodeAuthCard() {
             },
             colors = ButtonDefaults.buttonColors(containerColor = LION_ORANGE)
         ) { Text("ربط", color = Color.White) }
-        if (status.isNotBlank()) Text(status, color = if (status.startsWith("✅")) Color(0xFF7CC47C) else Color(0xFFFF9A9A), fontSize = 11.sp)
+        if (status.isNotBlank()) Text(status, color = if (status.startsWith("✅")) Color(0xFFEDEDED) else Color(0xFFEDEDED), fontSize = 11.sp)
     }
 }

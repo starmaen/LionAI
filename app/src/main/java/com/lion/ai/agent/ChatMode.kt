@@ -24,16 +24,16 @@ enum class ChatMode(
         id = "general",
         label = "دردشة عامة",
         short = "عام",
-        icon = "💬",
-        color = 0xFF4CAF50,
+        icon = "◉",
+        color = 0xFFB0B0B0,
         hint = "محادثة وثقافة وأسئلة معرفية، بلا أدوات ملفات أو صدفة أو Git."
     ),
     CODE(
         id = "code",
         label = "المطوّر",
         short = "المطوّر",
-        icon = "🛠️",
-        color = 0xFF2196F3,
+        icon = "</>",
+        color = 0xFFEDEDED,
         hint = "بيئة التطوير الحقيقية: ملفات وصدفة وGit وبناء، مع شرح وتعليم أثناء العمل."
     );
 

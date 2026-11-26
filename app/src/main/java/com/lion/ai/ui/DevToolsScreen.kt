@@ -72,12 +72,12 @@ import com.lion.ai.tools.ToolContext
 import com.lion.ai.tools.ToolGroup
 import com.lion.ai.web.WebTools
 
-private val T_GOLD = Color(0xFFFFB800)
+private val T_GOLD = Color(0xFFEDEDED)
 private val T_DARK = Color(0xFF0D0D0D)
 private val T_CARD = Color(0xFF1A1A1A)
 private val T_MUTED = Color(0xFF9A9A9A)
-private val T_GREEN = Color(0xFF7CC47C)
-private val T_RED = Color(0xFFE94560)
+private val T_GREEN = Color(0xFFEDEDED)
+private val T_RED = Color(0xFFD0D0D0)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -209,7 +209,7 @@ private fun WebToolTab() {
             Switch(
                 checked = apiMode,
                 onCheckedChange = { apiMode = it },
-                colors = SwitchDefaults.colors(checkedThumbColor = T_GOLD)
+                colors = SwitchDefaults.colors()
             )
             Text("وضع API", color = Color.White, fontSize = 13.sp)
             Spacer(Modifier.width(10.dp))
@@ -248,7 +248,7 @@ private fun WebToolTab() {
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = T_GOLD)
-            ) { Text(if (apiMode) "📡 استدعاء" else "جلب", color = T_DARK) }
+            ) { Text(if (apiMode) "استدعاء" else "جلب", color = T_DARK) }
             if (!apiMode) {
                 TextButton(enabled = !loading, onClick = {
                     runRemote {
@@ -409,7 +409,7 @@ private fun FilesToolTab(context: Context) {
                         status = "ملف جديد — اكتب المحتوى ثم احفظ"
                         newPath = ""
                     }
-                }) { Text("➕ جديد", color = T_GOLD, fontSize = 12.sp) }
+                }) { Text("جديد", color = T_GOLD, fontSize = 12.sp) }
             }
             entries.forEach { entry ->
                 Row(
@@ -463,7 +463,7 @@ private fun FilesToolTab(context: Context) {
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = T_GOLD)
-                ) { Text("💾 حفظ", color = T_DARK) }
+                ) { Text("حفظ", color = T_DARK) }
                 TextButton(onClick = {
                     val target = selected ?: return@TextButton
                     scope.launch {
@@ -674,7 +674,7 @@ private fun ToolManagerTab(
             Switch(checked = agent, onCheckedChange = {
                 agent = it
                 prefs.edit().putBoolean("agent_tools", it).apply()
-            }, colors = SwitchDefaults.colors(checkedThumbColor = T_GOLD))
+            }, colors = SwitchDefaults.colors())
             Spacer(Modifier.width(8.dp))
             Text("تشغيل الأدوات تلقائياً", color = Color.White)
         }
@@ -682,7 +682,7 @@ private fun ToolManagerTab(
             Switch(checked = write, onCheckedChange = {
                 write = it
                 prefs.edit().putBoolean("agent_write", it).apply()
-            }, colors = SwitchDefaults.colors(checkedThumbColor = T_GOLD))
+            }, colors = SwitchDefaults.colors())
             Spacer(Modifier.width(8.dp))
             Text("السماح بالكتابة والحذف والدفع", color = Color.White)
         }
@@ -695,7 +695,7 @@ private fun ToolManagerTab(
         Spacer(Modifier.height(12.dp))
         HorizontalDivider(color = Color(0xFF2A2A2A))
         Spacer(Modifier.height(10.dp))
-        Text("🔥 Firebase (REST)", color = T_GOLD, fontWeight = FontWeight.Bold)
+        Text("Firebase (REST)", color = T_GOLD, fontWeight = FontWeight.Bold)
         Text(
             "بدون SDK: Firestore وStorage عبر REST. الأمان في قواعد Firestore/Storage. اترك Token فارغاً إن كانت القواعد عامة للقراءة.",
             color = T_MUTED,
@@ -765,7 +765,7 @@ private fun ToolManagerTab(
             Switch(checked = toolsEverywhere, onCheckedChange = {
                 toolsEverywhere = it
                 prefs.edit().putBoolean("tools_everywhere", it).apply()
-            }, colors = SwitchDefaults.colors(checkedThumbColor = T_GOLD))
+            }, colors = SwitchDefaults.colors())
             Spacer(Modifier.width(8.dp))
             Text("تفعيل كل الأدوات في الوضعين (عام/المطوّر)", color = Color.White, fontSize = 12.sp)
         }
@@ -825,7 +825,7 @@ private fun ToolManagerTab(
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = T_CARD)
-            ) { Text("📡 فحص المزودات", color = T_GOLD) }
+            ) { Text("فحص المزودات", color = T_GOLD) }
             Button(
                 enabled = !working,
                 onClick = {
@@ -837,7 +837,7 @@ private fun ToolManagerTab(
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = T_CARD)
-            ) { Text("🧾 تشخيص", color = T_GOLD) }
+            ) { Text("تشخيص", color = T_GOLD) }
         }
         Spacer(Modifier.height(6.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -862,7 +862,7 @@ private fun ToolManagerTab(
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = T_CARD)
-            ) { Text("🛠️ اختبار دورة الأدوات", color = T_GOLD) }
+            ) { Text("اختبار دورة الأدوات", color = T_GOLD) }
             Button(
                 enabled = !working,
                 onClick = {
@@ -943,19 +943,19 @@ private fun ToolManagerTab(
         Text("الأدوات المتاحة", color = T_GOLD, fontWeight = FontWeight.Bold)
         listOf(
             "الويب: جلب/API/بحث/تنزيل" to ToolGroup.WEB,
-            "🐙 GitHub: قراءة/كتابة/فروع/Issues/PRs" to ToolGroup.GITHUB,
+            "GitHub: قراءة/كتابة/فروع/Issues/PRs" to ToolGroup.GITHUB,
             "الملفات: مساحة عمل/ZIP/CSV" to ToolGroup.FILES,
-            "🗄️ SQLite: استعلام/مخطط/JSON" to ToolGroup.DATABASE,
+            "SQLite: استعلام/مخطط/JSON" to ToolGroup.DATABASE,
             "الكود: مقاييس/تعقيد/اعتماديات" to ToolGroup.CODE,
-            "🧰 أدوات: JSON/Base64/Hash/Regex" to ToolGroup.UTIL,
+            "أدوات: JSON/Base64/Hash/Regex" to ToolGroup.UTIL,
             "الموصلات: Drive/Gmail/Calendar/Notion/Slack" to ToolGroup.CONNECTORS,
-            "🔥 Firebase: Firestore/Storage عبر REST" to ToolGroup.FIREBASE,
+            "Firebase: Firestore/Storage عبر REST" to ToolGroup.FIREBASE,
             "الأمان: فحص الأسرار + بوابات الجودة" to ToolGroup.QUALITY,
             "⚡ التنفيذ والبناء: Gradle/JDK/أوامر محلية" to ToolGroup.SHELL,
             "الحوكمة والمخطط: Manifest وبوابات" to ToolGroup.CONTROL,
             "الذاكرة ونقاط الاستئناف" to ToolGroup.MEMORY,
             "خوادم MCP" to ToolGroup.MCP,
-            "💬 الاتصالات: واتساب/تلغرام/إشعارات" to ToolGroup.COMMS,
+            "الاتصالات: واتساب/تلغرام/إشعارات" to ToolGroup.COMMS,
             "إدارة الأدوات" to ToolGroup.META
         ).forEach { (label, _) ->
             Text("• $label", color = Color.White, fontSize = 12.sp)
@@ -963,7 +963,7 @@ private fun ToolManagerTab(
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = onOpenGitHub, colors = ButtonDefaults.buttonColors(containerColor = T_CARD)) {
-                Text("🐙 GitHub", color = T_GOLD)
+                Text("GitHub", color = T_GOLD)
             }
             Button(onClick = onOpenSettings, colors = ButtonDefaults.buttonColors(containerColor = T_CARD)) {
                 Text("الإعدادات", color = T_GOLD)

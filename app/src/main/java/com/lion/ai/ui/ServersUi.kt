@@ -53,7 +53,7 @@ import com.lion.ai.providers.LocalAIProxy
 import com.lion.ai.tools.ServerRegistry
 import com.lion.ai.web.WebGateway
 
-private val SrvAmber = Color(0xFFFFB800)
+private val SrvAmber = Color(0xFFEDEDED)
 private val SrvCard = Color(0xFF151515)
 private val SrvMuted = Color(0xFF9A9A9A)
 
@@ -100,10 +100,10 @@ private fun ServerForm(
     val textStyle = TextStyle(fontSize = 12.sp, color = Color(0xFFE0E0E0))
     Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SrvPill("📱 محلي (جهازي / Termux)", kind == ServerRegistry.KIND_LOCAL, Modifier.weight(1f)) {
+            SrvPill("محلي (جهازي / Termux)", kind == ServerRegistry.KIND_LOCAL, Modifier.weight(1f)) {
                 kind = ServerRegistry.KIND_LOCAL
             }
-            SrvPill("🌐 خارجي (سحابي)", kind == ServerRegistry.KIND_EXTERNAL, Modifier.weight(1f)) {
+            SrvPill("خارجي (سحابي)", kind == ServerRegistry.KIND_EXTERNAL, Modifier.weight(1f)) {
                 kind = ServerRegistry.KIND_EXTERNAL
             }
         }
@@ -137,10 +137,10 @@ private fun ServerForm(
                 "(مثل بوابة LionAI أو LiteLLM أو OmniRoute).",
             color = SrvMuted, fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp)
         )
-        if (error.isNotBlank()) Text(error, color = Color(0xFFFF6B6B), fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+        if (error.isNotBlank()) Text(error, color = Color(0xFFEDEDED), fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
         Spacer(Modifier.height(6.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SrvButton("💾 حفظ الخادم", modifier = Modifier.weight(1f)) { onSave(name, kind, url, token) }
+            SrvButton("حفظ الخادم", modifier = Modifier.weight(1f)) { onSave(name, kind, url, token) }
             SrvButton("إلغاء", modifier = Modifier.weight(1f)) { onCancel() }
         }
     }
@@ -174,7 +174,7 @@ private fun ServerCard(
                 checked = enabled,
                 enabled = switchActive,
                 onCheckedChange = onToggle,
-                colors = SwitchDefaults.colors(checkedThumbColor = SrvAmber)
+                colors = SwitchDefaults.colors()
             )
         }
         Spacer(Modifier.height(6.dp))
@@ -185,7 +185,7 @@ private fun ServerCard(
         if (onEdit != null || onDelete != null) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (onEdit != null) TextButton(onClick = onEdit) { Text("✏️ تعديل", color = SrvAmber, fontSize = 11.sp) }
-                if (onDelete != null) TextButton(onClick = onDelete) { Text("🗑️ حذف", color = Color(0xFFFF6B6B), fontSize = 11.sp) }
+                if (onDelete != null) TextButton(onClick = onDelete) { Text("حذف", color = Color(0xFFEDEDED), fontSize = 11.sp) }
             }
         }
         if (report.isNotBlank()) {
@@ -266,7 +266,7 @@ fun ServersSection(prefs: SharedPreferences, onChanged: () -> Unit) {
                 ServerRegistry.selectMode(prefs, off = false)
                 bump()
             }
-            SrvPill("🗂️ كل الخوادم", !off && scopeNow == ServerRegistry.SCOPE_ALL, Modifier.weight(1f)) {
+            SrvPill("كل الخوادم", !off && scopeNow == ServerRegistry.SCOPE_ALL, Modifier.weight(1f)) {
                 ServerRegistry.setScope(prefs, ServerRegistry.SCOPE_ALL)
                 ServerRegistry.selectMode(prefs, off = false)
                 bump()
@@ -298,7 +298,7 @@ fun ServersSection(prefs: SharedPreferences, onChanged: () -> Unit) {
                         ServerRegistry.setDirectFirst(prefs, it)
                         bump()
                     },
-                    colors = SwitchDefaults.colors(checkedThumbColor = SrvAmber)
+                    colors = SwitchDefaults.colors()
                 )
             }
         }
@@ -344,7 +344,7 @@ fun ServersSection(prefs: SharedPreferences, onChanged: () -> Unit) {
                 val url = LocalAIProxy.getUrl()
                 if (url.isNotEmpty()) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(url, color = Color(0xFF64B5F6), fontSize = 11.sp, modifier = Modifier.weight(1f))
+                        Text(url, color = Color(0xFFEDEDED), fontSize = 11.sp, modifier = Modifier.weight(1f))
                         TextButton(onClick = {
                             val clipboard = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             clipboard.setPrimaryClip(ClipData.newPlainText("LionAI Proxy", url))
@@ -404,7 +404,7 @@ fun ServersSection(prefs: SharedPreferences, onChanged: () -> Unit) {
         customs.forEach { server ->
             val editing = editingId == server.id
             ServerCard(
-                title = (if (server.kind == ServerRegistry.KIND_LOCAL) "📱 " else "🌐 ") + server.name,
+                title = (if (server.kind == ServerRegistry.KIND_LOCAL) "" else "") + server.name,
                 subtitle = server.url + if (server.token.isBlank()) "" else "  🔑",
                 enabled = server.enabled,
                 switchActive = !off,
@@ -459,7 +459,7 @@ fun ServersSection(prefs: SharedPreferences, onChanged: () -> Unit) {
         Spacer(Modifier.height(10.dp))
         if (adding) {
             Column(Modifier.fillMaxWidth().background(SrvCard, RoundedCornerShape(12.dp)).padding(12.dp)) {
-                Text("➕ إضافة خادم", color = SrvAmber, fontSize = 14.sp)
+                Text("إضافة خادم", color = SrvAmber, fontSize = 14.sp)
                 ServerForm(
                     initialName = "", initialKind = ServerRegistry.KIND_LOCAL,
                     initialUrl = "", initialToken = "", error = formError,
@@ -475,7 +475,7 @@ fun ServersSection(prefs: SharedPreferences, onChanged: () -> Unit) {
                 )
             }
         } else {
-            SrvButton("➕ إضافة خادم (محلي أو خارجي)", modifier = Modifier.fillMaxWidth()) {
+            SrvButton("إضافة خادم (محلي أو خارجي)", modifier = Modifier.fillMaxWidth()) {
                 adding = true
                 editingId = null
                 formError = ""
@@ -483,7 +483,7 @@ fun ServersSection(prefs: SharedPreferences, onChanged: () -> Unit) {
         }
         Spacer(Modifier.height(6.dp))
         SrvButton(
-            if (busy["all"] == true) "⏳ …" else "🩺 فحص كل الخوادم المفعّلة (بدون مزود)",
+            if (busy["all"] == true) "⏳ …" else "فحص كل الخوادم المفعّلة (بدون مزود)",
             enabled = busy["all"] != true,
             modifier = Modifier.fillMaxWidth()
         ) {

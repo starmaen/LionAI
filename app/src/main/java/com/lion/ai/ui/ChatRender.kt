@@ -124,7 +124,7 @@ private fun mdInlineRaw(line: String): AnnotatedString = buildAnnotatedString {
                     SpanStyle(
                         fontFamily = FontFamily.Monospace,
                         background = Color(0xFF2A2A2A),
-                        color = Color(0xFFFFD36B)
+                        color = Color(0xFFEDEDED)
                     )
                 ) { append(line.substring(i + 1, end)) }
                 i = end + 1
@@ -250,7 +250,7 @@ internal fun CodeCard(lang: String, code: String, context: Context) {
                             result = withContext(Dispatchers.IO) { CodeRunner.run(context, lang, code, 30) }
                             running = false
                         }
-                    }) { Text(if (running) "…" else "▶ تشغيل", color = Color(0xFF7CC47C), fontSize = 12.sp) }
+                    }) { Text(if (running) "…" else "▶ تشغيل", color = Color(0xFFEDEDED), fontSize = 12.sp) }
                 }
                 IconButton(
                     onClick = {
@@ -287,7 +287,7 @@ internal fun CodeCard(lang: String, code: String, context: Context) {
             result?.let {
                 Text(
                     it.output,
-                    color = if (it.ok) Color(0xFF7CC47C) else Color(0xFFFF9A9A),
+                    color = if (it.ok) Color(0xFFEDEDED) else Color(0xFFEDEDED),
                     fontSize = 11.sp,
                     lineHeight = 16.sp,
                     fontFamily = FontFamily.Monospace,
@@ -349,7 +349,7 @@ internal fun FileCard(path: String, context: Context) {
                         Toast.makeText(context, "تعذّر الحفظ", Toast.LENGTH_SHORT).show()
                     }
                 }) {
-                    Icon(Icons.Filled.Download, contentDescription = "تنزيل", tint = Color(0xFFFFB800))
+                    Icon(Icons.Filled.Download, contentDescription = "تنزيل", tint = Color(0xFFEDEDED))
                 }
                 IconButton(onClick = { FileDelivery.share(context, file) }) {
                     Icon(Icons.Filled.Share, contentDescription = "مشاركة", tint = Color(0xFF9A9A9A))
@@ -360,7 +360,7 @@ internal fun FileCard(path: String, context: Context) {
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp)) {
                 TextButton(onClick = {
                     if (!FileDelivery.open(context, file)) Toast.makeText(context, "لا يوجد تطبيق مناسب للفتح", Toast.LENGTH_SHORT).show()
-                }) { Text(if (ext == "APK") "تثبيت" else "فتح", color = Color(0xFF7CC47C), fontSize = 11.sp) }
+                }) { Text(if (ext == "APK") "تثبيت" else "فتح", color = Color(0xFFEDEDED), fontSize = 11.sp) }
                 TextButton(onClick = {
                     val uri = FileDelivery.contentUri(context, file)
                     if (uri != null) copyToClipboard(context, "رابط ملف محلي", uri)
@@ -369,7 +369,7 @@ internal fun FileCard(path: String, context: Context) {
                     TextButton(onClick = {
                         val ok = FileDelivery.runInTermux(context, file)
                         Toast.makeText(context, if (ok) "أُرسل إلى Termux" else "فعّل Allow External Apps في Termux ثم أعد المحاولة", Toast.LENGTH_LONG).show()
-                    }) { Text(if (ext == "APK") "تثبيت عبر Termux" else "تنفيذ عبر Termux", color = Color(0xFF64B5F6), fontSize = 11.sp) }
+                    }) { Text(if (ext == "APK") "تثبيت عبر Termux" else "تنفيذ عبر Termux", color = Color(0xFFEDEDED), fontSize = 11.sp) }
                 }
             }
         }
@@ -388,12 +388,12 @@ internal fun AskCard(body: String, enabled: Boolean, onSend: (String) -> Unit) {
     }
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = Color(0xFF1B1710),
-        border = BorderStroke(1.dp, Color(0xFF5A4A1E)),
+        color = Color(0xFF171717),
+        border = BorderStroke(1.dp, Color(0xFF3A3A3A)),
         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
     ) {
         Column(Modifier.padding(14.dp)) {
-            Text("يحتاج العمل قرارك للمتابعة", color = Color(0xFFFFB800), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text("يحتاج العمل قرارك للمتابعة", color = Color(0xFFEDEDED), fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(6.dp))
             if (body.isNotBlank()) MdText(body, Color(0xFFE9E9E9))
             Spacer(Modifier.height(10.dp))
@@ -403,14 +403,14 @@ internal fun AskCard(body: String, enabled: Boolean, onSend: (String) -> Unit) {
                     onClick = { send("✅ موافق، تابع") },
                     enabled = enabled,
                     modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFB800), contentColor = Color(0xFF121212))
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEDEDED), contentColor = Color(0xFF121212))
                 ) { Text("✅ موافق", fontWeight = FontWeight.Bold) }
                 Button(
                     onClick = { send("⛔ لا تنفّذ") },
                     enabled = enabled,
                     modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16130C), contentColor = Color(0xFFFFB800)),
-                    border = BorderStroke(1.dp, Color(0xFF5A4A1E))
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF131313), contentColor = Color(0xFFEDEDED)),
+                    border = BorderStroke(1.dp, Color(0xFF3A3A3A))
                 ) { Text("⛔ رفض", fontWeight = FontWeight.Bold) }
             }
             Spacer(Modifier.height(8.dp))
@@ -420,11 +420,11 @@ internal fun AskCard(body: String, enabled: Boolean, onSend: (String) -> Unit) {
                 enabled = enabled,
                 placeholder = { Text("ملاحظات للتنفيذ (اختياري)", color = Color(0xFF8A8A8A), fontSize = 12.sp) },
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = Color(0xFFFFB800),
-                    unfocusedBorderColor = Color(0xFF332B16),
+                    focusedBorderColor = Color(0xFFEDEDED),
+                    unfocusedBorderColor = Color(0xFF1A1A1A),
                     focusedTextColor = Color.White,
                     unfocusedTextColor = Color.White,
-                    cursorColor = Color(0xFFFFB800)
+                    cursorColor = Color(0xFFEDEDED)
                 ),
                 modifier = Modifier.fillMaxWidth()
             )

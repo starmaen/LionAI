@@ -34,7 +34,7 @@ import com.lion.ai.web.WebToolBridge
 fun LionChatSettingsCard(prefs: SharedPreferences, onActivate: (String) -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val orange = Color(0xFFFF6D00)
+    val orange = Color(0xFFEDEDED)
     var expanded by remember { mutableStateOf(false) }
     var revision by remember { mutableIntStateOf(0) }
     var report by remember { mutableStateOf("") }
@@ -62,7 +62,7 @@ fun LionChatSettingsCard(prefs: SharedPreferences, onActivate: (String) -> Unit 
         testJob = scope.launch {
             testingId = id
             val name = providerInfo(id).shortName
-            report = "🛠️ أختبر دورة الأدوات الكاملة على جلسة $name (4 مراحل آمنة)…"
+            report = "أختبر دورة الأدوات الكاملة على جلسة $name (4 مراحل آمنة)…"
             try {
                 ensureActive()
                 val res = kotlinx.coroutines.withContext(Dispatchers.IO) {
@@ -98,14 +98,14 @@ fun LionChatSettingsCard(prefs: SharedPreferences, onActivate: (String) -> Unit 
         }
     }
     Card(Modifier.fillMaxWidth().padding(vertical = 8.dp), shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF2A1A0A))) {
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF111111))) {
         Column(Modifier.padding(16.dp)) {
             Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }, verticalAlignment = Alignment.CenterVertically) {
-                Text("🦁 Lion Chat  ${if (expanded) "▴" else "▾"}", color = orange, fontSize = 20.sp, modifier = Modifier.weight(1f))
+                Text("Lion Chat  ${if (expanded) "▴" else "▾"}", color = orange, fontSize = 20.sp, modifier = Modifier.weight(1f))
                 Switch(enabled, { value ->
                     if (value) consent = true
                     else prefs.edit().putBoolean(WebChatRuntime.ENABLED, false).apply()
-                }, colors = SwitchDefaults.colors(checkedThumbColor = orange))
+                }, colors = SwitchDefaults.colors())
             }
             Text("جلسات المواقع نفسها • دون API أو Cloudflare", color = orange, fontSize = 12.sp)
             if (expanded) {
@@ -148,7 +148,7 @@ fun LionChatSettingsCard(prefs: SharedPreferences, onActivate: (String) -> Unit 
                         Text(info.shortName, color = orange, modifier = Modifier.weight(1f))
                         Switch(prefs.getBoolean("web_chat_enabled_${info.id}", false), {
                             prefs.edit().putBoolean("web_chat_enabled_${info.id}", it).apply()
-                        }, enabled = testingId == null, colors = SwitchDefaults.colors(checkedThumbColor = orange))
+                        }, enabled = testingId == null, colors = SwitchDefaults.colors())
                     }
                     Text(
                         when {
@@ -160,7 +160,7 @@ fun LionChatSettingsCard(prefs: SharedPreferences, onActivate: (String) -> Unit 
                     Row {
                         TextButton(enabled = testingId == null && WebChatRuntime.available(prefs, info.id), onClick = { activate(info.id) }) { Text("اختيار للشات") }
                         TextButton(enabled = enabled && testingId == null, onClick = { testOne(info.id) }) { Text("فحص ${info.shortName} فقط") }
-                        TextButton(enabled = enabled && testingId == null, onClick = { testOneTools(info.id) }) { Text("🛠️ اختبار الأدوات") }
+                        TextButton(enabled = enabled && testingId == null, onClick = { testOneTools(info.id) }) { Text("اختبار الأدوات") }
                         TextButton(enabled = !busy, onClick = { WebSessionTransport.open(info.id) }) { Text("الجلسة") }
                     }
                     Row {

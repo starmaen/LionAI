@@ -35,7 +35,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
-private val XGOLD = Color(0xFFFFB800)
+private val XGOLD = Color(0xFFEDEDED)
 private val XMUTED = Color(0xFF9A9A9A)
 
 /** تقوية OpenCode: مزامنة المنصات، خوادم MCP، وكلاء مخصصون، وقواعد المشروع AGENTS.md. */
@@ -128,7 +128,7 @@ fun OpenCodeExtrasCard() {
                     Text(p.baseUrl + " · " + p.models.size + " موديل", color = XMUTED, fontSize = 10.sp, maxLines = 2)
                 }
                 TextButton(enabled = !busy, onClick = { applyConfig { OpenCodeConfig.removeProvider(it, p.id) } }) {
-                    Text("حذف", color = Color(0xFFFF9A9A), fontSize = 11.sp)
+                    Text("حذف", color = Color(0xFFEDEDED), fontSize = 11.sp)
                 }
             }
         }
@@ -144,8 +144,8 @@ fun OpenCodeExtrasCard() {
                 applyConfig { OpenCodeConfig.addProvider(it, a, b, c, d, e) }
                 provId = ""; provName = ""; provUrl = ""; provKey = ""; provModels = ""
             },
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF6D00))
-        ) { Text("إضافة منصة", color = Color.White) }
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEDEDED))
+        ) { Text("إضافة منصة", color = Color(0xFF0D0D0D)) }
 
         // 2) خوادم MCP
         Spacer(Modifier.height(6.dp))
@@ -200,11 +200,11 @@ fun OpenCodeExtrasCard() {
                     Text(m.name + " · " + (if (m.type == "remote") "بعيد" else "محلي"), color = Color.White, fontSize = 12.sp)
                     Text(m.target, color = XMUTED, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 2)
                     mcpStatuses[m.name]?.let { st ->
-                        Text(st, color = if (st.startsWith("✅")) Color(0xFF7CC47C) else if (st.startsWith("❌")) Color(0xFFFF9A9A) else XMUTED, fontSize = 11.sp)
+                        Text(st, color = if (st.startsWith("✅")) Color(0xFFEDEDED) else if (st.startsWith("❌")) Color(0xFFEDEDED) else XMUTED, fontSize = 11.sp)
                     }
                 }
                 TextButton(enabled = !busy, onClick = { applyConfig { OpenCodeConfig.removeMcp(it, m.name) } }) {
-                    Text("حذف", color = Color(0xFFFF9A9A), fontSize = 11.sp)
+                    Text("حذف", color = Color(0xFFEDEDED), fontSize = 11.sp)
                 }
             }
         }
@@ -222,8 +222,8 @@ fun OpenCodeExtrasCard() {
                 applyConfig { OpenCodeConfig.addMcp(it, n, t, x) }
                 mcpName = ""; mcpTarget = ""; mcpExtras = ""
             },
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF6D00))
-        ) { Text("إضافة MCP", color = Color.White) }
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEDEDED))
+        ) { Text("إضافة MCP", color = Color(0xFF0D0D0D)) }
 
         // 3) قواعد المشروع
         Spacer(Modifier.height(6.dp))
@@ -244,8 +244,8 @@ fun OpenCodeExtrasCard() {
                     }
                 }
             },
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF6D00))
-        ) { Text("حفظ القواعد", color = Color.White) }
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEDEDED))
+        ) { Text("حفظ القواعد", color = Color(0xFF0D0D0D)) }
 
         // 4) وكلاء مخصصون
         Spacer(Modifier.height(6.dp))
@@ -258,7 +258,7 @@ fun OpenCodeExtrasCard() {
                     Text(a.description, color = XMUTED, fontSize = 10.sp, maxLines = 2)
                 }
                 TextButton(enabled = !busy, onClick = { applyConfig { OpenCodeConfig.removeAgent(it, a.name) } }) {
-                    Text("حذف", color = Color(0xFFFF9A9A), fontSize = 11.sp)
+                    Text("حذف", color = Color(0xFFEDEDED), fontSize = 11.sp)
                 }
             }
         }
@@ -276,13 +276,13 @@ fun OpenCodeExtrasCard() {
                 applyConfig { OpenCodeConfig.addAgent(it, n, d, p) }
                 agentName = ""; agentDesc = ""; agentPrompt = ""
             },
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF6D00))
-        ) { Text("إضافة وكيل", color = Color.White) }
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEDEDED))
+        ) { Text("إضافة وكيل", color = Color(0xFF0D0D0D)) }
 
         if (status.isNotBlank()) {
             Text(
                 status,
-                color = if (status.startsWith("✅")) Color(0xFF7CC47C) else if (status.startsWith("⏳")) XMUTED else Color(0xFFFF9A9A),
+                color = if (status.startsWith("✅")) Color(0xFFEDEDED) else if (status.startsWith("⏳")) XMUTED else Color(0xFFEDEDED),
                 fontSize = 11.sp
             )
         }

@@ -51,7 +51,7 @@ import com.lion.ai.web.hostOf
 @Composable
 fun AddWebSiteDialog(prefs: SharedPreferences, onDismiss: () -> Unit, onAdded: () -> Unit) {
     val scope = rememberCoroutineScope()
-    val gold = Color(0xFFFFB800)
+    val gold = Color(0xFFEDEDED)
     val muted = Color(0xFF9A9A9A)
     var name by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
@@ -64,7 +64,7 @@ fun AddWebSiteDialog(prefs: SharedPreferences, onDismiss: () -> Unit, onAdded: (
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         containerColor = Color(0xFF1A1A1A),
-        title = { Text("➕ إضافة صفحة دردشة ويب", color = gold, fontSize = 16.sp) },
+        title = { Text("إضافة صفحة دردشة ويب", color = gold, fontSize = 16.sp) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
@@ -83,7 +83,7 @@ fun AddWebSiteDialog(prefs: SharedPreferences, onDismiss: () -> Unit, onAdded: (
                 if (status.isNotBlank()) {
                     Text(
                         status,
-                        color = if (status.startsWith("❌")) Color(0xFFFF9A9A) else Color(0xFF7CC47C),
+                        color = if (status.startsWith("❌")) Color(0xFFEDEDED) else Color(0xFFEDEDED),
                         fontSize = 11.sp
                     )
                 }
@@ -108,8 +108,8 @@ fun AddWebSiteDialog(prefs: SharedPreferences, onDismiss: () -> Unit, onAdded: (
                         busy = false
                     }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF6D00))
-            ) { Text(if (busy) "…" else "إضافة وربط", color = Color.White) }
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEDEDED))
+            ) { Text(if (busy) "…" else "إضافة وربط", color = Color(0xFF0D0D0D)) }
         },
         dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("إلغاء", color = muted) } }
     )
@@ -133,7 +133,7 @@ fun UserWebSitesSection(prefs: SharedPreferences) {
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var confirmId by remember { mutableStateOf<String?>(null) }
-    val gold = Color(0xFFFFB800)
+    val gold = Color(0xFFEDEDED)
     val muted = Color(0xFF9A9A9A)
     val sites = remember(version) { UserWebSites.list(prefs) }
     val colors = OutlinedTextFieldDefaults.colors(
@@ -150,7 +150,7 @@ fun UserWebSitesSection(prefs: SharedPreferences) {
                     val f = UserWebSites.fetch(link)
                     val d = UserWebSites.detect(f.html)
                     UserWebSites.storeDetection(prefs, id, d, f.finalHost, hostLabel)
-                    "🔎 " + (d.summary().ifBlank { "لم يُعثر على محددات — المحددات العامة تكفي أغلب الصفحات." }) +
+                    "" + (d.summary().ifBlank { "لم يُعثر على محددات — المحددات العامة تكفي أغلب الصفحات." }) +
                         (if (f.finalHost.isNotBlank() && f.finalHost != UserWebSites.hostOf(link))
                             "\nأُضيف نطاق التحويل: ${f.finalHost}" else "")
                 }.getOrElse { "❌ تعذّرت قراءة الصفحة (${it.javaClass.simpleName}) — الربط يعمل بالمحددات العامة." }
@@ -162,7 +162,7 @@ fun UserWebSitesSection(prefs: SharedPreferences) {
     }
 
     SettingsSection(
-        title = "➕ صفحاتي الخاصة (ويب)",
+        title = "صفحاتي الخاصة (ويب)",
         initiallyExpanded = true,
         subtitle = "ألصق رابط أي صفحة دردشة فتُضاف مزوداً كاملاً: الجسر والأدوات وواجهة التطبيق " +
             "تتعرف عليها تلقائياً، ويُقترن زر الإرسال وحقل الكتابة بما في الصفحة نفسها.",
@@ -200,22 +200,22 @@ fun UserWebSitesSection(prefs: SharedPreferences) {
                         status = if (value) "✅ ${site.label} في جسر جلسات المواقع — اختَرها للشات من بطاقة «Lion Chat»."
                         else "⏸️ ${site.label} خارج الجسر."
                     },
-                    colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFFFF6D00))
+                    colors = SwitchDefaults.colors()
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 TextButton(enabled = !busy, onClick = { detect(site.id, site.url, site.label) }) {
-                    Text("🔎 إعادة كشف المحددات", color = gold, fontSize = 11.sp)
+                    Text("إعادة كشف المحددات", color = gold, fontSize = 11.sp)
                 }
                 TextButton(onClick = {
                     WebChatRuntime.setDesktopUa(prefs, site.id, !WebChatRuntime.desktopUa(prefs, site.id))
                     version++
                     status = if (WebChatRuntime.desktopUa(prefs, site.id))
-                        "🖥️ وكيل سطح المكتب مفعّل لـ${site.label} — يُطبَّق على الجلسة التالية."
-                    else "📱 وكيل الجوال لـ${site.label}."
+                        "وكيل سطح المكتب مفعّل لـ${site.label} — يُطبَّق على الجلسة التالية."
+                    else "وكيل الجوال لـ${site.label}."
                 }) {
                     Text(
-                        if (WebChatRuntime.desktopUa(prefs, site.id)) "🖥️ سطح مكتب" else "📱 جوال",
+                        if (WebChatRuntime.desktopUa(prefs, site.id)) "سطح مكتب" else "جوال",
                         color = muted, fontSize = 11.sp
                     )
                 }
@@ -226,11 +226,11 @@ fun UserWebSitesSection(prefs: SharedPreferences) {
                         confirmId = null
                         status = "حُذفت ${site.label}"
                         version++
-                    }) { Text("تأكيد الحذف", color = Color(0xFFFF9A9A), fontSize = 11.sp) }
+                    }) { Text("تأكيد الحذف", color = Color(0xFFEDEDED), fontSize = 11.sp) }
                     TextButton(onClick = { confirmId = null }) { Text("إلغاء", color = muted, fontSize = 11.sp) }
                 } else {
                     TextButton(onClick = { confirmId = site.id }) {
-                        Text("حذف", color = Color(0xFFFF9A9A), fontSize = 11.sp)
+                        Text("حذف", color = Color(0xFFEDEDED), fontSize = 11.sp)
                     }
                 }
             }
@@ -258,14 +258,14 @@ fun UserWebSitesSection(prefs: SharedPreferences) {
                             "يجري فحصها الآن؛ إن طلبت الصفحة تحققاً أو دخولاً فأكمله من «الجلسة» مرة واحدة."
                     }.getOrElse { "❌ ${it.message ?: it.javaClass.simpleName}" }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF6D00))
-            ) { Text("إضافة الصفحة وربطها", color = Color.White) }
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEDEDED))
+            ) { Text("إضافة الصفحة وربطها", color = Color(0xFF0D0D0D)) }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (status.isNotBlank()) {
                 Text(
                     status,
-                    color = if (status.startsWith("❌")) Color(0xFFFF9A9A)
-                    else if (status.startsWith("⏳")) muted else Color(0xFF7CC47C),
+                    color = if (status.startsWith("❌")) Color(0xFFEDEDED)
+                    else if (status.startsWith("⏳")) muted else Color(0xFFEDEDED),
                     fontSize = 11.sp
                 )
             }

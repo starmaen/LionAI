@@ -40,12 +40,12 @@ fun ProviderManagerSection(prefs: SharedPreferences) {
     val removed = ProviderRemoval.removedBuiltins()
 
     SettingsSection(
-        title = "🧹 إدارة المنصات والمزودات",
+        title = "إدارة المنصات والمزودات",
         subtitle = "احذف أي مزود أو صفحة ويب أو منصة وسائط لا تستخدمها؛ يختفي من كل مكان ويمكن استعادة المدمجين.",
         badge = "${all.size} منصة"
     ) {
         if (note.isNotBlank()) {
-            Text(note, color = Color(0xFFFFB800), fontSize = 12.sp, modifier = Modifier.padding(vertical = 4.dp))
+            Text(note, color = Color(0xFFEDEDED), fontSize = 12.sp, modifier = Modifier.padding(vertical = 4.dp))
         }
         listOf(ProviderGroup.API, ProviderGroup.WEB, ProviderGroup.MEDIA).forEach { group ->
             val items = all.filter { it.group == group }
@@ -64,7 +64,7 @@ fun ProviderManagerSection(prefs: SharedPreferences) {
                     ) {
                         Text(info.label, color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f))
                         TextButton(onClick = { confirm = info }) {
-                            Text("حذف", color = Color(0xFFFF6B6B), fontSize = 12.sp)
+                            Text("حذف", color = Color(0xFFEDEDED), fontSize = 12.sp)
                         }
                     }
                 }
@@ -83,13 +83,13 @@ fun ProviderManagerSection(prefs: SharedPreferences) {
                     TextButton(onClick = {
                         ProviderRemoval.restore(prefs, info.id)
                         note = "تمت استعادة ${info.label}"
-                    }) { Text("↩️ استعادة", color = Color(0xFFFFB800), fontSize = 12.sp) }
+                    }) { Text("↩️ استعادة", color = Color(0xFFEDEDED), fontSize = 12.sp) }
                 }
             }
             TextButton(onClick = {
                 ProviderRemoval.restoreAll(prefs)
                 note = "تمت استعادة كل المحذوفة"
-            }) { Text("↩️ استعادة الكل", color = Color(0xFFFFB800)) }
+            }) { Text("↩️ استعادة الكل", color = Color(0xFFEDEDED)) }
         }
     }
 
@@ -112,7 +112,7 @@ fun ProviderManagerSection(prefs: SharedPreferences) {
                     val done = ProviderRemoval.remove(prefs, info.id)
                     note = if (done) "تم حذف ${info.label}" else "لا يمكن حذف آخر مزود دردشة؛ أبقِ واحداً على الأقل."
                     confirm = null
-                }) { Text("حذف", color = Color(0xFFFF6B6B)) }
+                }) { Text("حذف", color = Color(0xFFEDEDED)) }
             },
             dismissButton = { TextButton(onClick = { confirm = null }) { Text("إلغاء") } }
         )

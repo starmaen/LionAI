@@ -69,7 +69,7 @@ import com.lion.ai.providers.providerEnabled
 import com.lion.ai.providers.setProviderEnabled
 import com.lion.ai.web.WebGateway
 
-private val Amber = Color(0xFFFFB800)
+private val Amber = Color(0xFFEDEDED)
 
 @Composable
 private fun fieldColors() = OutlinedTextFieldDefaults.colors(
@@ -97,7 +97,7 @@ fun SettingsSection(
             .fillMaxWidth()
             .padding(top = if (nested) 8.dp else 14.dp)
             .background(if (nested) Color(0xFF131313) else Color(0xFF181818), shape)
-            .border(1.dp, if (expanded) Color(0xFF5A4A1A) else Color(0xFF2A2A2A), shape)
+            .border(1.dp, if (expanded) Color(0xFF3A3A3A) else Color(0xFF2A2A2A), shape)
     ) {
         Row(
             modifier = Modifier
@@ -142,7 +142,7 @@ private fun StepOptionChip(label: String, selected: Boolean, onSelect: () -> Uni
         color = if (selected) Amber else Color(0xFFB0B0B0),
         fontSize = 12.sp,
         modifier = Modifier
-            .background(if (selected) Color(0xFF3A2E00) else Color(0xFF1F1F1F), RoundedCornerShape(8.dp))
+            .background(if (selected) Color(0xFF1A1A1A) else Color(0xFF1F1F1F), RoundedCornerShape(8.dp))
             .clickable { onSelect() }
             .padding(horizontal = 12.dp, vertical = 7.dp)
     )
@@ -182,7 +182,7 @@ fun AgentStepBudgetSetting(prefs: SharedPreferences) {
                     autoExtend = it
                     prefs.edit().putBoolean(AGENT_AUTO_EXTEND_STEPS, it).apply()
                 },
-                colors = SwitchDefaults.colors(checkedThumbColor = Amber)
+                colors = SwitchDefaults.colors()
             )
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -202,7 +202,7 @@ fun AgentStepBudgetSetting(prefs: SharedPreferences) {
                     prefs.edit().putBoolean(AGENT_INLINE_ASK, it).apply()
                     if (!it) AgentAsk.clear()
                 },
-                colors = SwitchDefaults.colors(checkedThumbColor = Amber)
+                colors = SwitchDefaults.colors()
             )
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -235,7 +235,7 @@ fun ProviderToggle(
             setProviderEnabled(prefs, id, value)
             onChange(value)
         },
-        colors = SwitchDefaults.colors(checkedThumbColor = Amber)
+        colors = SwitchDefaults.colors()
     )
 }
 
@@ -325,16 +325,16 @@ fun ProviderCard(
             val h = health
             Text(
                 when {
-                    h != null && h.ok -> "🟢 " + ProviderHealth.ageLabel(h.atMs)
-                    h != null -> "🔴 فشل " + ProviderHealth.ageLabel(h.atMs)
+                    h != null && h.ok -> "" + ProviderHealth.ageLabel(h.atMs)
+                    h != null -> "فشل " + ProviderHealth.ageLabel(h.atMs)
                     hasKey -> "✅ مفتاح"
                     info.keyless -> "🆓 بلا مفتاح"
                     else -> "⚪ بلا مفتاح محفوظ"
                 },
                 color = when {
-                    h != null && h.ok -> Color(0xFF7CC47C)
-                    h != null -> Color(0xFFFF6B6B)
-                    hasKey || info.keyless -> Color(0xFF7CC47C)
+                    h != null && h.ok -> Color(0xFFEDEDED)
+                    h != null -> Color(0xFFEDEDED)
+                    hasKey || info.keyless -> Color(0xFFEDEDED)
                     else -> Color(0xFF8A8A8A)
                 },
                 fontSize = 11.sp
@@ -352,7 +352,7 @@ fun ProviderCard(
                     Text("● المزود النشط حالياً", color = Amber, fontSize = 12.sp)
                 }
                 health?.takeIf { !it.ok && it.note.isNotBlank() }?.let {
-                    Text("آخر خطأ: " + it.note, color = Color(0xFFFF6B6B), fontSize = 11.sp)
+                    Text("آخر خطأ: " + it.note, color = Color(0xFFEDEDED), fontSize = 11.sp)
                 }
 
                 Spacer(Modifier.height(4.dp))
@@ -371,7 +371,7 @@ fun ProviderCard(
                 if (info.keyless) {
                     Text(
                         "✅ هذا المزود يعمل بدون مفتاح. المفتاح اختياري لرفع الحدود فقط.",
-                        color = Color(0xFF7CC47C),
+                        color = Color(0xFFEDEDED),
                         fontSize = 12.sp
                     )
                 }
@@ -508,7 +508,7 @@ fun ProviderCard(
                                 testProviderTools()
                             }
                         ) {
-                            Text("🛠️ اختبار الأدوات", color = Amber, fontSize = 12.sp)
+                            Text("اختبار الأدوات", color = Amber, fontSize = 12.sp)
                         }
                     }
                     if (testStatus.isNotBlank()) {
@@ -647,7 +647,7 @@ Spacer(Modifier.height(8.dp))
                         val typed = endpoints[id].orEmpty()
                         val problem = if (typed.isBlank()) null else LlmClient.customUrlProblem(typed)
                         if (problem != null) {
-                            Text("⚠️ $problem", color = Color(0xFFFFB300), fontSize = 11.sp)
+                            Text("⚠️ $problem", color = Color(0xFFEDEDED), fontSize = 11.sp)
                         }
                         when {
                             endpoints[id].orEmpty().isNotBlank() -> {
@@ -676,7 +676,7 @@ Spacer(Modifier.height(8.dp))
                                         testProviderTools()
                                     }
                                 ) {
-                                    Text("🛠️ اختبار الأدوات", color = Amber, fontSize = 12.sp)
+                                    Text("اختبار الأدوات", color = Amber, fontSize = 12.sp)
                                 }
                             }
                             if (testStatus.isNotBlank()) {

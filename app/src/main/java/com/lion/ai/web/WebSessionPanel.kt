@@ -67,10 +67,10 @@ fun WebSessionPanel(content: @Composable () -> Unit) {
             content()
         }
         if (showSession) {
-            Surface(modifier = Modifier.fillMaxWidth().statusBarsPadding().height(100.dp).zIndex(2f), color = Color(0xFF20180F)) {
+            Surface(modifier = Modifier.fillMaxWidth().statusBarsPadding().height(100.dp).zIndex(2f), color = Color(0xFF191919)) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
                     Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        Text(label, color = Color(0xFFFF8A30), fontSize = 12.sp, maxLines = 2, modifier = Modifier.weight(1f))
+                        Text(label, color = Color(0xFFEDEDED), fontSize = 12.sp, maxLines = 2, modifier = Modifier.weight(1f))
                         TextButton(onClick = { host?.goBack() }) { Text("رجوع") }
                         TextButton(onClick = { host?.reloadCurrent() }) { Text("تحديث") }
                         TextButton(onClick = { host?.openCurrentInBrowser() }) { Text("المتصفح") }
@@ -93,9 +93,9 @@ fun WebSessionPanel(content: @Composable () -> Unit) {
 }
 
 fun webLevelColor(level: WebSessionStatus.Level): Color = when (level) {
-    WebSessionStatus.Level.GREEN -> Color(0xFF3DDC84)
-    WebSessionStatus.Level.AMBER -> Color(0xFFFFB800)
-    WebSessionStatus.Level.RED -> Color(0xFFFF4D4D)
+    WebSessionStatus.Level.GREEN -> Color(0xFFEDEDED)
+    WebSessionStatus.Level.AMBER -> Color(0xFFEDEDED)
+    WebSessionStatus.Level.RED -> Color(0xFFD0D0D0)
     WebSessionStatus.Level.IDLE -> Color(0xFF8A8A8A)
 }
 

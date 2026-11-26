@@ -188,7 +188,7 @@ private fun AlarmScreen(
         Spacer(Modifier.height(12.dp))
         Text(
             "حان موعد التذكير",
-            color = Color(0xFFFFB800),
+            color = Color(0xFFEDEDED),
             fontSize = 22.sp,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center
@@ -209,7 +209,7 @@ private fun AlarmScreen(
             onClick = onStop,
             modifier = Modifier.fillMaxWidth().height(56.dp),
             shape = RoundedCornerShape(28.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFB800))
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEDEDED))
         ) {
             Text("✔ إيقاف", color = Color(0xFF0D0D0D), fontSize = 18.sp, fontWeight = FontWeight.Bold)
         }

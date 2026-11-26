@@ -62,7 +62,7 @@ import kotlinx.coroutines.withContext
 import com.lion.ai.connectors.GitHubClient
 import com.lion.ai.tools.FileTools
 
-private val GOLD = Color(0xFFFFB800)
+private val GOLD = Color(0xFFEDEDED)
 private val DARK = Color(0xFF0D0D0D)
 private val CARD = Color(0xFF1A1A1A)
 private val MUTED = Color(0xFF9A9A9A)
@@ -409,7 +409,7 @@ fun GitHubScreen(
         containerColor = DARK,
         topBar = {
             TopAppBar(
-                title = { Text("🐙 GitHub", color = GOLD, fontWeight = FontWeight.Bold) },
+                title = { Text("GitHub", color = GOLD, fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = {
                         if (selected != null) {
@@ -431,7 +431,7 @@ fun GitHubScreen(
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().padding(12.dp)) {
             if (token.isBlank()) {
-                Text("🐙 GitHub", color = GOLD, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text("GitHub", color = GOLD, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
                 Text(
                     "أضف توكن GitHub من الإعدادات لقراءة المستودعات وتعديل الملفات وإنشاء Issues وPRs. " +
@@ -446,7 +446,7 @@ fun GitHubScreen(
             }
 
             if (status.isNotBlank()) {
-                Text(status, color = if (status.startsWith("✅")) Color(0xFF7CC47C) else Color(0xFFE9A23B), fontSize = 12.sp)
+                Text(status, color = if (status.startsWith("✅")) Color(0xFFEDEDED) else Color(0xFFEDEDED), fontSize = 12.sp)
                 Spacer(Modifier.height(8.dp))
             }
             if (loading) {
@@ -512,10 +512,10 @@ fun GitHubScreen(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    tabButton("📁 الملفات", mode == "files") { mode = "files"; path = ""; file = null }
-                    tabButton("🐞 Issues", mode == "issues") { mode = "issues"; file = null }
-                    tabButton("🔀 PRs", mode == "prs") { mode = "prs"; file = null }
-                    tabButton("⚙️ Actions", mode == "actions") { mode = "actions"; file = null }
+                    tabButton("الملفات", mode == "files") { mode = "files"; path = ""; file = null }
+                    tabButton("Issues", mode == "issues") { mode = "issues"; file = null }
+                    tabButton("PRs", mode == "prs") { mode = "prs"; file = null }
+                    tabButton("Actions", mode == "actions") { mode = "actions"; file = null }
                 }
                 TextButton(enabled = !loading, onClick = { cloneRepo() }) {
                     Text("⬇️ نسخ المستودع إلى مساحة العمل", color = GOLD, fontSize = 12.sp)
@@ -562,7 +562,7 @@ fun GitHubScreen(
                                         editing = true
                                         newFilePath = ""
                                     }
-                                }) { Text("➕ جديد", color = GOLD, fontSize = 12.sp) }
+                                }) { Text("جديد", color = GOLD, fontSize = 12.sp) }
                             }
                             LazyColumn(Modifier.fillMaxSize()) {
                                 items(entries, key = { it.path }) { entry ->
@@ -613,7 +613,7 @@ fun GitHubScreen(
                                     editing = true
                                 }) { Text("تعديل", color = GOLD, fontSize = 12.sp) }
                                 TextButton(onClick = { deleteTarget = shown.path }) {
-                                    Text("حذف", color = Color(0xFFE94560), fontSize = 12.sp)
+                                    Text("حذف", color = Color(0xFFD0D0D0), fontSize = 12.sp)
                                 }
                                 Spacer(Modifier.height(4.dp))
                                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -647,7 +647,7 @@ fun GitHubScreen(
                                     Button(
                                         onClick = { saveFile() },
                                         colors = ButtonDefaults.buttonColors(containerColor = GOLD)
-                                    ) { Text("💾 حفظ ورفع", color = DARK) }
+                                    ) { Text("حفظ ورفع", color = DARK) }
                                     TextButton(onClick = {
                                         editing = false
                                         editContent = shown.text
@@ -664,7 +664,7 @@ fun GitHubScreen(
                                 issueTitle = ""
                                 issueBody = ""
                                 issueDialog = true
-                            }) { Text("➕ Issue", color = GOLD, fontSize = 12.sp) }
+                            }) { Text("Issue", color = GOLD, fontSize = 12.sp) }
                         }
                         LazyColumn(Modifier.fillMaxSize()) {
                             items(issues, key = { it.number.toString() + it.isPull }) { issue ->
@@ -694,7 +694,7 @@ fun GitHubScreen(
                                 prBase = repo.defaultBranch
                                 prBody = ""
                                 prDialog = true
-                            }) { Text("➕ PR", color = GOLD, fontSize = 12.sp) }
+                            }) { Text("PR", color = GOLD, fontSize = 12.sp) }
                         }
                         LazyColumn(Modifier.fillMaxSize()) {
                             items(pulls, key = { it.number }) { pr ->
@@ -757,7 +757,7 @@ fun GitHubScreen(
         AlertDialog(
             onDismissRequest = { issueDialog = false },
             containerColor = CARD,
-            title = { Text("🐞 Issue جديد", color = GOLD) },
+            title = { Text("Issue جديد", color = GOLD) },
             text = {
                 Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
                     OutlinedTextField(
@@ -840,7 +840,7 @@ fun GitHubScreen(
         AlertDialog(
             onDismissRequest = { prDialog = false },
             containerColor = CARD,
-            title = { Text("🔀 Pull Request", color = GOLD) },
+            title = { Text("Pull Request", color = GOLD) },
             text = {
                 Column(Modifier.heightIn(max = 430.dp).verticalScroll(rememberScrollState())) {
                     listOf(
@@ -923,7 +923,7 @@ fun GitHubScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("$icon ${job.name}", color = Color.White, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                            Text("📜 السجل", color = GOLD, fontSize = 11.sp)
+                            Text("السجل", color = GOLD, fontSize = 11.sp)
                         }
                         job.steps.take(10).forEach { (step, result) ->
                             Text("   - $step: $result", color = MUTED, fontSize = 10.sp)
@@ -933,7 +933,7 @@ fun GitHubScreen(
                         Spacer(Modifier.height(8.dp))
                         HorizontalDivider(color = Color(0xFF2A2A2A))
                         Spacer(Modifier.height(6.dp))
-                        Text("📜 $runLogTitle", color = GOLD, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("$runLogTitle", color = GOLD, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         Text(
                             runLog.take(30_000),
                             color = Color.White,
@@ -949,7 +949,7 @@ fun GitHubScreen(
                         Text("إعادة", color = GOLD)
                     }
                     TextButton(enabled = !actionsBusy, onClick = { cancelSelected() }) {
-                        Text("⏹ إلغاء", color = Color(0xFFE94560))
+                        Text("⏹ إلغاء", color = Color(0xFFD0D0D0))
                     }
                 }
             },
@@ -964,7 +964,7 @@ fun GitHubScreen(
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
             containerColor = CARD,
-            title = { Text("حذف ملف", color = Color(0xFFE94560)) },
+            title = { Text("حذف ملف", color = Color(0xFFD0D0D0)) },
             text = { Text("سيُحذف «$target» من الفرع $branch ويُنشأ commit جديد.", color = Color.White) },
             confirmButton = {
                 TextButton(onClick = {
@@ -985,7 +985,7 @@ fun GitHubScreen(
                             status = "✅ حُذف $target"
                         }.onFailure { status = "⚠️ ${it.message}" }
                     }
-                }) { Text("حذف", color = Color(0xFFE94560)) }
+                }) { Text("حذف", color = Color(0xFFD0D0D0)) }
             },
             dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("إلغاء", color = MUTED) } }
         )
