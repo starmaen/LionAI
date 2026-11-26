@@ -42,10 +42,10 @@ fun LionLearnCard() {
     var sources by remember { mutableStateOf(prefs.getString(LionLearn.PREF_SOURCES, "").orEmpty()) }
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    val gold = Color(0xFFE0B96A)
-    val muted = Color(0xFF9AA5A8)
+    val gold = Color(0xFFEDEDED)
+    val muted = Color(0xFFA2A2A2)
 
-    Card(Modifier.fillMaxWidth().padding(vertical = 8.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF1B1E20))) {
+    Card(Modifier.fillMaxWidth().padding(vertical = 8.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF1D1D1D))) {
         Column(Modifier.padding(12.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("تعلّم Lion-1 التلقائي", color = gold, fontWeight = FontWeight.Bold)
@@ -55,7 +55,7 @@ fun LionLearnCard() {
                         enabled = value
                         prefs.edit().putBoolean(LionLearn.PREF_ENABLED, value).apply()
                     },
-                    colors = SwitchDefaults.colors(checkedThumbColor = gold)
+                    colors = SwitchDefaults.colors()
                 )
             }
             Text(

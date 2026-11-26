@@ -72,7 +72,7 @@ fun OperationsRoomCard(prefs: SharedPreferences) {
             )
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
-                Text("غرفة العمليات المركزية", color = Color(0xFFFFB800), fontSize = 14.sp)
+                Text("غرفة العمليات المركزية", color = Color(0xFFEDEDED), fontSize = 14.sp)
                 Text(
                     "خيار ثالث للمهام المعقدة فقط. عند تفعيله يتحول «التلقائي» إلى اجتماع بين عدة مزودات " +
                         "(API والمواقع) ينتهي بقرار واحد معتمد، ويظهر تحت النتيجة «${OperationsRoom.BRAND}» فقط. " +
@@ -117,7 +117,7 @@ private fun MemberRow(name: String, selected: Boolean, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(if (selected) "☑" else "☐", color = Color(0xFFFFB800), fontSize = 14.sp)
+        Text(if (selected) "☑" else "☐", color = Color(0xFFEDEDED), fontSize = 14.sp)
         Text(name, color = Color(0xFFE0E0E0), fontSize = 12.sp)
     }
 }

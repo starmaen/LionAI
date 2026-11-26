@@ -47,7 +47,7 @@ import com.lion.ai.providers.OpenCodeExtrasCard
 import com.lion.ai.providers.OpenCodeLocal
 
 private val ENV_CARD = Color(0xFF1A1A1A)
-private val ENV_GOLD = Color(0xFFFFB800)
+private val ENV_GOLD = Color(0xFFEDEDED)
 private val ENV_MUTED = Color(0xFF9A9A9A)
 
 private fun copyText(context: Context, text: String) {
@@ -88,15 +88,15 @@ fun LocalEnvTab() {
         Spacer(Modifier.height(8.dp))
         Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = ENV_CARD)) {
             Column(Modifier.padding(12.dp)) {
-                Text("🐧 بيئة Linux (Alpine + proot)", color = Color.White, fontWeight = FontWeight.Bold)
+                Text("بيئة Linux (Alpine + proot)", color = Color.White, fontWeight = FontWeight.Bold)
                 when {
                     !runtimeOk -> Text(
                         "⚠️ proot أو إحدى مكتباته ناقصة (libtalloc/libandroid-shmem). ثبّت البناء المحدّث؛ لا تُعِد تثبيت الأدوات منفردة لأن العطل في مشغّل البيئة.",
-                        color = Color(0xFFE94560), fontSize = 12.sp
+                        color = Color(0xFFD0D0D0), fontSize = 12.sp
                     )
                     LinuxEnv.installing -> Text(LinuxEnv.progress, color = ENV_GOLD, fontSize = 12.sp)
                     envReady -> {
-                        Text("✅ مفعّلة: كل الأوامر والأدوات تعمل داخلها، ومساحة العمل مربوطة على /workspace", color = Color(0xFF7CC47C), fontSize = 12.sp)
+                        Text("✅ مفعّلة: كل الأوامر والأدوات تعمل داخلها، ومساحة العمل مربوطة على /workspace", color = Color(0xFFEDEDED), fontSize = 12.sp)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TextButton(enabled = !busy && activeTool == null, onClick = {
                                 scope.launch {
@@ -118,7 +118,7 @@ fun LocalEnvTab() {
                                 }
                             }) { Text("تشخيص", color = ENV_GOLD, fontSize = 11.sp) }
                             TextButton(enabled = !busy && activeTool == null, onClick = { LinuxEnv.remove(context); refresh() }) {
-                                Text("حذف البيئة", color = Color(0xFFE94560), fontSize = 11.sp)
+                                Text("حذف البيئة", color = Color(0xFFD0D0D0), fontSize = 11.sp)
                             }
                         }
                     }
@@ -128,7 +128,7 @@ fun LocalEnvTab() {
                             color = ENV_MUTED, fontSize = 12.sp
                         )
                         if (LinuxEnv.lastError.isNotBlank()) {
-                            Text("❌ " + LinuxEnv.lastError, color = Color(0xFFE94560), fontSize = 11.sp)
+                            Text("❌ " + LinuxEnv.lastError, color = Color(0xFFD0D0D0), fontSize = 11.sp)
                         }
                         Button(onClick = { LinuxEnv.startInstall(context) }, colors = ButtonDefaults.buttonColors(containerColor = ENV_GOLD)) {
                             Text("⬇️ تحميل وتفعيل", color = Color(0xFF121212))
@@ -194,7 +194,7 @@ fun LocalEnvTab() {
                 } else {
                     Text(
                         if (r.ok) "✅ جاهزة: ملفات، ZIP، مجلدات ومشاريع" else "⚠️ فيها مشكلة، راجع التفاصيل",
-                        color = if (r.ok) Color(0xFF7CC47C) else Color(0xFFE94560), fontSize = 12.sp
+                        color = if (r.ok) Color(0xFFEDEDED) else Color(0xFFD0D0D0), fontSize = 12.sp
                     )
                     Text(r.root, color = ENV_MUTED, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
                     Spacer(Modifier.height(4.dp))
@@ -244,7 +244,7 @@ fun LocalEnvTab() {
                         }
                     }
                     toolMessages[status.tool.id]?.let { log ->
-                        Text(log, color = if (log.startsWith("✅")) Color(0xFF7CC47C) else Color(0xFFFF9A9A), fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                        Text(log, color = if (log.startsWith("✅")) Color(0xFFEDEDED) else Color(0xFFEDEDED), fontSize = 10.sp, fontFamily = FontFamily.Monospace)
                         TextButton(onClick = { copyText(context, log) }) { Text("نسخ سجل ${status.tool.label}", color = ENV_GOLD, fontSize = 11.sp) }
                     }
                     if (!status.ok && !envReady) {
@@ -285,7 +285,7 @@ fun LocalEnvTab() {
                         ) { Text(if (activeTool == "support:$id") "جارٍ…" else "تثبيت/تحديث", color = Color(0xFF121212), fontSize = 11.sp) }
                     }
                     toolMessages["support:$id"]?.let { log ->
-                        Text(log, color = if (log.startsWith("✅")) Color(0xFF7CC47C) else Color(0xFFFF9A9A), fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                        Text(log, color = if (log.startsWith("✅")) Color(0xFFEDEDED) else Color(0xFFEDEDED), fontSize = 10.sp, fontFamily = FontFamily.Monospace)
                         TextButton(onClick = { copyText(context, log) }) { Text("نسخ السجل", color = ENV_GOLD, fontSize = 11.sp) }
                     }
                 }

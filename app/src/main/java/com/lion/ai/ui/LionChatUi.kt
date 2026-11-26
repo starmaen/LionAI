@@ -58,7 +58,7 @@ private fun TypingDots() {
                 label = "dot$i"
             )
             Canvas(Modifier.size(8.dp)) {
-                drawCircle(Color(0xFF83B8C6).copy(alpha = alpha))
+                drawCircle(Color(0xFFEDEDED).copy(alpha = alpha))
             }
         }
     }
@@ -69,17 +69,17 @@ private fun WorkLog(lines: List<String>, steps: List<AgentStep>) {
     val items = buildWorkVisuals(lines, steps)
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = Color(0xFF15191B),
+        color = Color(0xFF181818),
         modifier = Modifier.padding(8.dp).fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             // العنوان هو العملية الجارية فعلاً (قراءة ملف، تعديل، رفع…) لا عبارة ثابتة.
             Text(
                 items.lastOrNull { it.state == WorkVisualState.RUNNING }?.title ?: "سير العمل",
-                color = Color(0xFFD6E0E3), fontSize = 12.sp, fontWeight = FontWeight.SemiBold
+                color = Color(0xFFDDDDDD), fontSize = 12.sp, fontWeight = FontWeight.SemiBold
             )
             Spacer(Modifier.height(8.dp))
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp), color = Color(0xFF83B8C6), trackColor = Color(0xFF20282B))
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp), color = Color(0xFFEDEDED), trackColor = Color(0xFF262626))
             Spacer(Modifier.height(8.dp))
             items.forEachIndexed { index, item -> WorkRow(item, index == items.lastIndex) }
         }
@@ -89,11 +89,11 @@ private fun WorkLog(lines: List<String>, steps: List<AgentStep>) {
 @Composable
 private fun WorkRow(item: WorkVisual, last: Boolean) {
     val color = when (item.state) {
-        WorkVisualState.RUNNING -> Color(0xFF83B8C6)
-        WorkVisualState.SUCCESS -> Color(0xFF78A992)
-        WorkVisualState.ERROR -> Color(0xFFC77E82)
-        WorkVisualState.PERMISSION -> Color(0xFFC3A66B)
-        WorkVisualState.PROVIDER -> Color(0xFF9B91C3)
+        WorkVisualState.RUNNING -> Color(0xFFEDEDED)
+        WorkVisualState.SUCCESS -> Color(0xFFEDEDED)
+        WorkVisualState.ERROR -> Color(0xFFEDEDED)
+        WorkVisualState.PERMISSION -> Color(0xFFEDEDED)
+        WorkVisualState.PROVIDER -> Color(0xFFEDEDED)
     }
     val transition = rememberInfiniteTransition(label = "work-node")
     val pulse by transition.animateFloat(
@@ -105,7 +105,7 @@ private fun WorkRow(item: WorkVisual, last: Boolean) {
         Canvas(Modifier.width(24.dp).height(if (last) 30.dp else 48.dp)) {
             val x = size.width / 2
             val y = 10.dp.toPx()
-            if (!last) drawLine(Color(0xFF344146), Offset(x, y + 8.dp.toPx()), Offset(x, size.height), strokeWidth = 1.dp.toPx())
+            if (!last) drawLine(Color(0xFF3E3E3E), Offset(x, y + 8.dp.toPx()), Offset(x, size.height), strokeWidth = 1.dp.toPx())
             if (item.state == WorkVisualState.RUNNING) {
                 drawCircle(color.copy(alpha = pulse), radius = 7.dp.toPx(), style = Stroke(1.2.dp.toPx()))
             }
@@ -118,7 +118,7 @@ private fun WorkRow(item: WorkVisual, last: Boolean) {
         }
         Column(Modifier.weight(1f).padding(bottom = if (last) 0.dp else 8.dp)) {
             Text(item.title, color = color, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-            if (item.detail.isNotBlank()) Text(item.detail, color = Color(0xFF89969B), fontSize = 10.sp, lineHeight = 14.sp)
+            if (item.detail.isNotBlank()) Text(item.detail, color = Color(0xFF939393), fontSize = 10.sp, lineHeight = 14.sp)
         }
         Text(
             when (item.state) {

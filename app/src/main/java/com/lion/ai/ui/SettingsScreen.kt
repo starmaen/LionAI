@@ -279,14 +279,14 @@ fun SettingsScreen(
                 title = {
                     Text(
                         "الإعدادات",
-                        color = Color(0xFFFFB800),
+                        color = Color(0xFFEDEDED),
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold
                     )
                 },
                 navigationIcon = {
                     IconButton(onClick = { persist(); onBack() }) {
-                        Icon(Icons.Filled.ArrowBack, "رجوع", tint = Color(0xFFFFB800))
+                        Icon(Icons.Filled.ArrowBack, "رجوع", tint = Color(0xFFEDEDED))
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -305,9 +305,9 @@ fun SettingsScreen(
                         .fillMaxWidth()
                         .navigationBarsPadding()
                         .padding(horizontal = 16.dp, vertical = 10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFB800))
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEDEDED))
                 ) {
-                    Text("💾 حفظ", color = Color(0xFF0D0D0D), fontWeight = FontWeight.Bold)
+                    Text("حفظ", color = Color(0xFF0D0D0D), fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -329,7 +329,7 @@ fun SettingsScreen(
                 Text(
                     "⚠️ تعذّر تشغيل التخزين المشفّر على هذا الجهاز؛ المفاتيح محفوظة مؤقتاً بدون تشفير. " +
                         "أعد فتح التطبيق أو أعد تثبيته فوق النسخة الحالية لتفعيل التشفير.",
-                    color = Color(0xFFE94560),
+                    color = Color(0xFFD0D0D0),
                     fontSize = 12.sp
                 )
             }
@@ -341,7 +341,7 @@ fun SettingsScreen(
             SettingsTabsBar(settingsTab) { settingsTab = it }
             Spacer(Modifier.height(4.dp))
             SettingsSection(
-                title = "💬 خيارات المحادثة",
+                title = "خيارات المحادثة",
                 subtitle = "الوضع: عام أو المطوّر · المزود: يدوي (تختاره أنت) أو تلقائي (العقل المركزي يختاره)",
                 initiallyExpanded = true
             ) {
@@ -353,7 +353,7 @@ fun SettingsScreen(
                         Button(
                             onClick = { persist(); onSelectMode(m) },
                             modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(containerColor = if (on) Color(0xFFFFB800) else Color(0xFF2A2A2A))
+                            colors = ButtonDefaults.buttonColors(containerColor = if (on) Color(0xFFEDEDED) else Color(0xFF2A2A2A))
                         ) { Text("${m.icon} ${m.short}", color = if (on) Color.Black else Color(0xFFE0E0E0), fontSize = 12.sp) }
                     }
                 }
@@ -369,7 +369,7 @@ fun SettingsScreen(
                         },
                         modifier = Modifier.weight(1f),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (autoRouteSetting) Color(0xFFFFB800) else Color(0xFF2A2A2A)
+                            containerColor = if (autoRouteSetting) Color(0xFFEDEDED) else Color(0xFF2A2A2A)
                         )
                     ) {
                         Text("تلقائي", color = if (autoRouteSetting) Color.Black else Color(0xFFE0E0E0), fontSize = 12.sp)
@@ -382,10 +382,10 @@ fun SettingsScreen(
                         },
                         modifier = Modifier.weight(1f),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (!autoRouteSetting) Color(0xFFFFB800) else Color(0xFF2A2A2A)
+                            containerColor = if (!autoRouteSetting) Color(0xFFEDEDED) else Color(0xFF2A2A2A)
                         )
                     ) {
-                        Text("✋ يدوي", color = if (!autoRouteSetting) Color.Black else Color(0xFFE0E0E0), fontSize = 12.sp)
+                        Text("يدوي", color = if (!autoRouteSetting) Color.Black else Color(0xFFE0E0E0), fontSize = 12.sp)
                     }
                 }
                 Spacer(Modifier.height(6.dp))
@@ -393,7 +393,7 @@ fun SettingsScreen(
                     if (autoRouteSetting)
                         "تلقائي: العقل المركزي يختار المزود حسب الكفاءة والحاجة، ولا يبدّله ما دام يعمل، ويبدّله عند انقطاع الاتصال به."
                     else
-                        "✋ يدوي: تعمل بالمزود الذي تختاره من قائمة المزودات (${RoutePolicy.shortName(provider)}) دون أي تدخل من العقل المركزي، والتبديل بين المزودات بيدك.",
+                        "يدوي: تعمل بالمزود الذي تختاره من قائمة المزودات (${RoutePolicy.shortName(provider)}) دون أي تدخل من العقل المركزي، والتبديل بين المزودات بيدك.",
                     color = Color(0xFFB0B0B0),
                     fontSize = 11.sp
                 )
@@ -415,10 +415,10 @@ fun SettingsScreen(
                     it.group == ProviderGroup.API && it.id != "local_proxy"
                 }
                 listOf(
-                    "🔧 مخصص (Gateway / LiteLLM)" to apiProviders.filter { it.custom },
+                    "مخصص (Gateway / LiteLLM)" to apiProviders.filter { it.custom },
                     "🆓 بدون مفتاح" to apiProviders.filter { !it.custom && it.keyless },
                     "مجانية بمفتاح" to apiProviders.filter { !it.custom && !it.keyless && it.free },
-                    "🔵 مدفوعة أو برصيد" to apiProviders.filter { !it.custom && !it.keyless && !it.free }
+                    "مدفوعة أو برصيد" to apiProviders.filter { !it.custom && !it.keyless && !it.free }
                 ).forEach { (groupTitle, list) ->
                     if (list.isNotEmpty()) {
                         SettingsSection(
@@ -466,7 +466,7 @@ fun SettingsScreen(
             if (settingsTab == 1) {
                 ServersSection(prefs, onChanged = { hubVersion++ })
                 SettingsSection(
-                    title = "➕ استيراد مزود/منصة (OpenAI-Compatible JSON)",
+                    title = "استيراد مزود/منصة (OpenAI-Compatible JSON)",
                     subtitle = "يُضاف المزود إلى قائمة المزودات المشتركة",
                     nested = true
                 ) {
@@ -485,7 +485,7 @@ fun SettingsScreen(
                             )
                         },
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Color(0xFF64B5F6),
+                            focusedBorderColor = Color(0xFFEDEDED),
                             unfocusedBorderColor = Color(0xFF3A3A3A),
                             focusedTextColor = Color.White,
                             unfocusedTextColor = Color.White
@@ -502,7 +502,7 @@ fun SettingsScreen(
                             }
                             importJson = ""
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF64B5F6))
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEDEDED))
                     ) { Text("استيراد", color = Color(0xFF0D0D0D), fontSize = 12.sp) }
                     if (importNote.isNotBlank()) {
                         Spacer(Modifier.height(4.dp))
@@ -516,7 +516,7 @@ fun SettingsScreen(
                 val groupProviders = PROVIDERS.filter { it.group == group }
                 if (groupProviders.isNotEmpty()) {
                     SettingsSection(
-                        title = if (group == ProviderGroup.WEB) "🌐 مزودات صفحات الويب" else "🎨 مزودات الوسائط",
+                        title = if (group == ProviderGroup.WEB) "مزودات صفحات الويب" else "مزودات الوسائط",
                         subtitle = "هذا مزود ويب/وسائط: يُفتح داخل التطبيق من هنا أو من زر 🌐، ولا يحتاج مفتاحاً.",
                         badge = "${groupProviders.size} موقع"
                     ) {
@@ -552,7 +552,7 @@ fun SettingsScreen(
                                 ProviderToggle(prefs = prefs, id = info.id)
                                 Spacer(Modifier.width(6.dp))
                                 TextButton(onClick = { openPage() }) {
-                                    Text("فتح ↗", color = Color(0xFFFFB800), fontSize = 12.sp)
+                                    Text("فتح ↗", color = Color(0xFFEDEDED), fontSize = 12.sp)
                                 }
                             }
                         }
@@ -576,7 +576,7 @@ fun SettingsScreen(
                     Switch(
                         checked = autoSpeak,
                         onCheckedChange = onAutoSpeakChange,
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFFFFB800))
+                        colors = SwitchDefaults.colors()
                     )
                     Spacer(Modifier.width(8.dp))
                     Text("قراءة الردود تلقائياً", color = Color.White)
@@ -587,7 +587,7 @@ fun SettingsScreen(
                     Switch(
                         checked = smartTitles,
                         onCheckedChange = { smartTitles = it },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFFFFB800))
+                        colors = SwitchDefaults.colors()
                     )
                     Spacer(Modifier.width(8.dp))
                     Column {
@@ -601,7 +601,7 @@ fun SettingsScreen(
                     Switch(
                         checked = confirmActions,
                         onCheckedChange = { confirmActions = it },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFFFFB800))
+                        colors = SwitchDefaults.colors()
                     )
                     Spacer(Modifier.width(8.dp))
                     Column {
@@ -615,7 +615,7 @@ fun SettingsScreen(
 
             if (settingsTab == 2) {
             SettingsSection(
-                title = "🎚️ جودة الإجابات والمصادر",
+                title = "جودة الإجابات والمصادر",
                 subtitle = "وضع الإجابة وطولها والبحث بالويب وإجماع النماذج"
             ) {
                 Text(
@@ -636,7 +636,7 @@ fun SettingsScreen(
                         RadioButton(
                             selected = answerMode == mode.id,
                             onClick = { answerMode = mode.id },
-                            colors = RadioButtonDefaults.colors(selectedColor = Color(0xFFFFB800))
+                            colors = RadioButtonDefaults.colors(selectedColor = Color(0xFFEDEDED))
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(mode.label, color = Color.White, fontSize = 14.sp)
@@ -661,7 +661,7 @@ fun SettingsScreen(
                         RadioButton(
                             selected = answerLength == id,
                             onClick = { answerLength = id },
-                            colors = RadioButtonDefaults.colors(selectedColor = Color(0xFFFFB800))
+                            colors = RadioButtonDefaults.colors(selectedColor = Color(0xFFEDEDED))
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(label, color = Color.White, fontSize = 14.sp)
@@ -681,7 +681,7 @@ fun SettingsScreen(
                     Switch(
                         checked = webGrounding,
                         onCheckedChange = { webGrounding = it },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFFFFB800))
+                        colors = SwitchDefaults.colors()
                     )
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -705,7 +705,7 @@ fun SettingsScreen(
                     Switch(
                         checked = consensus,
                         onCheckedChange = { consensus = it },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFFFFB800))
+                        colors = SwitchDefaults.colors()
                     )
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -741,7 +741,7 @@ fun SettingsScreen(
                     Switch(
                         checked = githubAgent,
                         onCheckedChange = { githubAgent = it },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFFFFB800))
+                        colors = SwitchDefaults.colors()
                     )
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -756,7 +756,7 @@ fun SettingsScreen(
                     Switch(
                         checked = githubWrite,
                         onCheckedChange = { githubWrite = it },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFFFFB800))
+                        colors = SwitchDefaults.colors()
                     )
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -777,7 +777,7 @@ fun SettingsScreen(
                             autoGrantWrite = it
                             prefs.edit().putBoolean("auto_grant_write", it).apply()
                         },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFFFFB800))
+                        colors = SwitchDefaults.colors()
                     )
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -799,11 +799,11 @@ fun SettingsScreen(
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color(0xFFFFB800),
+                        focusedBorderColor = Color(0xFFEDEDED),
                         unfocusedBorderColor = Color(0xFF2A2A2A),
                         focusedTextColor = Color.White,
                         unfocusedTextColor = Color.White,
-                        cursorColor = Color(0xFFFFB800)
+                        cursorColor = Color(0xFFEDEDED)
                     )
                 )
                 Text(
@@ -821,11 +821,11 @@ fun SettingsScreen(
                     textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color(0xFFFFB800),
+                        focusedBorderColor = Color(0xFFEDEDED),
                         unfocusedBorderColor = Color(0xFF2A2A2A),
                         focusedTextColor = Color.White,
                         unfocusedTextColor = Color.White,
-                        cursorColor = Color(0xFFFFB800)
+                        cursorColor = Color(0xFFEDEDED)
                     )
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -848,19 +848,19 @@ fun SettingsScreen(
                                 githubTesting = false
                             }
                         }
-                    ) { Text("اختبار اتصال GitHub", color = Color(0xFFFFB800), fontSize = 12.sp) }
+                    ) { Text("اختبار اتصال GitHub", color = Color(0xFFEDEDED), fontSize = 12.sp) }
                     TextButton(onClick = { persist(); onOpenGitHub() }) {
-                        Text("🐙 فتح GitHub", color = Color(0xFFFFB800), fontSize = 12.sp)
+                        Text("فتح GitHub", color = Color(0xFFEDEDED), fontSize = 12.sp)
                     }
                 }
                 if (githubStatus.isNotBlank()) {
                     Text(githubStatus, color = Color(0xFFB0B0B0), fontSize = 12.sp)
                 }
                 TextButton(onClick = { persist(); onOpenDevTools() }) {
-                    Text("فتح أدوات المطوّر ومساحة العمل", color = Color(0xFFFFB800), fontSize = 12.sp)
+                    Text("فتح أدوات المطوّر ومساحة العمل", color = Color(0xFFEDEDED), fontSize = 12.sp)
                 }
                 TextButton(onClick = { persist(); onOpenConnectors() }) {
-                    Text("ربط الحسابات: Drive · Gmail · Calendar · Notion · Slack", color = Color(0xFFFFB800), fontSize = 12.sp)
+                    Text("ربط الحسابات: Drive · Gmail · Calendar · Notion · Slack", color = Color(0xFFEDEDED), fontSize = 12.sp)
                 }
             }
             }
@@ -884,7 +884,7 @@ fun SettingsScreen(
                         val ok = Notifier.show(ctx, 7001, "اختبار", "إذا ظهر لك هذا الإشعار فالتنبيهات تعمل بشكل سليم.")
                         alarmStatus = if (ok) "تم إرسال إشعار تجريبي. هل ظهر؟" else "⚠️ تعذر إرسال الإشعار (تحقق من صلاحية الإشعارات)."
                     }
-                }) { Text("اختبار إشعار الآن", color = Color(0xFFFFB800), fontSize = 13.sp) }
+                }) { Text("اختبار إشعار الآن", color = Color(0xFFEDEDED), fontSize = 13.sp) }
                 TextButton(onClick = {
                     ensureNotificationPermission()
                     val err = Scheduler.add(
@@ -896,7 +896,7 @@ fun SettingsScreen(
                     } else {
                         "⚠️ تعذرت الجدولة: $err"
                     }
-                }) { Text("⏱ اختبار المنبه بعد 15 ثانية (صوت + شاشة)", color = Color(0xFFFFB800), fontSize = 13.sp) }
+                }) { Text("⏱ اختبار المنبه بعد 15 ثانية (صوت + شاشة)", color = Color(0xFFEDEDED), fontSize = 13.sp) }
                 TextButton(onClick = {
                     runCatching {
                         ctx.startActivity(
@@ -904,7 +904,7 @@ fun SettingsScreen(
                                 .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
                         )
                     }
-                }) { Text("إعدادات إشعارات التطبيق", color = Color(0xFFFFB800), fontSize = 13.sp) }
+                }) { Text("إعدادات إشعارات التطبيق", color = Color(0xFFEDEDED), fontSize = 13.sp) }
                 if (Build.VERSION.SDK_INT >= 34) {
                     TextButton(onClick = {
                         runCatching {
@@ -915,7 +915,7 @@ fun SettingsScreen(
                                 )
                             )
                         }
-                    }) { Text("📲 السماح بالمنبه بملء الشاشة", color = Color(0xFFFFB800), fontSize = 13.sp) }
+                    }) { Text("السماح بالمنبه بملء الشاشة", color = Color(0xFFEDEDED), fontSize = 13.sp) }
                 }
                 TextButton(onClick = {
                     runCatching {
@@ -926,7 +926,7 @@ fun SettingsScreen(
                             )
                         )
                     }
-                }) { Text("🔋 استثناء التطبيق من توفير البطارية", color = Color(0xFFFFB800), fontSize = 13.sp) }
+                }) { Text("استثناء التطبيق من توفير البطارية", color = Color(0xFFEDEDED), fontSize = 13.sp) }
                 if (alarmStatus.isNotBlank()) {
                     Text(alarmStatus, color = Color(0xFFB0B0B0), fontSize = 12.sp)
                 }
@@ -944,13 +944,13 @@ fun SettingsScreen(
             Spacer(Modifier.height(6.dp))
             Text(
                 "تطوير star syria",
-                color = Color(0xFFFFB800),
+                color = Color(0xFFEDEDED),
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold
             )
             Text(
                 "starsyria2500@gmail.com",
-                color = Color(0xFFFFB800),
+                color = Color(0xFFEDEDED),
                 fontSize = 13.sp,
                 modifier = Modifier.clickable {
                     runCatching { uriHandler.openUri("mailto:starsyria2500@gmail.com") }

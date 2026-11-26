@@ -159,12 +159,12 @@ fun ContactsScreen(
                 title = {
                     Text(
                         "جهات الاتصال (${contacts.size})",
-                        color = Color(0xFFFFB800)
+                        color = Color(0xFFEDEDED)
                     )
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.Filled.ArrowBack, "رجوع", tint = Color(0xFFFFB800))
+                        Icon(Icons.Filled.ArrowBack, "رجوع", tint = Color(0xFFEDEDED))
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF1A1A1A))
@@ -180,7 +180,7 @@ fun ContactsScreen(
                     Text("لا توجد جهات اتصال.", color = Color.White)
                     Spacer(Modifier.height(8.dp))
                     TextButton(onClick = onRequestPermission) {
-                        Text("منح صلاحية جهات الاتصال", color = Color(0xFFFFB800))
+                        Text("منح صلاحية جهات الاتصال", color = Color(0xFFEDEDED))
                     }
                 }
             }
@@ -281,7 +281,7 @@ fun Bubble(
                     Spacer(Modifier.height(4.dp))
                     Text(
                         "رد على رسالة سابقة",
-                        color = Color(0xFF64B5F6),
+                        color = Color(0xFFEDEDED),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -300,7 +300,7 @@ fun Bubble(
                             contentPadding = PaddingValues(0.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(url.removePrefix("https://").removePrefix("http://").removePrefix("www."), color = Color(0xFF64B5F6), fontSize = 11.sp, maxLines = 1)
+                            Text(url.removePrefix("https://").removePrefix("http://").removePrefix("www."), color = Color(0xFFEDEDED), fontSize = 11.sp, maxLines = 1)
                         }
                     }
                 }
@@ -317,7 +317,7 @@ fun Bubble(
                                     }
                                 },
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFFFF0000)
+                                    containerColor = Color(0xFF2E2E2E)
                                 ),
                                 shape = RoundedCornerShape(20.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
@@ -336,7 +336,7 @@ fun Bubble(
                                     }
                                 },
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFFFF8C00)
+                                    containerColor = Color(0xFF2E2E2E)
                                 ),
                                 shape = RoundedCornerShape(20.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
@@ -355,7 +355,7 @@ fun Bubble(
                                     }
                                 },
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFF8B5CF6)
+                                    containerColor = Color(0xFF2E2E2E)
                                 ),
                                 shape = RoundedCornerShape(20.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
@@ -374,7 +374,7 @@ fun Bubble(
                                     }
                                 },
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFF4285F4)
+                                    containerColor = Color(0xFF2E2E2E)
                                 ),
                                 shape = RoundedCornerShape(20.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
@@ -386,7 +386,7 @@ fun Bubble(
                 }
                 if (!message.isUser && message.sources.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp))
-                    Text("المصادر", color = Color(0xFFFFB800), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("المصادر", color = Color(0xFFEDEDED), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     message.sources.forEachIndexed { sourceIndex, source ->
                         val host = runCatching { Uri.parse(source.url).host }.getOrNull()
                             ?.removePrefix("www.") ?: ""
@@ -402,7 +402,7 @@ fun Bubble(
                         ) {
                             Text(
                                 "${sourceIndex + 1}. ${source.title}",
-                                color = Color(0xFF64B5F6),
+                                color = Color(0xFFEDEDED),
                                 fontSize = 11.sp,
                                 maxLines = 2
                             )
@@ -432,12 +432,12 @@ fun Bubble(
                             Row {
                                 Button(
                                     onClick = { onPendingChoice(index, pending, r, "sms") },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFB800)),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEDEDED)),
                                     shape = RoundedCornerShape(20.dp),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                                 ) {
                                     Text(
-                                        if (pending.kind == ActionKind.CALL) "📞 اتصال" else "📱 SMS",
+                                        if (pending.kind == ActionKind.CALL) "اتصال" else "SMS",
                                         color = Color(0xFF0D0D0D),
                                         fontSize = 12.sp
                                     )
@@ -446,18 +446,18 @@ fun Bubble(
                                     Spacer(Modifier.width(6.dp))
                                     Button(
                                         onClick = { onPendingChoice(index, pending, r, "whatsapp") },
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF25D366)),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E2E2E)),
                                         shape = RoundedCornerShape(20.dp),
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                                     ) {
-                                        Text("💬 واتساب", color = Color.White, fontSize = 12.sp)
+                                        Text("واتساب", color = Color.White, fontSize = 12.sp)
                                     }
                                 }
                             }
                         }
                     }
                     TextButton(onClick = { onPendingChoice(index, pending, null, "") }) {
-                        Text("✖ إلغاء", color = Color(0xFFE94560), fontSize = 12.sp)
+                        Text("✖ إلغاء", color = Color(0xFFD0D0D0), fontSize = 12.sp)
                     }
                 }
                 if (!message.isUser) {
@@ -501,7 +501,7 @@ fun ChatRow(
             .fillMaxWidth()
             .padding(horizontal = 6.dp, vertical = 1.dp)
             .background(
-                if (selected) Color(0xFF2A2310) else Color.Transparent,
+                if (selected) Color(0xFF1A1A1A) else Color.Transparent,
                 RoundedCornerShape(10.dp)
             )
             .clickable(onClick = onOpen)
@@ -512,7 +512,7 @@ fun ChatRow(
         Spacer(Modifier.width(4.dp))
         Text(
             meta.title,
-            color = if (selected) Color(0xFFFFB800) else Color.White,
+            color = if (selected) Color(0xFFEDEDED) else Color.White,
             fontSize = 14.sp,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
@@ -566,7 +566,7 @@ fun ChatRow(
                     }
                 )
                 DropdownMenuItem(
-                    text = { Text("حذف", color = Color(0xFFE94560)) },
+                    text = { Text("حذف", color = Color(0xFFD0D0D0)) },
                     onClick = {
                         menu = false
                         onDelete()
@@ -588,10 +588,10 @@ fun ScheduledScreen(
         containerColor = Color(0xFF0D0D0D),
         topBar = {
             TopAppBar(
-                title = { Text("المجدولات (${items.size})", color = Color(0xFFFFB800)) },
+                title = { Text("المجدولات (${items.size})", color = Color(0xFFEDEDED)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.Filled.ArrowBack, "رجوع", tint = Color(0xFFFFB800))
+                        Icon(Icons.Filled.ArrowBack, "رجوع", tint = Color(0xFFEDEDED))
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF1A1A1A))
@@ -625,7 +625,7 @@ fun ScheduledScreen(
                             Text(
                                 TimeFmt.whenText(item.whenMillis) +
                                     if (item.repeatMs > 0) "  ${RepeatFmt.label(item.repeatMs)}" else "",
-                                color = Color(0xFFFFB800),
+                                color = Color(0xFFEDEDED),
                                 fontSize = 12.sp
                             )
                             if (item.text.isNotBlank()) {
@@ -633,7 +633,7 @@ fun ScheduledScreen(
                             }
                         }
                         IconButton(onClick = { onDelete(item.id) }) {
-                            Icon(Icons.Filled.Delete, "حذف", tint = Color(0xFFE94560))
+                            Icon(Icons.Filled.Delete, "حذف", tint = Color(0xFFD0D0D0))
                         }
                     }
                     HorizontalDivider(color = Color(0xFF2A2A2A))

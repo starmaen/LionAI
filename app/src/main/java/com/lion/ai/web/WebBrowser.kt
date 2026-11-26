@@ -59,7 +59,7 @@ import androidx.webkit.WebViewFeature
  */
 private val WEB_BG = Color(0xFF121212)
 private val WEB_BAR = Color(0xFF171717)
-private val WEB_ACCENT = Color(0xFFFFB800)
+private val WEB_ACCENT = Color(0xFFEDEDED)
 private val WEB_MUTED = Color(0xFF9A9A9A)
 
 internal fun mobileUserAgent(base: String): String =

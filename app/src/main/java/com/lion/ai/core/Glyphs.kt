@@ -49,15 +49,15 @@ internal object Glyphs {
     }
 
     private val TINT: Map<Char, Color> = mapOf(
-        '✓' to Color(0xFF4CAF7A),
-        '✕' to Color(0xFFE5534B),
-        '⊘' to Color(0xFFE5534B),
-        '⚠' to Color(0xFFFFB800),
-        '◆' to Color(0xFF64B5F6),
-        '↯' to Color(0xFFFFB800),
-        '★' to Color(0xFFFFC94D),
-        '↻' to Color(0xFF64B5F6),
-        '⚑' to Color(0xFF4CAF7A)
+        '✓' to Color(0xFFEDEDED),
+        '✕' to Color(0xFFD0D0D0),
+        '⊘' to Color(0xFFD0D0D0),
+        '⚠' to Color(0xFFEDEDED),
+        '◆' to Color(0xFFEDEDED),
+        '↯' to Color(0xFFEDEDED),
+        '★' to Color(0xFFEDEDED),
+        '↻' to Color(0xFFEDEDED),
+        '⚑' to Color(0xFFEDEDED)
     )
 
     /** يلوّن رموز الحالة دلالياً (أخضر نجاح، أحمر فشل، كهرماني تحذير) فوق تنسيق Markdown القائم. */

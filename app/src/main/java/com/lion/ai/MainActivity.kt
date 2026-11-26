@@ -159,9 +159,21 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
-                    primary = Color(0xFFFFB800),
-                    background = Color(0xFF0D0D0D),
-                    surface = Color(0xFF1A1A1A)
+                    primary = Color(0xFFEDEDED), onPrimary = Color(0xFF0D0D0D),
+                    primaryContainer = Color(0xFF2A2A2A), onPrimaryContainer = Color(0xFFEDEDED),
+                    secondary = Color(0xFFB0B0B0), onSecondary = Color(0xFF0D0D0D),
+                    secondaryContainer = Color(0xFF2A2A2A), onSecondaryContainer = Color(0xFFEDEDED),
+                    tertiary = Color(0xFFB0B0B0), onTertiary = Color(0xFF0D0D0D),
+                    tertiaryContainer = Color(0xFF2A2A2A), onTertiaryContainer = Color(0xFFEDEDED),
+                    background = Color(0xFF0D0D0D), onBackground = Color(0xFFEDEDED),
+                    surface = Color(0xFF1A1A1A), onSurface = Color(0xFFEDEDED),
+                    surfaceVariant = Color(0xFF222222), onSurfaceVariant = Color(0xFFB0B0B0),
+                    surfaceTint = Color.Transparent,
+                    surfaceContainerLowest = Color(0xFF0D0D0D), surfaceContainerLow = Color(0xFF141414),
+                    surfaceContainer = Color(0xFF1A1A1A), surfaceContainerHigh = Color(0xFF222222),
+                    surfaceContainerHighest = Color(0xFF2A2A2A),
+                    outline = Color(0xFF4A4A4A), outlineVariant = Color(0xFF2E2E2E),
+                    error = Color(0xFFD0D0D0), onError = Color(0xFF0D0D0D)
                 )
             ) {
                 Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFF0D0D0D)) {

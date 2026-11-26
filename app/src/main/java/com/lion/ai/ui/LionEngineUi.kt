@@ -41,10 +41,10 @@ import com.lion.ai.data.LinuxEnv
 import com.lion.ai.data.SecurePrefs
 
 private val ENGINE_CARD = Color(0xFF1A1A1A)
-private val ENGINE_GOLD = Color(0xFFFFB800)
+private val ENGINE_GOLD = Color(0xFFEDEDED)
 private val ENGINE_MUTED = Color(0xFF9A9A9A)
-private val ENGINE_OK = Color(0xFF7CC47C)
-private val ENGINE_BAD = Color(0xFFE94560)
+private val ENGINE_OK = Color(0xFFEDEDED)
+private val ENGINE_BAD = Color(0xFFD0D0D0)
 
 /**
  * بطاقة «محرّك Lion-1 المدمج»: تثبيت llama.cpp داخل Alpine، تنزيل GGUF، تشغيل/إيقاف،
@@ -106,7 +106,7 @@ fun LionEngineCard() {
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = ENGINE_CARD)) {
         Column(Modifier.padding(12.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("🦁 محرّك Lion-1 المدمج", color = ENGINE_GOLD, fontWeight = FontWeight.Bold)
+                Text("محرّك Lion-1 المدمج", color = ENGINE_GOLD, fontWeight = FontWeight.Bold)
                 Text(
                     LionEngine.phaseLabel(LionEngine.phase),
                     color = when (LionEngine.phase) {

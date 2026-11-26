@@ -62,10 +62,10 @@ private fun platformName(key: String, members: List<ProviderInfo>): String =
 
 /** أقسام القائمة: لون واحد هادئ لكل تصنيف بدل لون عشوائي لكل منصة. */
 private enum class PickerSection(val icon: String, val title: String, val color: Color) {
-    LION("🦁", "Lion Chat", Color(0xFFFF8A3D)),
-    API("🔑", "مزودات API", Color(0xFF6FA8DC)),
-    WEB("🌐", "دردشات الويب", Color(0xFF7FBF8E)),
-    MEDIA("🎨", "الوسائط", Color(0xFFB39DDB))
+    LION("🦁", "Lion Chat", Color(0xFFEDEDED)),
+    API("🔑", "مزودات API", Color(0xFFEDEDED)),
+    WEB("🌐", "دردشات الويب", Color(0xFFEDEDED)),
+    MEDIA("🎨", "الوسائط", Color(0xFFEDEDED))
 }
 
 private fun sectionOf(members: List<ProviderInfo>): PickerSection = when (members.first().group) {
@@ -107,7 +107,7 @@ internal fun ModelPickerSheet(
     onOpenSettings: () -> Unit,
     canProbe: (ProviderInfo) -> Boolean = { it.webviewUrl == null && it.group != ProviderGroup.LION }
 ) {
-    val gold = Color(0xFFFFB800)
+    val gold = Color(0xFFEDEDED)
     val muted = Color(0xFF9A9A9A)
     val sheetContext = LocalContext.current
     val sheetPrefs = remember { SecurePrefs.get(sheetContext) }
@@ -200,7 +200,7 @@ internal fun ModelPickerSheet(
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 4.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(if (autoRoute) Color(0xFF2B2410) else Color(0xFF222222))
+                    .background(if (autoRoute) Color(0xFF1A1A1A) else Color(0xFF222222))
                     .clickable { onChooseAuto() }
                     .padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -278,7 +278,7 @@ internal fun ModelPickerSheet(
                                 Text(
                                     results[bad.id]?.note.orEmpty().ifBlank { "فشل الفحص" }.take(70),
                                     color = if (results[bad.id]?.state == ProviderProbe.State.LIMITED)
-                                        Color(0xFFFFB300) else Color(0xFFFF6B6B),
+                                        Color(0xFFEDEDED) else Color(0xFFEDEDED),
                                     fontSize = 10.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -349,11 +349,11 @@ internal fun ModelPickerSheet(
                                         runCatching { LlmClient.reloadOverrides(sheetPrefs) }
                                         deleteId = null
                                         refresh++
-                                    }) { Text("تأكيد حذف المنصة", color = Color(0xFFFF9A9A), fontSize = 12.sp) }
+                                    }) { Text("تأكيد حذف المنصة", color = Color(0xFFEDEDED), fontSize = 12.sp) }
                                     TextButton(onClick = { deleteId = null }) { Text("إلغاء", color = muted, fontSize = 12.sp) }
                                 }
                             } else {
-                                TextButton(onClick = { deleteId = key }) { Text("حذف هذه المنصة", color = Color(0xFFFF9A9A), fontSize = 12.sp) }
+                                TextButton(onClick = { deleteId = key }) { Text("حذف هذه المنصة", color = Color(0xFFEDEDED), fontSize = 12.sp) }
                             }
                         }
                         Spacer(Modifier.height(6.dp))
@@ -363,8 +363,8 @@ internal fun ModelPickerSheet(
             Button(
                 onClick = { showAdd = true },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF6D00))
-            ) { Text("➕ إضافة منصة أو مزود", color = Color.White) }
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEDEDED))
+            ) { Text("إضافة منصة أو مزود", color = Color(0xFF0D0D0D)) }
             HorizontalDivider(color = Color(0xFF2A2A2A), modifier = Modifier.padding(top = 8.dp))
             TextButton(
                 onClick = onOpenSettings,
@@ -411,7 +411,7 @@ Column(
     }
     Text(
         "دردشات الويب المجانية (بدون مفتاح)",
-        color = Color(0xFFFFB800),
+        color = Color(0xFFEDEDED),
         fontSize = 18.sp,
         fontWeight = FontWeight.Bold,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
@@ -441,7 +441,7 @@ Column(
             "صفحة أخرى؟ ألصق رابطها فتُضاف مزود ويب كاملاً ويُقرن زر إرسالها وحقل كتابتها بما في الصفحة.",
             color = Color(0xFF9A9A9A), fontSize = 11.sp, modifier = Modifier.weight(1f)
         )
-        TextButton(onClick = { showAdd = true }) { Text("إضافة صفحة", color = Color(0xFFFFB800), fontSize = 12.sp) }
+        TextButton(onClick = { showAdd = true }) { Text("إضافة صفحة", color = Color(0xFFEDEDED), fontSize = 12.sp) }
     }
 }
         }
@@ -467,14 +467,14 @@ Column(
 ) {
     Text(
         "استوديو الوسائط المجاني (بدون مفتاح)",
-        color = Color(0xFFFFB800),
+        color = Color(0xFFEDEDED),
         fontSize = 18.sp,
         fontWeight = FontWeight.Bold,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
     )
     val mediaSections = listOf(
-        "🖼️ توليد وتعديل الصور" to "image",
-        "🎬 فيديو وأنيميشن" to "video",
+        "توليد وتعديل الصور" to "image",
+        "فيديو وأنيميشن" to "video",
         "صوت وموسيقى" to "audio"
     )
     mediaSections.forEach { (sectionTitle, cat) ->
@@ -482,7 +482,7 @@ Column(
         if (items.isNotEmpty()) {
             Text(
                 sectionTitle,
-                color = Color(0xFF7CC47C),
+                color = Color(0xFFEDEDED),
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
@@ -527,9 +527,9 @@ private fun ProbeBadge(
             strokeWidth = 2.dp,
             color = Color(0xFF9A9A9A)
         )
-        ProviderProbe.State.OK in states -> Text("✔", color = Color(0xFF4CAF50), fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        ProviderProbe.State.LIMITED in states -> Text("⏳", color = Color(0xFFFFB300), fontSize = 18.sp)
-        ProviderProbe.State.FAIL in states -> Text("✖", color = Color(0xFFF44336), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        ProviderProbe.State.OK in states -> Text("✔", color = Color(0xFFEDEDED), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        ProviderProbe.State.LIMITED in states -> Text("⏳", color = Color(0xFFEDEDED), fontSize = 18.sp)
+        ProviderProbe.State.FAIL in states -> Text("✖", color = Color(0xFFD0D0D0), fontSize = 20.sp, fontWeight = FontWeight.Bold)
         else -> Unit
     }
 }

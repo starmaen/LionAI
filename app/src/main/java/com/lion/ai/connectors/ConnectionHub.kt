@@ -37,7 +37,7 @@ import com.lion.ai.providers.setProviderEnabled
 import com.lion.ai.ui.SettingsSection
 import com.lion.ai.web.WebGateway
 
-private val Amber = Color(0xFFFFB800)
+private val Amber = Color(0xFFEDEDED)
 
 /** تبويبات الإعدادات: كل قسم في مكانه الواضح بدل قائمة طويلة واحدة. */
 val SETTINGS_TABS = listOf("المزودات", "الاتصال", "الذكاء والأدوات", "عام")
@@ -126,7 +126,7 @@ fun ConnectionHubSection(prefs: SharedPreferences, onChanged: () -> Unit) {
             Spacer(Modifier.height(6.dp))
             Text(
                 "⚠️ الخادم الخارجي غير مكتمل: أدخل الرابط وRELAY_TOKEN في «تفاصيل الخوادم» أدناه، وإلا يُتخطى تلقائياً.",
-                color = Color(0xFFFFB800),
+                color = Color(0xFFEDEDED),
                 fontSize = 12.sp
             )
         }

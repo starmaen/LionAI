@@ -101,10 +101,10 @@ fun ConnectorsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("الموصلات والحسابات", color = Color(0xFFFFB800), fontSize = 18.sp) },
+                title = { Text("الموصلات والحسابات", color = Color(0xFFEDEDED), fontSize = 18.sp) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "رجوع", tint = Color(0xFFFFB800))
+                        Icon(Icons.Default.ArrowBack, contentDescription = "رجوع", tint = Color(0xFFEDEDED))
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF151515))
@@ -134,7 +134,7 @@ fun ConnectorsScreen(
                 item {
                     Text(
                         message,
-                        color = if (message.startsWith("✅")) Color(0xFF7CD992) else Color(0xFFFF8A8A),
+                        color = if (message.startsWith("✅")) Color(0xFFEDEDED) else Color(0xFFEDEDED),
                         fontSize = 12.sp
                     )
                 }
@@ -160,14 +160,14 @@ fun ConnectorsScreen(
                     ) {
                         Text(
                             ConnectorAuth.defaultRedirectUri,
-                            color = Color(0xFF7CD992),
+                            color = Color(0xFFEDEDED),
                             fontSize = 11.sp,
                             modifier = Modifier.weight(1f)
                         )
                         TextButton(onClick = {
                             clipboard.setText(AnnotatedString(ConnectorAuth.defaultRedirectUri))
                             message = "✅ نُسخ رابط إعادة التوجيه"
-                        }) { Text("نسخ", color = Color(0xFFFFB800), fontSize = 11.sp) }
+                        }) { Text("نسخ", color = Color(0xFFEDEDED), fontSize = 11.sp) }
                     }
                     OutlinedTextField(
                         value = googleId,
@@ -191,25 +191,25 @@ fun ConnectorsScreen(
                                 message = "✅ حُفظ إعداد Google — اضغط «ربط الحساب» أسفل"
                                 version++
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFB800))
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEDEDED))
                         ) { Text("حفظ الإعداد", color = Color(0xFF0D0D0D)) }
-                        TextButton(onClick = onOpenSettings) { Text("الإعدادات", color = Color(0xFFFFB800)) }
+                        TextButton(onClick = onOpenSettings) { Text("الإعدادات", color = Color(0xFFEDEDED)) }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         TextButton(onClick = {
                             runCatching { uriHandler.openUri("https://console.cloud.google.com/apis/credentials") }
-                        }) { Text("فتح Google Cloud", color = Color(0xFFFFB800), fontSize = 11.sp) }
+                        }) { Text("فتح Google Cloud", color = Color(0xFFEDEDED), fontSize = 11.sp) }
                         TextButton(onClick = {
                             runCatching { uriHandler.openUri("https://console.cloud.google.com/apis/library") }
-                        }) { Text("تفعيل الـ APIs", color = Color(0xFFFFB800), fontSize = 11.sp) }
+                        }) { Text("تفعيل الـ APIs", color = Color(0xFFEDEDED), fontSize = 11.sp) }
                         TextButton(onClick = {
                             runCatching { uriHandler.openUri("https://console.cloud.google.com/apis/credentials/consent") }
-                        }) { Text("شاشة الموافقة", color = Color(0xFFFFB800), fontSize = 11.sp) }
+                        }) { Text("شاشة الموافقة", color = Color(0xFFEDEDED), fontSize = 11.sp) }
                     }
                     TextButton(onClick = { showGoogleGuide = !showGoogleGuide }) {
                         Text(
                             if (showGoogleGuide) "إخفاء الخطوات" else "❓ من أين أحصل على Client ID وSecret؟",
-                            color = Color(0xFFFFB800),
+                            color = Color(0xFFEDEDED),
                             fontSize = 12.sp
                         )
                     }
@@ -302,10 +302,10 @@ fun ConnectorsScreen(
                                 runCatching { context.startActivity(NotificationAccess.settingsIntent()) }
                                     .onFailure { message = "❌ تعذّر فتح إعدادات الإشعارات" }
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFB800))
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEDEDED))
                         ) { Text("فتح صلاحية الإشعارات", color = Color(0xFF0D0D0D), fontSize = 12.sp) }
                         TextButton(onClick = { version++ }) {
-                            Text("تحديث الحالة", color = Color(0xFFFFB800), fontSize = 12.sp)
+                            Text("تحديث الحالة", color = Color(0xFFEDEDED), fontSize = 12.sp)
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -332,7 +332,7 @@ fun ConnectorsScreen(
             item {
                 HorizontalDivider(color = Color(0xFF2A2A2A))
                 Spacer(Modifier.height(4.dp))
-                Text("توكن شخصي", color = Color(0xFFFFB800), fontWeight = FontWeight.Bold)
+                Text("توكن شخصي", color = Color(0xFFEDEDED), fontWeight = FontWeight.Bold)
             }
 
             val tokenDefs = ConnectorAuth.all.filter { it.auth == AuthType.TOKEN }
@@ -360,7 +360,7 @@ fun ConnectorsScreen(
             item {
                 HorizontalDivider(color = Color(0xFF2A2A2A))
                 Spacer(Modifier.height(4.dp))
-                Text("خدمة REST مخصّصة", color = Color(0xFFFFB800), fontWeight = FontWeight.Bold)
+                Text("خدمة REST مخصّصة", color = Color(0xFFEDEDED), fontWeight = FontWeight.Bold)
             }
 
             item {
@@ -410,7 +410,7 @@ private fun SectionCard(
         colors = CardDefaults.cardColors(containerColor = Color(0xFF1A1A1A))
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, color = Color(0xFFFFB800), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Text(title, color = Color(0xFFEDEDED), fontWeight = FontWeight.Bold, fontSize = 14.sp)
             if (subtitle != null) Text(subtitle, color = Color(0xFF9C9C9C), fontSize = 11.sp)
             content()
         }
@@ -439,29 +439,29 @@ private fun ConnectorRow(
         ) {
             Text(
                 if (connected) "✅ مربوط${if (account.isNotBlank()) " — $account" else ""}" else "⚪ غير مربوط",
-                color = if (connected) Color(0xFF7CD992) else Color(0xFFB0B0B0),
+                color = if (connected) Color(0xFFEDEDED) else Color(0xFFB0B0B0),
                 fontSize = 12.sp,
                 modifier = Modifier.weight(1f)
             )
             if (busy) {
-                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color(0xFFFFB800), strokeWidth = 2.dp)
+                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color(0xFFEDEDED), strokeWidth = 2.dp)
             } else if (connected) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    OutlinedButton(onClick = onTest, enabled = !anyBusy) { Text("اختبار", color = Color(0xFF7CD992)) }
-                    OutlinedButton(onClick = onDisconnect, enabled = !anyBusy) { Text("فصل", color = Color(0xFFFF8A8A)) }
+                    OutlinedButton(onClick = onTest, enabled = !anyBusy) { Text("اختبار", color = Color(0xFFEDEDED)) }
+                    OutlinedButton(onClick = onDisconnect, enabled = !anyBusy) { Text("فصل", color = Color(0xFFEDEDED)) }
                 }
             } else {
                 Button(
                     onClick = onConnect,
                     enabled = !anyBusy,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFB800))
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEDEDED))
                 ) { Text("ربط الحساب", color = Color(0xFF0D0D0D)) }
             }
         }
         if (busy) {
             Text(
                 "انتظر الموافقة في المتصفح ثم عد للتطبيق (حتى 3 دقائق)…",
-                color = Color(0xFFFFB800),
+                color = Color(0xFFEDEDED),
                 fontSize = 11.sp
             )
         }
@@ -496,7 +496,7 @@ private fun TokenConnectorCard(
     SectionCard(title = "${def.icon} ${def.name}", subtitle = def.description) {
         Text(
             if (connected) "✅ مربوط${if (account.isNotBlank()) " — $account" else ""}" else "⚪ غير مربوط",
-            color = if (connected) Color(0xFF7CD992) else Color(0xFFB0B0B0),
+            color = if (connected) Color(0xFFEDEDED) else Color(0xFFB0B0B0),
             fontSize = 12.sp
         )
         OutlinedTextField(
@@ -519,7 +519,7 @@ private fun TokenConnectorCard(
             }) {
                 Text(
                     if (def.id == "notion") "فتح صفحة إنشاء Integration" else "فتح صفحة إنشاء تطبيق Slack",
-                    color = Color(0xFFFFB800),
+                    color = Color(0xFFEDEDED),
                     fontSize = 11.sp
                 )
             }
@@ -528,12 +528,12 @@ private fun TokenConnectorCard(
             Button(
                 onClick = { onConnect(token) },
                 enabled = !anyBusy && token.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFB800))
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEDEDED))
             ) { Text(if (connected) "تحديث" else "حفظ وربط", color = Color(0xFF0D0D0D)) }
             if (connected) {
-                OutlinedButton(onClick = onDisconnect, enabled = !anyBusy) { Text("فصل", color = Color(0xFFFF8A8A)) }
+                OutlinedButton(onClick = onDisconnect, enabled = !anyBusy) { Text("فصل", color = Color(0xFFEDEDED)) }
             }
-            if (busy) CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color(0xFFFFB800), strokeWidth = 2.dp)
+            if (busy) CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color(0xFFEDEDED), strokeWidth = 2.dp)
         }
     }
 }
@@ -561,7 +561,7 @@ private fun GenericConnectorCard(
     ) {
         Text(
             if (connected) "✅ مربوط${if (account.isNotBlank()) " — $account" else ""}" else "⚪ غير مربوط",
-            color = if (connected) Color(0xFF7CD992) else Color(0xFFB0B0B0),
+            color = if (connected) Color(0xFFEDEDED) else Color(0xFFB0B0B0),
             fontSize = 12.sp
         )
         OutlinedTextField(
@@ -590,12 +590,12 @@ private fun GenericConnectorCard(
             Button(
                 onClick = { onConnect(base, header, value) },
                 enabled = !anyBusy && base.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFB800))
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEDEDED))
             ) { Text(if (connected) "تحديث" else "حفظ وربط", color = Color(0xFF0D0D0D)) }
             if (connected) {
-                OutlinedButton(onClick = onDisconnect, enabled = !anyBusy) { Text("فصل", color = Color(0xFFFF8A8A)) }
+                OutlinedButton(onClick = onDisconnect, enabled = !anyBusy) { Text("فصل", color = Color(0xFFEDEDED)) }
             }
-            if (busy) CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color(0xFFFFB800), strokeWidth = 2.dp)
+            if (busy) CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color(0xFFEDEDED), strokeWidth = 2.dp)
         }
         Text(
             "يستطيع الذكاء طلب مسارات نسبية فقط على نفس النطاق (مثل /items). لا تُرسل بياناتك إلا لهذه الخدمة.",

@@ -150,7 +150,7 @@ fun BootToolCard() {
         }
     }
 
-    val gold = Color(0xFFFFB800)
+    val gold = Color(0xFFEDEDED)
     Column(
         Modifier.fillMaxWidth().background(Color(0xFF1A1A1A), RoundedCornerShape(14.dp)).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -177,7 +177,7 @@ fun BootToolCard() {
                 run("تركيب الصورة", block = { BootImageTools.repack(context, unpackDir, target) }) {
                     outputPath = target
                 }
-            }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF6D00))) { Text("🔧 تركيب", color = Color.White, fontSize = 12.sp) }
+            }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEDEDED))) { Text("تركيب", color = Color(0xFF0D0D0D), fontSize = 12.sp) }
         }
         if (unpackDir.isNotBlank()) {
             Text(
@@ -189,7 +189,7 @@ fun BootToolCard() {
             SelectionContainer {
                 Text(
                     log,
-                    color = if (log.startsWith("❌")) Color(0xFFFF9A9A) else Color(0xFFEDEDED),
+                    color = if (log.startsWith("❌")) Color(0xFFEDEDED) else Color(0xFFEDEDED),
                     fontSize = 11.sp, fontFamily = FontFamily.Monospace,
                     modifier = Modifier.fillMaxWidth().background(Color(0xFF0B0B0B), RoundedCornerShape(10.dp)).padding(10.dp)
                         .verticalScroll(rememberScrollState())
