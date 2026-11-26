@@ -2,6 +2,8 @@ package com.lion.ai.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -35,6 +37,7 @@ internal fun LionDrawerContent(
     onArchive: (ChatMeta) -> Unit,
     onUnarchive: (ChatMeta) -> Unit,
     onDelete: (ChatMeta) -> Unit,
+    onDeleteAll: () -> Unit = {},
     onShare: (ChatMeta) -> Unit,
     onHandoff: (ChatMeta) -> Unit = {},
     onContinue: (ChatMeta) -> Unit = {}
@@ -47,13 +50,23 @@ internal fun LionDrawerContent(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        Text(
-            "💬 المحادثات",
-            color = Color(0xFFFFB800),
-            fontSize = 20.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(16.dp)
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 4.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+        ) {
+            Text(
+                "💬 المحادثات",
+                color = Color(0xFFFFB800),
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
+            if (activeChats.isNotEmpty() || archivedChats.isNotEmpty()) {
+                IconButton(onClick = onDeleteAll) {
+                    Icon(Icons.Filled.Delete, "حذف كل المحادثات", tint = Color(0xFFE94560))
+                }
+            }
+        }
         Button(
             onClick = onNewChat,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),

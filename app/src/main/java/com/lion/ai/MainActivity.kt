@@ -148,6 +148,11 @@ data class Message(
 data class Contact(val name: String, val number: String, val normalized: String? = null)
 
 class MainActivity : ComponentActivity() {
+    override fun onStop() {
+        runCatching { com.lion.ai.data.ChatRepository.flushPending() }
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

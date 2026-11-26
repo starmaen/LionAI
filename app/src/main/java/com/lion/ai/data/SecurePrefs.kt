@@ -162,13 +162,56 @@ object SecurePrefs {
         mirror.edit().putBoolean(FALLBACK_WRITES, false).apply()
     }
 
-    /** استماع حي: كل كتابة في الملف المشفّر تُنعكس فوراً في المرآة (والحذف يُحذف منها). */
-    private fun startMirroring(secure: SharedPreferences, mirror: SharedPreferences) {
-        mirrorListener?.let { secure.unregisterOnSharedPreferenceChangeListener(it) }
-        val listener = OnSharedPreferenceChangeListener { sp, key ->
-            runCatching {
-                val editor = mirror.edit()
-                when (val v = sp.all[key]) {
+    private val mirrorDirty = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val mirrorFullSync = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val mirrorScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val mirrorExecutor by lazy {
+        java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
+            Thread(r, "lion-prefs-mirror").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }
+        }
+    }
+
+    /**
+     * قراءة قيمة مفتاح واحد فقط. السبب الجذري لتجمّد الواجهة سابقاً: المستمع كان يستدعي sp.all
+     * فيفك تشفير كل المفاتيح (كل المحادثات) عند كل كتابة، وعلى الخيط الرئيسي، فتتأخر الأزرار أو يُطلب إغلاق التطبيق.
+     */
+    private fun probe(sp: SharedPreferences, key: String): Any? {
+        if (!sp.contains(key)) return null
+        runCatching { sp.getString(key, null) }.getOrNull()?.let { return it }
+        runCatching { sp.getStringSet(key, null) }.getOrNull()?.let { return it }
+        runCatching {
+            val b = sp.getBoolean(key, false)
+            if (b == sp.getBoolean(key, true)) return b
+        }
+        runCatching {
+            val i = sp.getInt(key, Int.MIN_VALUE)
+            if (i == sp.getInt(key, Int.MAX_VALUE)) return i
+        }
+        runCatching {
+            val l = sp.getLong(key, Long.MIN_VALUE)
+            if (l == sp.getLong(key, Long.MAX_VALUE)) return l
+        }
+        runCatching {
+            val f = sp.getFloat(key, -Float.MAX_VALUE)
+            if (f == sp.getFloat(key, Float.MAX_VALUE)) return f
+        }
+        return null
+    }
+
+    private fun flushMirror(secure: SharedPreferences, mirror: SharedPreferences) {
+        mirrorScheduled.set(false)
+        runCatching {
+            if (mirrorFullSync.getAndSet(false)) {
+                mirrorDirty.clear()
+                syncSnapshot(secure, mirror)
+                return
+            }
+            val keys = mirrorDirty.toList()
+            if (keys.isEmpty()) return
+            keys.forEach { mirrorDirty.remove(it) }
+            val editor = mirror.edit()
+            keys.forEach { key ->
+                when (val v = probe(secure, key)) {
                     null -> editor.remove(key)
                     is String -> editor.putString(key, v)
                     is Boolean -> editor.putBoolean(key, v)
@@ -177,7 +220,20 @@ object SecurePrefs {
                     is Float -> editor.putFloat(key, v)
                     is Set<*> -> editor.putStringSet(key, v.filterIsInstance<String>().toSet())
                 }
-                editor.apply()
+            }
+            editor.apply()
+        }
+    }
+
+    /** استماع حي مجمّع: يُدمج تغيّر المفاتيح في دفعة واحدة خلف الخيط الرئيسي (تأخير قصير). */
+    private fun startMirroring(secure: SharedPreferences, mirror: SharedPreferences) {
+        mirrorListener?.let { secure.unregisterOnSharedPreferenceChangeListener(it) }
+        val listener = OnSharedPreferenceChangeListener { _, key ->
+            if (key == null) mirrorFullSync.set(true) else mirrorDirty.add(key)
+            if (mirrorScheduled.compareAndSet(false, true)) {
+                runCatching {
+                    mirrorExecutor.schedule({ flushMirror(secure, mirror) }, 900, java.util.concurrent.TimeUnit.MILLISECONDS)
+                }.onFailure { mirrorScheduled.set(false) }
             }
         }
         secure.registerOnSharedPreferenceChangeListener(listener)
