@@ -241,7 +241,7 @@ object WebSiteAdapters {
             url = "https://aifreeforever.com/chat/claude-haiku-5-5",
             hosts = setOf("aifreeforever.com", "www.aifreeforever.com"),
             input = "textarea[placeholder*='Ask AI' i], textarea[placeholder*='Reply to' i], textarea[placeholder*='Message' i]",
-            settleMs = 3500,
+            settleMs = 5000,
             altUrls = listOf(
                 "https://aifreeforever.com/chat/claude-sonnet-5-5",
                 "https://aifreeforever.com/chat/gpt-5-mini",

@@ -748,7 +748,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     if not RELAY_TOKEN:
-        print("WARNING: RELAY_TOKEN is empty — the gateway is public. Set RELAY_TOKEN!", flush=True)
+        raise SystemExit("RELAY_TOKEN مطلوب: عيّنه في متغيرات البيئة قبل التشغيل.")
     print(f"LionAI gateway listening on 0.0.0.0:{PORT}", flush=True)
     print("Enabled providers: " + (", ".join(sorted(configured())) or "none"), flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
