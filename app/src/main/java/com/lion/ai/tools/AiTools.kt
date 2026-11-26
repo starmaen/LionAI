@@ -87,38 +87,7 @@ enum class ToolPhase(val label: String) {
  */
 data class ToolResult(val name: String, val output: String, val ok: Boolean, val executed: Boolean = true)
 
-data class ToolAuditEntry(
-    val at: Long,
-    val name: String,
-    val ok: Boolean,
-    val summary: String
-)
-
-/** سجل مختصر لآخر عمليات الأدوات لعرضه في شاشة أدوات المطوّر. */
-object ToolAudit {
-    private const val LIMIT = 60
-    private val entries = ArrayDeque<ToolAuditEntry>()
-
-    fun add(name: String, ok: Boolean, output: String) {
-        synchronized(entries) {
-            entries.addFirst(
-                ToolAuditEntry(
-                    System.currentTimeMillis(),
-                    name,
-                    ok,
-                    output.replace(Regex("\\s+"), " ").trim().take(220)
-                )
-            )
-            while (entries.size > LIMIT) entries.removeLast()
-        }
-    }
-
-    fun recent(limit: Int = 20): List<ToolAuditEntry> = synchronized(entries) {
-        entries.take(limit.coerceIn(1, LIMIT))
-    }
-
-    fun clear() = synchronized(entries) { entries.clear() }
-}
+// سجل عمليات الأدوات (ToolAudit) نُقل إلى ToolAudit.kt: ملف مستقل مع حفظ دائم في prefs.
 
 class ToolContext(
     val context: Context,
@@ -269,6 +238,8 @@ object AiTools {
         Def("util_slug", ToolGroup.UTIL, """{"text":"..."}""", "إنشاء slug آمن من نص"),
         Def("util_color", ToolGroup.UTIL, """{"color":"#FFB800"}""", "تحويل لون HEX إلى RGB/HSL"),
         Def("util_regex_replace", ToolGroup.UTIL, """{"pattern":"\\d+","text":"a1b2","replacement":"#","ignore_case":false}""", "استبدال بتعبير نمطي"),
+        Def("speak_text", ToolGroup.UTIL, """{"text":"مرحبا بك","lang":"ar"}""", "نطق النص بصوت الجهاز (TTS النظام بلا أي مفتاح خارجي)"),
+        Def("listen_speech", ToolGroup.UTIL, """{"timeout_sec":8}""", "جلسة استماع قصيرة وتحويل الكلام إلى نص (STT النظام)"),
 
         // Connectors
         Def("connectors_status", ToolGroup.CONNECTORS, "{}", "حالة الموصلات والحسابات المربوطة"),
@@ -441,6 +412,48 @@ object AiTools {
     )
 
     internal val byName = defs.associateBy { it.name }
+
+    // ---- Top-K: فلترة الأدوات حسب صلة الطلب (بدل إغراق السياق بكل الأدوات) ----
+
+    /** حدّ الأدوات المدرجة في التعليمات/المخطط: ما تجاوزه يُرشَّح بالترجيح ولا يُحذف منطق الأدوات نفسه. */
+    internal const val TOPK_LIMIT = 60
+
+    /** أدوات أساسية تبقى دائماً مهما كان الطلب: الاستدعاء الذاتي والخطة والإنهاء والقراءة والويب. */
+    private val TOPK_ALWAYS = setOf(
+        "tools_schema", "tools_groups", "todo_write", "task_complete",
+        "file_read", "file_edit", "list_dir", "repo_map", "web_search", "github_repo_overview"
+    )
+
+    /**
+     * اختيار أدوات الأصلح للطلب الحالي: ترجيح بتطابق الاسم/الوصف مع كلمات الطلب،
+     * بالاستخدام الحديث (ToolAudit)، مع ثبات الأساسيات. الناتج بترتيب التسجيل الأصلي
+     * كي تبقى المجموعات مرتّبة في التعليمات.
+     */
+    internal fun selectTopK(available: List<Def>, query: String, limit: Int = TOPK_LIMIT): List<Def> {
+        if (available.size <= limit) return available
+        val tokens = query.lowercase().split(Regex("[^\\p{L}\\p{Nd}]+")).filter { it.length >= 3 }.toSet()
+        val recent = ToolAudit.recentNames(10)
+        fun score(def: Def): Int {
+            var s = 0
+            val words = def.name.lowercase().split('_')
+            val desc = def.description.lowercase()
+            tokens.forEach { t ->
+                if (t in words) s += 12 else if (def.name.lowercase().contains(t)) s += 6
+                if (desc.contains(t)) s += 3
+            }
+            if (def.name in TOPK_ALWAYS) s += 50
+            if (def.name in recent) s += 30
+            if (def.write) s -= 4
+            return s
+        }
+        return available.withIndex()
+            .map { (i, def) -> Triple(i, def, if (def.name in TOPK_ALWAYS) Int.MAX_VALUE else score(def)) }
+            .sortedByDescending { it.third }
+            .take(limit)
+            .map { it.second }
+            .sortedBy { available.indexOf(it) }
+    }
+
 
     // ---- تصنيف الأدوات حسب مرحلة دورة العمل (وقت كل أداة ومكانها) ----
 
@@ -703,13 +716,19 @@ object AiTools {
         names.mapNotNull { n -> defs.firstOrNull { it.name == n }?.let { "- ${it.name} ${it.signature}" } }
             .joinToString("\n")
 
-    fun spec(groups: Set<ToolGroup>, prefs: SharedPreferences, only: Set<String>? = null, phase: ToolPhase? = null): String {
+    fun spec(
+        groups: Set<ToolGroup>, prefs: SharedPreferences, only: Set<String>? = null,
+        phase: ToolPhase? = null, query: String = ""
+    ): String {
         if (groups.isEmpty()) return ""
         val available = defs.filter { def ->
             (def.connector == null || ConnectorAuth.isConnected(prefs, def.connector)) &&
                 (only == null || def.name in only)
         }
         if (available.isEmpty()) return ""
+        // Top-K: في العرض غير المرحلي فقط (المراحل تعتمد أدوات لاحقة لا يجوز إسقاطها)،
+        // وعند تجاوز الحد فقط: الأدوات الأصلح للطلب تبقى والباقي متاح عبر tools_schema.
+        val shown = if (phase == null && available.size > TOPK_LIMIT) selectTopK(available, query) else available
         val builder = StringBuilder()
         builder.append("\n\n=== أدوات متاحة ===\n")
         builder.append("عند الحاجة الفعلية، استدعِ أداة واحدة أو أكثر بهذه الصيغة فقط داخل ردك:\n")
@@ -755,7 +774,7 @@ object AiTools {
                 .append(" — أدواتها أولاً؛ واستخدم ما يلزم منها فقط في وقته.\n")
             val order = listOf(phase) + ToolPhase.values().filter { it != phase }
             order.forEach { p ->
-                val list = available.filter { phaseOf(it.name) == p }
+                val list = shown.filter { phaseOf(it.name) == p }
                 if (list.isEmpty()) return@forEach
                 builder.append("\n[").append(if (p == phase) "◀ " else "").append("مرحلة ").append(p.label).append("]\n")
                 list.forEach { def ->
@@ -768,7 +787,7 @@ object AiTools {
         }
         ToolGroup.values().filter { it in groups }.forEach { group ->
             builder.append("\n[").append(group.icon).append(' ').append(group.label).append("]\n")
-            available.filter { it.group == group }.forEach { def ->
+            shown.filter { it.group == group }.forEach { def ->
                 builder.append("- ").append(def.name).append(' ').append(def.signature)
                 if (def.write) builder.append(" [كتابة]")
                 builder.append(" — ").append(def.description).append('\n')
@@ -821,12 +840,16 @@ object AiTools {
     }
 
     /** مخطط أدوات OpenAI/function-calling للخوادم المتوافقة (LiteLLM/Ollama). */
-    fun openAiTools(groups: Set<ToolGroup>, prefs: SharedPreferences, only: Set<String>? = null): JSONArray {
+    fun openAiTools(groups: Set<ToolGroup>, prefs: SharedPreferences, only: Set<String>? = null, query: String = ""): JSONArray {
         val array = JSONArray()
         if (groups.isEmpty()) return array
-        defs.asSequence()
-            .filter { it.group in groups && (only == null || it.name in only) && (it.connector == null || ConnectorAuth.isConnected(prefs, it.connector)) }
-            .forEach { def ->
+        val matching = defs.filter { def ->
+            def.group in groups && (only == null || def.name in only) &&
+                (def.connector == null || ConnectorAuth.isConnected(prefs, def.connector))
+        }
+        if (matching.isEmpty()) return array
+        val chosen = if (only == null && matching.size > TOPK_LIMIT) selectTopK(matching, query) else matching
+        chosen.forEach { def ->
                 array.put(
                     JSONObject()
                         .put("type", "function")
@@ -1271,6 +1294,13 @@ object AiTools {
                 if (!hasCode && !hasPath) problems.add("يجب تمرير «code» أو «path»")
                 if (args.optString("to").trim().isBlank()) problems.add("«to» (اللغة الهدف) مطلوب")
             }
+            "speak_text" -> {
+                if (args.optString("text").trim().isBlank()) problems.add("«text» مطلوب للنطق")
+            }
+            "listen_speech" -> {
+                val t = args.optInt("timeout_sec", 8)
+                if (t < 3 || t > 30) problems.add("«timeout_sec» بين 3 و30 ثانية")
+            }
         }
 
         if (problems.isEmpty()) return null
@@ -1452,6 +1482,8 @@ object AiTools {
                 (if (result.ok) "✅ " else "❌ ") + "تثبيت $pkg:\n" + result.output
             }
             "tools_catalog" -> catalog(ctx)
+            "speak_text" -> SpeechTools.speak(ctx, args)
+            "listen_speech" -> SpeechTools.listen(ctx, args)
 
             "tools_request_access" -> throw IllegalStateException("طلب الوصول يحتاج جلسة وكيل تفاعلية وبطاقة قرار؛ لم تُمنح أي صلاحية")
             "tools_schema" -> {

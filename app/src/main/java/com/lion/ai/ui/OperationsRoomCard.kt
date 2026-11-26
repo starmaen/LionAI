@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lion.ai.agent.OperationsRoom
 import com.lion.ai.agent.SmartRouter
+import com.lion.ai.providers.ImportedProviders
 import com.lion.ai.providers.PROVIDERS
 import com.lion.ai.providers.providerInfo
 import com.lion.ai.web.WebChatRuntime
@@ -39,8 +40,15 @@ fun OperationsRoomCard(prefs: SharedPreferences) {
     var chosen by remember {
         mutableStateOf((prefs.getString(OperationsRoom.PREF_CORE, "") ?: "").split(',').map { it.trim() }.filter { it.isNotEmpty() })
     }
-    val apiAvail = remember(on) { PROVIDERS.map { it.id }.filter { !WebChatRuntime.handles(it) && SmartRouter.available(prefs, it) } }
+    // المنصات المستوردة (imp_*: كلود/ديب سيك/جيمني عبر المنصات الفرعية) جزء من قائمة المشاركين
+    // لأن SmartRouter.available يعرفها، وتُعرض بأسمائها الحقيقية لا بمعرفها الخام.
+    val imported = remember(on) { ImportedProviders.list(prefs).associateBy { it.id } }
+    val apiAvail = remember(on) {
+        (PROVIDERS.map { it.id }.filter { !WebChatRuntime.handles(it) && SmartRouter.available(prefs, it) } +
+            imported.keys.filter { SmartRouter.available(prefs, it) }).distinct()
+    }
     val webAvail = remember(on) { PROVIDERS.map { it.id }.filter { WebChatRuntime.isWeb(it) && SmartRouter.available(prefs, it) } }
+    fun displayName(id: String): String = imported[id]?.label ?: providerInfo(id).shortName
     fun save(list: List<String>) {
         chosen = list
         prefs.edit().putString(OperationsRoom.PREF_CORE, list.joinToString(",")).apply()
@@ -80,10 +88,13 @@ fun OperationsRoomCard(prefs: SharedPreferences) {
                 color = Color(0xFF9A9A9A), fontSize = 10.sp
             )
             Spacer(Modifier.height(6.dp))
-            Text("مزودات API (حتى ${OperationsRoom.MAX_API})", color = Color(0xFFCCCCCC), fontSize = 11.sp)
+            Text(
+                "مزودات API (حتى ${OperationsRoom.MAX_API}، ومنها المنصات المستوردة وصفحات الويب المضافة)",
+                color = Color(0xFFCCCCCC), fontSize = 11.sp
+            )
             if (apiAvail.isEmpty()) Text("لا توجد مزودات API جاهزة بعد.", color = Color(0xFF8A8A8A), fontSize = 10.sp)
             apiAvail.forEach { id ->
-                MemberRow(providerInfo(id).shortName, id in chosen) {
+                MemberRow(displayName(id), id in chosen) {
                     toggle(id, OperationsRoom.MAX_API) { it in apiAvail }
                 }
             }

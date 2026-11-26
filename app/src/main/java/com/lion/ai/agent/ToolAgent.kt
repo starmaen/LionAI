@@ -505,7 +505,7 @@ object ToolAgent {
         // lion-1: المحرّك المدمج يمرّر tools أصلية (llama-server --jinja)، ولذلك يستخدم
         // function calling مباشرة. بقية المسارات تُجرَّب ثم يعود للبروتوكول النصي تلقائياً.
         private val nativeTools = if ((provider == "custom" || provider == LionOne.ID) && effectiveGroups.isNotEmpty()) {
-            AiTools.openAiTools(effectiveGroups, prefs)
+            AiTools.openAiTools(effectiveGroups, prefs, query = userRequest)
         } else if (effectiveGroups.isNotEmpty() && NativeToolRoutes.route(provider) != null) {
             // مزودات API السحابية (مجانية ومدفوعة): مجموعة النواة فقط كي لا يتضاعف حجم الطلب؛ والباقي عبر tools_schema.
             AiTools.openAiTools(effectiveGroups, prefs, LEAN_TOOLS)
@@ -521,13 +521,13 @@ object ToolAgent {
         private var currentPhase = ToolPhase.DISCOVERY
         private fun buildSystem(g: Set<ToolGroup>, only: Set<String>? = null): String = baseSystemPrompt + modeBlock +
             AiTools.contextHint(contextText, prefs) + "\n\n" + PROMPT +
-            AiTools.spec(g, prefs, only, currentPhase) +
+            AiTools.spec(g, prefs, only, currentPhase, userRequest) +
             (if (provider in LOCAL_PROVIDERS) LOCAL_TOOL_HINT else "") + resumeBlock
         // المزودات السحابية (خاصة المجانية) لها سقف سياق/معدّل: إن كبرت التعليمات نقلّص الأدوات للنواة
         // (والباقي متاح عبر tools_schema) بدل أن يفشل الطلب كاملاً.
         // custom = خادمك الشخصي (سياق كبير). local_proxy يمرّر الطلب لمزود سحابي بسياق محدود، فيأخذ السقف السحابي.
         // lion-1 المدمج: سياق النموذج المحلي محدود (8K رمز افتراضياً)، فنضغط التعليمات
-        // بدل إغراق المحرّك بمخطط الأدوات الكامل (242 أداة).
+        // بدل إغراق المحرّك بمخطط الأدوات الكامل (العدد الفعلي: AiTools.defs.size، يُحتسب آلياً).
         private val maxSystemChars = when (provider) {
             "custom" -> 90_000
             LionOne.ID -> if (LionOne.remoteFirstActive()) 16_000 else 12_000

@@ -1,15 +1,37 @@
 package com.lion.ai.data
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.SharedPreferences.OnSharedPreferenceChangeListener
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import org.json.JSONArray
 
+/**
+ * التخزين الأساسي: ملف مشفّر ([SECURE_FILE]) + مرآة نصية ([MIRROR_FILE]) تُحدَّث حياً.
+ *
+ * لماذا المرآة؟ كان السلوك القديم: عند فشل فتح الملف المشفّر (مثلاً مباشرة بعد إعادة تشغيل
+ * الهاتف حين لا يكون AndroidKeyStore جاهزاً بعد، أو بعد استعادة نسخة احتياطية بلا مفتاح
+ * التشفير) يسقط التطبيق فوراً على ملف نصي فارغ — فتختفي المزودات والمنصات المضافة وربط
+ * GitHub وكل الإعدادات أمام المستخدم «دون سبب». هذا غير مقبول.
+ *
+ * التصميم الجديد:
+ * 1) على كل فتح مشفّر ناجح: تُنسخ كل قيم الملف المشفّر إلى المرآة (نسخة كاملة)، ويبقى
+ *    مستمع [OnSharedPreferenceChangeListener] يحدّث المرآة حياً عند كل كتابة.
+ * 2) عند فشل الفتح (الـ Keystore غير جاهز أو مفقود): نعمل على المرآة التي تحمل آخر لقطة
+ *    كاملة للبيانات — فلا يرى المستخدم فراغاً أبداً.
+ * 3) عند نجاح الفتح بعد جلسة سقوط: تُدمج كتابات المرآة في الملف المشفّر (المرآة أحدث)،
+ *    ثم تُعاد مزامنة المرآة من الملف المشفّر.
+ *
+ * ملاحظة أمان: المرآة نصية وتحوي نسخة من المفاتيح (كما كان سقوط التخزين القديم يكتب نصياً
+ * أصلاً)؛ المقايضة مقصودة: لا فقدان بيانات أفضل من تشفير يفقد كل شيء عند أول عطل.
+ */
 object SecurePrefs {
     private const val SECURE_FILE = "lion_secure"
-    private const val LEGACY_FILE = "lion_prefs"
+    private const val MIRROR_FILE = "lion_prefs"
     private const val MIGRATED = "secure_migrated_v1"
-    private const val OPEN_ATTEMPTS = 3
+    /** علم يُكتب في المرآة عند العمل عليها في وضع السقوط، ليُدمج ما كُتب عند أول فتح مشفّر ناجح. */
+    private const val FALLBACK_WRITES = "secure_fallback_writes_v1"
+    private const val OPEN_ATTEMPTS = 5
 
     @Volatile
     var usingPlaintextFallback: Boolean = false
@@ -17,6 +39,10 @@ object SecurePrefs {
 
     @Volatile
     private var cached: SharedPreferences? = null
+
+    /** مرجع قوي للمستمع كي لا يُجمَع نبيط الاستماع في Android (السجل يحمل مرجعاً ضعيفاً). */
+    @Volatile
+    private var mirrorListener: OnSharedPreferenceChangeListener? = null
 
     @Volatile
     private var lastFailureAt: Long = 0L
@@ -36,17 +62,23 @@ object SecurePrefs {
                 if (secure != null) {
                     usingPlaintextFallback = false
                     lastFailureAt = 0L
-                    runCatching { mergeLegacy(app, secure) }
+                    val mirror = app.getSharedPreferences(MIRROR_FILE, Context.MODE_PRIVATE)
+                    runCatching { mergeLegacy(app, mirror, secure) }
+                    runCatching { mergeFallbackWrites(mirror, secure) }
+                    runCatching { startMirroring(secure, mirror) }
+                    runCatching { syncSnapshot(secure, mirror) }
                     cached = secure
                     return secure
                 }
-                // فشل الفتح: نثبّت الملف النصي لباقي عمر العملية كي لا تتبدّل نسخة التخزين
-                // في منتصف الجلسة. تُعاد محاولة التشفير مع التشغيل التالي ويُدمج ما كُتب هنا.
+                // فشل الفتح: نعمل على المرآة (آخر لقطة كاملة) لباقي عمر العملية كي لا تتبدّل
+                // نسخة التخزين في منتصف الجلسة. تُدمج كتابات هذه الجلسة عند أول فتح مشفّر ناجح.
                 fallbackLocked = true
                 lastFailureAt = System.currentTimeMillis()
             }
             usingPlaintextFallback = true
-            return app.getSharedPreferences(LEGACY_FILE, Context.MODE_PRIVATE)
+            val mirror = app.getSharedPreferences(MIRROR_FILE, Context.MODE_PRIVATE)
+            runCatching { mirror.edit().putBoolean(FALLBACK_WRITES, true).apply() }
+            return mirror
         }
     }
 
@@ -64,9 +96,10 @@ object SecurePrefs {
                     EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
                 )
             } catch (e: Exception) {
+                // Keystore قد يتأخر جاهزاً بعد إعادة تشغيل الهاتف: تراجع متزايد قبل الاستسلام.
                 if (attempt < OPEN_ATTEMPTS - 1) {
                     try {
-                        Thread.sleep(150L * (attempt + 1))
+                        Thread.sleep(250L * (attempt + 1))
                     } catch (_: InterruptedException) {
                         Thread.currentThread().interrupt()
                         return null
@@ -77,21 +110,18 @@ object SecurePrefs {
         return null
     }
 
-    private fun mergeLegacy(context: Context, secure: SharedPreferences) {
-        val legacy = context.getSharedPreferences(LEGACY_FILE, Context.MODE_PRIVATE)
-        val items = legacy.all
-        if (items.isEmpty()) return
-
+    /** ترحيل لمرة واحدة من الإصدارات الأقدم (بيانات نصية قديمة قبل نظام التشفير). */
+    private fun mergeLegacy(context: Context, mirror: SharedPreferences, secure: SharedPreferences) {
+        if (secure.getBoolean(MIGRATED, false)) return
         val editor = secure.edit()
-        items.forEach { (key, value) ->
-            if (key == MIGRATED) return@forEach
+        var any = false
+        mirror.all.forEach { (key, value) ->
+            if (key == MIGRATED || key == FALLBACK_WRITES) return@forEach
+            any = true
             when (value) {
                 is String -> {
                     val existing = runCatching { secure.getString(key, null) }.getOrNull()
-                    editor.putString(
-                        key,
-                        if (existing.isNullOrEmpty()) value else mergeJsonLists(existing, value)
-                    )
+                    editor.putString(key, if (existing.isNullOrEmpty()) value else mergeJsonLists(existing, value))
                 }
                 is Boolean -> editor.putBoolean(key, value)
                 is Int -> editor.putInt(key, value)
@@ -101,9 +131,74 @@ object SecurePrefs {
             }
         }
         editor.putBoolean(MIGRATED, true)
-        if (editor.commit()) {
-            legacy.edit().clear().commit()
+        if (any && editor.commit()) {
+            // نجح الترحيل؛ المرآة ستُعاد كتابتها كاملة من الملف المشفّر في syncSnapshot.
+            mirror.edit().remove(MIGRATED).apply()
         }
+    }
+
+    /**
+     * دمج كتابات جلسة السقوط في الملف المشفّر: المرآة هنا أحدث من اللقطة المشفّرة،
+     * فقيمها تنتصر على القيم القديمة (والقوائم JSON تُدمج اتحاداً حسب المعرف id).
+     */
+    private fun mergeFallbackWrites(mirror: SharedPreferences, secure: SharedPreferences) {
+        if (!mirror.getBoolean(FALLBACK_WRITES, false)) return
+        val editor = secure.edit()
+        mirror.all.forEach { (key, value) ->
+            if (key == FALLBACK_WRITES) return@forEach
+            when (value) {
+                is String -> {
+                    val existing = runCatching { secure.getString(key, null) }.getOrNull()
+                    editor.putString(key, if (existing.isNullOrEmpty()) value else mergeJsonLists(existing, value))
+                }
+                is Boolean -> editor.putBoolean(key, value)
+                is Int -> editor.putInt(key, value)
+                is Long -> editor.putLong(key, value)
+                is Float -> editor.putFloat(key, value)
+                is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
+            }
+        }
+        editor.commit()
+        mirror.edit().putBoolean(FALLBACK_WRITES, false).apply()
+    }
+
+    /** استماع حي: كل كتابة في الملف المشفّر تُنعكس فوراً في المرآة (والحذف يُحذف منها). */
+    private fun startMirroring(secure: SharedPreferences, mirror: SharedPreferences) {
+        mirrorListener?.let { secure.unregisterOnSharedPreferenceChangeListener(it) }
+        val listener = OnSharedPreferenceChangeListener { sp, key ->
+            runCatching {
+                val editor = mirror.edit()
+                when (val v = sp.all[key]) {
+                    null -> editor.remove(key)
+                    is String -> editor.putString(key, v)
+                    is Boolean -> editor.putBoolean(key, v)
+                    is Int -> editor.putInt(key, v)
+                    is Long -> editor.putLong(key, v)
+                    is Float -> editor.putFloat(key, v)
+                    is Set<*> -> editor.putStringSet(key, v.filterIsInstance<String>().toSet())
+                }
+                editor.apply()
+            }
+        }
+        secure.registerOnSharedPreferenceChangeListener(listener)
+        mirrorListener = listener
+    }
+
+    /** لقطة كاملة: المرآة تصبح نسخة طبق الأصل من الملف المشفّر (تُمسح ثم تُكتب). */
+    private fun syncSnapshot(secure: SharedPreferences, mirror: SharedPreferences) {
+        val editor = mirror.edit().clear()
+        secure.all.forEach { (key, value) ->
+            when (value) {
+                is String -> editor.putString(key, value)
+                is Boolean -> editor.putBoolean(key, value)
+                is Int -> editor.putInt(key, value)
+                is Long -> editor.putLong(key, value)
+                is Float -> editor.putFloat(key, value)
+                is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
+            }
+        }
+        editor.putBoolean(FALLBACK_WRITES, false)
+        editor.commit()
     }
 
     private fun mergeJsonLists(existing: String, incoming: String): String {

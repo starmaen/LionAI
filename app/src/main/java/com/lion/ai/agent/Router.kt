@@ -423,6 +423,12 @@ object SmartRouter {
     fun available(prefs: SharedPreferences, provider: String): Boolean {
         if (!providerEnabled(prefs, provider)) return false
         if (WebChatRuntime.handles(provider)) return WebChatRuntime.available(prefs, provider)
+        // المنصات المستوردة (imp_*، أي Claude/DeepSeek/Gemini عبر المنصات الفرعية) ليست في
+        // PROVIDERS لكنها مسجّلة في prefs بمفاتيح endpoint_/api_key_ من بطاقة الخادم المحلي،
+        // وLlmClient يوجّهها عبر endpointOverrides — فتُحسب متاحة بوجود العنوان.
+        if (provider.startsWith("imp_")) {
+            return (prefs.getString("endpoint_$provider", "") ?: "").trim().isNotEmpty()
+        }
         val info = PROVIDERS.firstOrNull { it.id == provider } ?: return false
         if (provider == "custom") {
             return (prefs.getString("endpoint_custom", "") ?: "").trim().isNotEmpty()
