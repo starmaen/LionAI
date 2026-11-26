@@ -64,7 +64,7 @@ object SpeechTools {
             return "⚠️ التعرف على الكلام غير متاح على هذا الجهاز (لا توجد خدمة تعرف نظامية)."
         }
         var result: String? = null
-        @Volatile var error: String? = null
+        var error: String? = null
         val latch = CountDownLatch(1)
         val main = Handler(Looper.getMainLooper())
         // SpeechRecognizer يجب أن يُنشأ ويُستخدم على الخيط الرئيسي فقط.
