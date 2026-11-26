@@ -100,25 +100,48 @@ object ChatRepository {
         write(prefs, list)
     }
 
-    fun delete(prefs: SharedPreferences, id: String) {
+    /** يمسح بيانات محادثة واحدة (بلا لمس قائمة الميتا) — يُستدعى من delete وdeleteAll. */
+    private fun purge(prefs: SharedPreferences, id: String) {
         cache.remove(id)
-        ContextStore.remove(prefs, id)
-        ManifestStore.delete(prefs, id)
-        PipelineStore.delete(prefs, id)
-        CheckpointStore.delete(prefs, id)
-        PermissionStore.clear(prefs, id)
-        AgentSessions.clear(id)
+        runCatching { ContextStore.remove(prefs, id) }
+        runCatching { ManifestStore.delete(prefs, id) }
+        runCatching { PipelineStore.delete(prefs, id) }
+        runCatching { CheckpointStore.delete(prefs, id) }
+        runCatching { PermissionStore.clear(prefs, id) }
+        runCatching { AgentSessions.clear(id) }
+        prefs.edit()
+            .remove("chat_$id")
+            .remove("chat_title_$id")
+            .apply()
+    }
+
+    fun delete(prefs: SharedPreferences, id: String) {
+        purge(prefs, id)
         val list = read(prefs).filter { it.id != id }
         val legacyIds = (prefs.getString("chat_ids", "") ?: "")
             .split(",")
             .filter { it.isNotBlank() && it != id }
             .joinToString(",")
-        prefs.edit()
-            .remove("chat_$id")
-            .remove("chat_title_$id")
-            .putString("chat_ids", legacyIds)
-            .apply()
+        prefs.edit().putString("chat_ids", legacyIds).apply()
         write(prefs, list)
+    }
+
+    /**
+     * حذف كل المحادثات دفعة واحدة (مع الأرشيف اختيارياً). تُستدعى من خيط الخلفية.
+     * @return عدد المحادثات المحذوفة.
+     */
+    fun deleteAll(prefs: SharedPreferences, includeArchived: Boolean = true): Int {
+        val all = read(prefs)
+        val doomed = all.filter { includeArchived || !it.archived }
+        doomed.forEach { purge(prefs, it.id) }
+        val doomedIds = doomed.map { it.id }.toSet()
+        val legacy = (prefs.getString("chat_ids", "") ?: "")
+            .split(",")
+            .filter { it.isNotBlank() && it !in doomedIds }
+            .joinToString(",")
+        prefs.edit().putString("chat_ids", legacy).apply()
+        write(prefs, all.filter { it.id !in doomedIds })
+        return doomed.size
     }
 
     fun setMode(prefs: SharedPreferences, id: String, mode: ChatMode): Boolean {

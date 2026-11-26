@@ -45,6 +45,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.clip
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -375,6 +377,7 @@ fun LionApp() {
     var renameTarget by remember { mutableStateOf<ChatMeta?>(null) }
     var renameText by remember { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<ChatMeta?>(null) }
+    var showDeleteAll by remember { mutableStateOf(false) }
     var autoSendTrigger by remember { mutableStateOf(0) }
     var autoRoute by remember { mutableStateOf(prefs.getBoolean("auto_route", true)) }
     var editorInstruction by remember { mutableStateOf<String?>(null) }
@@ -2700,14 +2703,16 @@ fun LionApp() {
             sendMessage()
         }
     }
-    val liveLen = livePartial[currentChat]?.length ?: 0
-    LaunchedEffect(messages.size, loadingChats[currentChat], liveLen / 40) {
+    // derivedStateOf: لا يُعاد تركيب الواجهة كلها مع كل رمز يصل من البث (سبب بطء/عدم استجابة الأزرار أثناء الرد).
+    val liveBucket by remember { derivedStateOf { (livePartial[currentChat]?.length ?: 0) / 40 } }
+    val liveOn by remember { derivedStateOf { (livePartial[currentChat]?.length ?: 0) > 0 } }
+    LaunchedEffect(messages.size, loadingChats[currentChat], liveBucket, liveOn) {
         val loadingNow = loadingChats[currentChat] == true
-        val extra = if (!loadingNow) 0 else if (liveLen > 0) 2 else 1
+        val extra = if (!loadingNow) 0 else if (liveOn) 2 else 1
         val count = messages.size + extra
         if (count > 0) {
             // أثناء البث نتبع النص بلا حركة متراكمة؛ وبعده الحركة الهادئة المعتادة.
-            if (liveLen > 0) listState.scrollToItem(count - 1) else listState.animateScrollToItem(count - 1)
+            if (liveOn) listState.scrollToItem(count - 1) else listState.animateScrollToItem(count - 1)
         }
     }
 
@@ -2783,15 +2788,42 @@ fun LionApp() {
             text = { Text("سيتم حذف «${deleting.title}» نهائياً.", color = Color.White) },
             confirmButton = {
                 TextButton(onClick = {
-                    ChatRepository.delete(prefs, deleting.id)
-                    if (currentChat == deleting.id) startNewChat()
-                    detachChatFromTabs(deleting.id)
-                    refreshChats()
+                    val victim = deleting
                     deleteTarget = null
+                    scope.launch {
+                        withContext(Dispatchers.IO) { runCatching { ChatRepository.delete(prefs, victim.id) } }
+                        if (currentChat == victim.id) startNewChat()
+                        detachChatFromTabs(victim.id)
+                        refreshChats()
+                    }
                 }) { Text("حذف", color = Color(0xFFE94560)) }
             },
             dismissButton = {
                 TextButton(onClick = { deleteTarget = null }) { Text("إلغاء", color = Color.White) }
+            }
+        )
+    }
+
+    if (showDeleteAll) {
+        AlertDialog(
+            onDismissRequest = { showDeleteAll = false },
+            containerColor = Color(0xFF1A1A1A),
+            title = { Text("حذف كل المحادثات", color = Color(0xFFE94560)) },
+            text = { Text("سيتم حذف جميع المحادثات (${chatMetas.size}) نهائياً بما فيها الأرشيف. لا يمكن التراجع.", color = Color.White) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDeleteAll = false
+                    scope.launch {
+                        stopChat()
+                        withContext(Dispatchers.IO) { runCatching { ChatRepository.deleteAll(prefs, true) } }
+                        startNewChat()
+                        refreshChats()
+                        scope.launch { drawerState.close() }
+                    }
+                }) { Text("حذف الكل", color = Color(0xFFE94560)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteAll = false }) { Text("إلغاء", color = Color.White) }
             }
         )
     }
@@ -2865,6 +2897,7 @@ fun LionApp() {
                         refreshChats()
                     },
                     onDelete = { meta -> deleteTarget = meta },
+                    onDeleteAll = { showDeleteAll = true },
                     onShare = { meta -> shareChat(meta) },
                     onHandoff = { meta -> handoffChat(meta) },
                     onContinue = { meta -> continueChat(meta) }
@@ -2880,7 +2913,11 @@ fun LionApp() {
                 TopAppBar(
                     title = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("🦁", fontSize = 28.sp)
+                            androidx.compose.foundation.Image(
+                                painter = androidx.compose.ui.res.painterResource(com.lion.ai.R.drawable.lion_logo),
+                                contentDescription = "Lion AI",
+                                modifier = Modifier.size(34.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+                            )
                             Spacer(Modifier.width(8.dp))
                             Column {
                                 Text("Lion AI", color = Color(0xFFFFB800), fontWeight = FontWeight.Bold)
