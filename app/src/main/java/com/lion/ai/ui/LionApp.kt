@@ -2331,7 +2331,7 @@ fun LionApp() {
         while (true) {
             delay(3000)
             val now = System.currentTimeMillis()
-            val due = Scheduler.list(prefs).filter { it.whenMillis <= now }
+            val due = withContext(Dispatchers.IO) { Scheduler.list(prefs).filter { it.whenMillis <= now } }
             if (due.isNotEmpty()) {
                 due.forEach { item ->
                     if (FiredTracker.mark(item.id, item.whenMillis)) {

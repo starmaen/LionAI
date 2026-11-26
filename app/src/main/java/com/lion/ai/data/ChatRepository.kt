@@ -47,7 +47,9 @@ object ChatRepository {
             return
         }
         cache[id] = messages
-        prefs.edit().putString("chat_$id", ChatStore.encode(messages)).apply()
+        lastPrefs = prefs
+        pendingChats.add(id)
+        schedulePersist()
         val list = read(prefs)
         val index = list.indexOfFirst { it.id == id }
         val old = list.getOrNull(index)
@@ -170,15 +172,61 @@ object ChatRepository {
         return if (line.length > 40) line.take(40).trimEnd() + "…" else line
     }
 
-    private fun read(prefs: SharedPreferences): MutableList<ChatMeta> {
-        if (!prefs.contains(KEY_META)) migrate(prefs)
-        return decode(prefs.getString(KEY_META, "") ?: "").mapTo(mutableListOf()) { meta ->
-            meta.copy(mode = ContextStore.read(prefs, meta.id).id)
+    // ===== حفظ غير حاجب للواجهة =====
+    // السبب: ترميز JSON + تشفير كل المحادثة + قائمة الميتا كان يجري على الخيط الرئيسي عند كل رسالة/رمز بث،
+    // فتتأخر الأزرار. الآن: الذاكرة هي المرجع الفوري، والكتابة المشفّرة مجمّعة في خيط خلفية (400ms).
+    private val persistLock = Any()
+    private val pendingChats = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val persistScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile private var pendingMeta = false
+    @Volatile private var metaCache: List<ChatMeta>? = null
+    @Volatile private var lastPrefs: SharedPreferences? = null
+    private val saver by lazy {
+        java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
+            Thread(r, "lion-chat-saver").apply { isDaemon = true }
         }
     }
 
+    private fun schedulePersist() {
+        if (persistScheduled.compareAndSet(false, true)) {
+            runCatching { saver.schedule({ drain() }, 400, java.util.concurrent.TimeUnit.MILLISECONDS) }
+                .onFailure { persistScheduled.set(false); drain() }
+        }
+    }
+
+    /** يُستدعى عند خروج التطبيق للخلفية كي لا يضيع شيء معلّق. */
+    fun flushPending() = drain()
+
+    private fun drain() { synchronized(persistLock) {
+        persistScheduled.set(false)
+        val p = lastPrefs ?: return@synchronized
+        val ids = pendingChats.toList()
+        ids.forEach { pendingChats.remove(it) }
+        ids.forEach { id ->
+            val msgs = cache[id] ?: return@forEach
+            runCatching { p.edit().putString("chat_$id", ChatStore.encode(msgs)).apply() }
+        }
+        if (pendingMeta) {
+            pendingMeta = false
+            metaCache?.let { runCatching { p.edit().putString(KEY_META, encode(it)).apply() } }
+        }
+    } }
+
+    private fun read(prefs: SharedPreferences): MutableList<ChatMeta> {
+        metaCache?.let { return it.toMutableList() }
+        if (!prefs.contains(KEY_META)) migrate(prefs)
+        val list = decode(prefs.getString(KEY_META, "") ?: "").map { meta ->
+            meta.copy(mode = ContextStore.read(prefs, meta.id).id)
+        }
+        if (metaCache == null) metaCache = list
+        return (metaCache ?: list).toMutableList()
+    }
+
     private fun write(prefs: SharedPreferences, list: List<ChatMeta>) {
-        prefs.edit().putString(KEY_META, encode(list)).apply()
+        metaCache = list.toList()
+        lastPrefs = prefs
+        pendingMeta = true
+        schedulePersist()
     }
 
     private fun migrate(prefs: SharedPreferences) {
