@@ -71,7 +71,7 @@ enum class ToolGroup(val id: String, val label: String, val icon: String) {
 /**
  * مراحل دورة العمل: كل أداة تنتمي إلى وقتها ومكانها (استكشاف ← تعديل ← تحقق ← نشر).
  * تُرتَّب قائمة الأدوات في تعليمات المزود حسب المرحلة الحالية للمهمة،
- * فتراه الأدوات الأقرب لعمله الآن أولاً بدل 242 أداة بلا ترتيب منهجي.
+ * فتراه الأدوات الأقرب لعمله الآن أولاً بدل مئات الأدوات بلا ترتيب منهجي.
  */
 enum class ToolPhase(val label: String) {
     DISCOVERY("الاستكشاف والقراءة"),
@@ -196,7 +196,8 @@ object AiTools {
         // Database
         Def("db_list", ToolGroup.DATABASE, "{}", "قواعد SQLite الموجودة"),
         Def("db_schema", ToolGroup.DATABASE, """{"db":"app"}""", "مخطط الجداول"),
-        Def("db_query", ToolGroup.DATABASE, """{"db":"app","sql":"SELECT * FROM t LIMIT 20"}""", "تنفيذ استعلام SQL"),
+        Def("db_query", ToolGroup.DATABASE, """{"db":"app","sql":"SELECT * FROM t LIMIT 20"}""", "استعلام SQL للقراءة فقط (SELECT/PRAGMA/EXPLAIN/WITH)"),
+        Def("db_execute", ToolGroup.DATABASE, """{"db":"app","sql":"UPDATE t SET n=1 WHERE id=2"}""", "تنفيذ SQL للكتابة (INSERT/UPDATE/DELETE/DDL) — يخضع لبوابات الكتابة", true),
         Def("db_import_json", ToolGroup.DATABASE, """{"db":"app","table":"items","json":"[{\\"name\\":\\"A\\"}]","replace":false}""", "استيراد JSON إلى جدول", true),
         Def("db_export_json", ToolGroup.DATABASE, """{"db":"app","table":"items"}""", "تصدير جدول JSON"),
         Def("db_delete", ToolGroup.DATABASE, """{"db":"old"}""", "حذف قاعدة بيانات", true),
@@ -461,7 +462,7 @@ object AiTools {
     internal val PUBLISH_NAMES = setOf(
         "github_write_file", "github_delete_file", "github_commit_files", "github_push_workspace",
         "github_create_branch", "github_create_pr", "github_merge_pr", "github_delete_branch",
-        "github_delete_branches", "github_dispatch", "github_pull"
+        "github_delete_branches", "github_dispatch"
     )
 
     /** التحقق: فحص الجودة والبناء وقراءة نتيجة CI. */
@@ -472,7 +473,7 @@ object AiTools {
 
     /** الاستكشاف: قراءة الواقع قبل البناء عليه. */
     internal val DISCOVERY_NAMES = setOf(
-        "tools_schema", "tools_groups", "todo_write", "todo_read",
+        "tools_schema", "tools_groups", "todo_write",
         "file_read", "read_file", "file_read_many", "file_tree", "file_list", "list_dir",
         "file_search", "repo_map", "code_analyze_file",
         "github_repo_overview", "github_list_tree", "github_read_file", "github_list_dir",
@@ -911,7 +912,9 @@ object AiTools {
     )
 
     fun isMutation(call: ToolCall): Boolean = byName[call.name]?.write == true ||
-        call.name in setOf("web_download", "db_query", "file_present") ||
+        // LION-DB-SPLIT-1: حُذفت db_query من هنا — أصبحت قراءة خالصة في الموزّع نفسه،
+        // والكتابة عبر db_execute (write=true) فتخضع للبوابات الاعتيادية بلا حالة خاصة.
+        call.name in setOf("web_download", "file_present") ||
         (call.name == "web_api" && call.args.optString("method", "GET").uppercase() !in setOf("GET", "HEAD", "OPTIONS"))
 
     /** ذيل محسوب بالكود لقوائم الملفات: المجموع، التنبيه إلى الاقتطاع، وعدّ دقيق بلاحقة. */
@@ -1078,6 +1081,7 @@ object AiTools {
         "file_apply_patch" to listOf("path", "patch"),
         "db_schema" to listOf("db"),
         "db_query" to listOf("db", "sql"),
+        "db_execute" to listOf("db", "sql"),
         "db_import_json" to listOf("db", "table", "json"),
         "db_export_json" to listOf("db", "table"),
         "db_delete" to listOf("db"),

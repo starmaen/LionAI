@@ -896,8 +896,19 @@
    "db": "app",
    "sql": "SELECT * FROM t LIMIT 20"
   },
-  "description": "تنفيذ استعلام SQL",
+  "description": "استعلام SQL للقراءة فقط (SELECT/PRAGMA/EXPLAIN/WITH)",
   "write": false,
+  "connector": null
+ },
+ {
+  "name": "db_execute",
+  "group": "database",
+  "args": {
+   "db": "app",
+   "sql": "UPDATE t SET n=1 WHERE id=2"
+  },
+  "description": "تنفيذ SQL للكتابة (INSERT/UPDATE/DELETE/DDL) — يخضع لبوابات الكتابة",
+  "write": true,
   "connector": null
  },
  {

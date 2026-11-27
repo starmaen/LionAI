@@ -13,12 +13,23 @@ internal suspend fun AiTools.aiRunData(
             "db_list" -> DatabaseTools.list(ctx.context).joinToString("\n") { "• $it" }.ifBlank { "لا توجد قواعد بيانات." }
             "db_schema" -> DatabaseTools.schema(ctx.context, req(args, "db"))
             "db_query" -> {
+                // LION-DB-SPLIT-1: أداة قراءة خالصة — أي فعل كتابة يُوجّه صراحة إلى db_execute
+                // (التي تخضع لبوابات الكتابة) بدل الاعتماد على حالة خاصة في isMutation.
                 val sql = req(args, "sql")
                 val verb = sql.trim().substringBefore(' ').lowercase()
-                if (!ctx.allowWrite && verb !in setOf("select", "pragma", "explain", "with")) {
-                    throw IllegalArgumentException("الكتابة في قاعدة البيانات معطّلة. فعّل «السماح بالكتابة» أولاً.")
+                if (verb !in setOf("select", "pragma", "explain", "with")) {
+                    throw IllegalArgumentException(
+                        "db_query للقراءة فقط (SELECT/PRAGMA/EXPLAIN/WITH). لتنفيذ الكتابة استخدم أداة db_execute"
+                    )
                 }
                 DatabaseTools.query(ctx.context, req(args, "db"), sql, int(args, "max_rows", 200))
+            }
+            "db_execute" -> {
+                // أداة كتابة (write=true): تخضع تلقائياً لـ«السماح بالكتابة» ومنح الكتابة للمهمة
+                // وبطاقات الخطر قبل وصولها هنا.
+                val sql = req(args, "sql")
+                DatabaseTools.query(ctx.context, req(args, "db"), sql, int(args, "max_rows", 200))
+                    .ifBlank { "✅ نُفّذ الأمر دون صفوف نتيجة (أمر كتابة)." }
             }
             "db_import_json" -> DatabaseTools.importJson(
                 ctx.context, req(args, "db"), req(args, "table"), req(args, "json"), args.optBoolean("replace", false)
