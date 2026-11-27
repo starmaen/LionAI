@@ -91,7 +91,14 @@ object ShellTools {
         Regex("(/etc/|/proc/|/sys/)"),
         Regex("(curl|wget)[^\\n|]*\\|\\s*(sh|bash)"),
         Regex("(^|[;&|]\\s*)(sh|bash)\\s+-[a-z]*c(\\s|$)"),
-        Regex("(^|\\s)chmod\\s+777\\s+/")
+        Regex("(^|\\s)chmod\\s+777\\s+/"),
+        // LION-SHELL-HARDEN-1: فتحات التهرب عبر مفسرات الأوامر — سطر واحد ينفّذ أي شيء
+        // رغم أن الاسم الأول (python/node/…) في القائمة المسموحة.
+        Regex("(^|\\s)python3?\\s+[^\\n]*\\s-c(\\s|$)"),
+        Regex("(^|\\s)(node|perl|ruby)\\s+[^\\n]*\\s(-e|--eval)(\\s|$)"),
+        Regex("(^|\\s)php\\s+[^\\n]*\\s-r(\\s|$)"),
+        Regex("(^|\\s)awk\\s+[^\\n]*system\\s*\\("),
+        Regex("(^|\\s)sqlite3\\s+[^\\n]*\\.(shell|read)\\b")
     )
     private const val MAX_OUTPUT = 18_000
 

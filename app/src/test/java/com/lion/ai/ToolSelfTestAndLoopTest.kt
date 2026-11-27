@@ -222,4 +222,67 @@ class ToolSelfTestAndLoopTest {
         )
         assertTrue(renderCrash.recover)
     }
+
+    @Test
+    fun webPreSubmitRecoveryKeepsSavedChatUrlOnTransientErrors() {
+        // LION-CHAT-KEEP-1: الأخطاء العابرة تستشفي وتعود للمدخل الأساسي عند الحاجة،
+        // لكنها لا تحذف رابط المحادثة المحفوظ أبداً — فقدان الارتباط بسببه كان يجعل
+        // المحادثات «تختفي» من التطبيق رغم بقائها على الموقع.
+
+        // خطأ خادم عابر (503) على صفحة مستعادة: استشفاء مع إبقاء الرابط.
+        val serverError = WebPreSubmitRecovery.decide(
+            trigger = WebPreSubmitRecovery.Trigger.HTTP_ERROR,
+            submitted = false,
+            alreadyRecovered = false,
+            restoredChatUrl = true,
+            httpStatus = 503
+        )
+        assertTrue(serverError.recover)
+        assertFalse(serverError.clearSavedChatUrl)
+        assertTrue(serverError.fallbackToBaseUrl)
+
+        // حد المعدل 429 نفس الحكم.
+        val rateLimited = WebPreSubmitRecovery.decide(
+            trigger = WebPreSubmitRecovery.Trigger.HTTP_ERROR,
+            submitted = false,
+            alreadyRecovered = false,
+            restoredChatUrl = true,
+            httpStatus = 429
+        )
+        assertTrue(rateLimited.recover)
+        assertFalse(rateLimited.clearSavedChatUrl)
+
+        // فشل تحميل الصفحة عابراً: استشفاء دون حذف الرابط.
+        val pageError = WebPreSubmitRecovery.decide(
+            trigger = WebPreSubmitRecovery.Trigger.PAGE_ERROR,
+            submitted = false,
+            alreadyRecovered = false,
+            restoredChatUrl = true
+        )
+        assertTrue(pageError.recover)
+        assertFalse(pageError.clearSavedChatUrl)
+        assertTrue(pageError.fallbackToBaseUrl)
+
+        // مهلة التحميل 30ث: استشفاء دون حذف الرابط.
+        val timeout = WebPreSubmitRecovery.decide(
+            trigger = WebPreSubmitRecovery.Trigger.LOAD_TIMEOUT,
+            submitted = false,
+            alreadyRecovered = false,
+            restoredChatUrl = true
+        )
+        assertTrue(timeout.recover)
+        assertFalse(timeout.clearSavedChatUrl)
+
+        // الفشل الحاسم وحده (404/410) يحذف الرابط المحفوظ — 410 شمل أيضاً.
+        val gone = WebPreSubmitRecovery.decide(
+            trigger = WebPreSubmitRecovery.Trigger.HTTP_ERROR,
+            submitted = false,
+            alreadyRecovered = false,
+            restoredChatUrl = true,
+            httpStatus = 410
+        )
+        assertTrue(gone.recover)
+        assertTrue(gone.clearSavedChatUrl)
+        assertTrue(gone.fallbackToBaseUrl)
+    }
 }

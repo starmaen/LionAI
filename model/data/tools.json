@@ -30,6 +30,7 @@
  "connectors_status",
  "connectors_test",
  "db_delete",
+ "db_execute",
  "db_export_json",
  "db_import_json",
  "db_list",
