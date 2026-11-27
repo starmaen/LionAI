@@ -25,8 +25,8 @@ internal object AcceptanceCriteria {
         return if (out.size >= MIN_ITEMS) out else emptyList()
     }
 
-    /** أقل عدد عمليات ناجحة يُتوقع قبل إعلان الإنجاز: نصف البنود (تساهل مع دمج الأدوات). */
-    fun minExpectedOps(items: List<String>): Int = items.size / 2
+        /** أقل عدد عمليات ناجحة يُتوقع قبل إعلان الإنجاز: ٧٥% من البنود (أقل تساهلاً). */
+    fun minExpectedOps(items: List<String>): Int = items.size * 3 / 4
 
     fun promptLine(items: List<String>): String =
         "[[معيار الإنجاز — ${items.size} بنود من طلب المستخدم]]\n" +
