@@ -61,6 +61,19 @@ class AgentSession(val chatId: String) {
     var lastProvider: String = ""
         private set
 
+    /** LION-AGENT-FIX-1: سبب آخر توقف للحلقة مسجّل تصنيفياً بدل تحليل نثر الرسائل. */
+    @Volatile
+    var stopKind: StopKind? = null
+        private set
+
+    /** LION-AGENT-FIX-3: كم عنصراً قديماً حُذف من نافذة الخطوات عند تجاوز السقف. */
+    @Volatile
+    var evictedCount: Int = 0
+        private set
+
+    /** ملخصات قصيرة لآخر العناصر المحذوفة من النافذة (بترتيب الحذف). */
+    private val evictedSummaries = ArrayDeque<String>()
+
     @Synchronized
     fun beginTurn(userRequest: String) = beginTurnInternal(null, userRequest)
 
@@ -107,6 +120,16 @@ class AgentSession(val chatId: String) {
         lastTask = ""
         lastProvider = ""
         completed = false
+        stopKind = null
+        evictedCount = 0
+        evictedSummaries.clear()
+        updatedAt = System.currentTimeMillis()
+    }
+
+    /** LION-AGENT-FIX-1: يسجّل سبب التوقف تصنيفياً عند كل نقطة إنهاء للحلقة. */
+    @Synchronized
+    fun markStopped(kind: StopKind) {
+        stopKind = kind
         updatedAt = System.currentTimeMillis()
     }
 
@@ -183,6 +206,10 @@ class AgentSession(val chatId: String) {
             .put("failures", JSONArray(failures))
             .put("completed", completed)
             .put("updated_at", updatedAt)
+            // LION-AGENT-FIX-1/3: التصنيف وما حُذف من النافذة يعيشان في checkpoint الاستئناف.
+            .put("stop_kind", stopKind?.name ?: "")
+            .put("evicted_count", evictedCount)
+            .put("evicted", JSONArray(evictedSummaries.toList()))
     }
 
     @Synchronized
@@ -195,6 +222,14 @@ class AgentSession(val chatId: String) {
         pendingQuestion = obj.optString("pending", "").ifBlank { null }
         completed = obj.optBoolean("completed", false)
         updatedAt = obj.optLong("updated_at", System.currentTimeMillis())
+        stopKind = obj.optString("stop_kind", "").takeIf { it.isNotBlank() }
+            ?.let { name -> runCatching { StopKind.valueOf(name) }.getOrNull() }
+        evictedCount = obj.optInt("evicted_count", 0)
+        obj.optJSONArray("evicted")?.let { array ->
+            for (index in 0 until array.length()) {
+                array.optString(index).takeIf { it.isNotBlank() }?.let { evictedSummaries.addLast(it) }
+            }
+        }
         obj.optJSONArray("steps")?.let { array ->
             for (index in 0 until array.length()) {
                 val item = array.optJSONObject(index) ?: continue
@@ -248,16 +283,34 @@ class AgentSession(val chatId: String) {
             files.add(cleanPath)
             fileTools[cleanPath] = tool
         }
-        while (steps.size > 60) steps.removeAt(0)
+        trimSteps()
         updatedAt = System.currentTimeMillis()
         completed = false
     }
+
+    /**
+     * LION-AGENT-FIX-3: سقف نافذة الخطوات (كان الحذف صامتاً): عند التجاوز يحذف الأقدم
+     * ويقيّد ما حُذف في [evictedCount]/[evictedSummaries] كي يعرف الوكيل أن نتائج أقدم
+     * سُقطت من السجل فلا يدّعي معرفتها.
+     */
+    private fun trimSteps() {
+        while (steps.size > MAX_STEPS_WINDOW) {
+            val dropped = steps.removeAt(0)
+            evictedCount++
+            evictedSummaries.addLast((dropped.tool + ": " + dropped.summary).take(120))
+            while (evictedSummaries.size > EVICTED_SUMMARY_CAP) evictedSummaries.removeFirst()
+        }
+    }
+
+    /** آخر ملخصات المحذوف من النافذة (سطر واحد، للاختبارات وسياق الاستئناف). */
+    @Synchronized
+    fun evictedSummary(): String = evictedSummaries.joinToString(" | ")
 
     @Synchronized
     fun recordNote(text: String) {
         if (text.isBlank()) return
         steps.add(AgentStep("note", true, text.replace(Regex("\\s+"), " ").trim().take(300)))
-        while (steps.size > 60) steps.removeAt(0)
+        trimSteps()
         updatedAt = System.currentTimeMillis()
     }
 
@@ -278,7 +331,7 @@ class AgentSession(val chatId: String) {
                     (if (provider.isNotBlank()) " (داخل نفس الحلقة · $provider)" else " (داخل نفس الحلقة)")
             )
         )
-        while (steps.size > 60) steps.removeAt(0)
+        trimSteps()
         updatedAt = System.currentTimeMillis()
         return true
     }
@@ -338,6 +391,13 @@ class AgentSession(val chatId: String) {
         }
         if (failures.isNotEmpty()) {
             builder.append("محاولات فاشلة: ").append(failures.joinToString(" | ")).append('\n')
+        }
+        // LION-AGENT-FIX-3: إفصاح مضغوط عما سقط من نافذة السجل، فيعرف الوكيل ما لا يعرفه.
+        if (evictedCount > 0) {
+            builder.append("⚠️ حُذف ").append(evictedCount)
+                .append(" عنصر قديم من سجل الجلسة عند تجاوز السقف (آخر ما حُذف: ")
+                .append(evictedSummaries.takeLast(3).joinToString(" | ").ifBlank { "—" })
+                .append(")؛ لا تفترض نتائج لم تعد في السجل وأعد القراءة عند الحاجة.\n")
         }
         if (files.isNotEmpty()) {
             builder.append("ملفات/مسارات تغيّرت بنجاح (مع الأداة التي لمستها): ")
@@ -433,6 +493,12 @@ class AgentSession(val chatId: String) {
     companion object {
         /** خطوات إدارية/سردية ليست عملاً منفذاً على المشروع. */
         private val NON_WORK_TOOLS = setOf("user", "note", "provider")
+
+        /** سقف نافذة الخطوات في الجلسة (كان 60 ثابتاً في حلقات الحذف). */
+        private const val MAX_STEPS_WINDOW = 60
+
+        /** أقصى عدد ملخصات محذوف محفوظة (سطراً واحداً لكل عنصر). */
+        private const val EVICTED_SUMMARY_CAP = 8
 
         fun fromJson(obj: JSONObject): AgentSession {
             val chatId = obj.optString("chat_id", "").ifBlank { "checkpoint" }

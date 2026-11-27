@@ -51,7 +51,9 @@ object ToolAgent {
         /** المزود كرّر وعداً بلا تنفيذ: يُعامل كفشل مزود ليتابع بديل من السياق نفسه. */
         val stalled: Boolean = false,
         /** توقف سببه عدم التزام المزود بالبروتوكول لا عطله: في الوضع اليدوي لا يُبدَّل المزود بسببه. */
-        val protocolStall: Boolean = false
+        val protocolStall: Boolean = false,
+        /** LION-AGENT-FIX-1: تصنيف صريح لسبب التوقف؛ يقرأه المتصل/الاختبارات بدل تحليل نثر الرسالة. */
+        val stopKind: StopKind = StopKind.ERROR
     ) {
         val usedTools: Boolean get() = tools.isNotEmpty()
     }
@@ -840,7 +842,7 @@ object ToolAgent {
             return Turn.Done(finish(
                 reply.trim() + "\n\n⚠️ لم أعتبر المهمة مكتملة: آخر خطوة فشلت بسبب الشبكة (" + lastFailure.take(120) +
                     "). حُفظت الجلسة؛ أرسل «تابع» عند عودة الاتصال.",
-                false, "انقطاع الشبكة"
+                false, "انقطاع الشبكة", StopKind.FAILURE_STALL
             ))
         }
 
@@ -961,15 +963,23 @@ object ToolAgent {
             publish("▶️ وصل ردّك — أتابع من النقطة نفسها")
             return answer
         }
-        private fun finish(text: String, complete: Boolean, why: String = ""): Result {
+        private fun finish(
+            text: String,
+            complete: Boolean,
+            why: String = "",
+            /** LION-AGENT-FIX-1: تصنيف سبب التوقف عند نقطة الإنهاء نفسها (افتراضي: بوابة الاكتمال للنجاح، وغير مصنّف لغيره). */
+            kind: StopKind = if (complete) StopKind.COMPLETION_GUARD else StopKind.ERROR
+        ): Result {
             val cards = if (presented.isEmpty()) "" else "\n\n" + presented.joinToString("\n") { FileDelivery.marker(it) }
             val shown = if (!complete && lastSubstantive.isNotBlank() && !text.contains(lastSubstantive.take(60)))
                 text + "\n\n**آخر ما وصل من المزود:**\n" + lastSubstantive.take(3_500) else text
             memory.checkpoint(historyBuffer, if (complete) "" else current)
             if (complete) TaskRequestStore.clear(prefs, session?.chatId.orEmpty())
             if (complete) memory.checkpoint(historyBuffer + ChatTurn("user",current) + ChatTurn("assistant",shown), "")
-            session?.let { CheckpointStore.save(prefs, it) }
-            return Result(if (used.isEmpty()) shown else shown + statusReport(complete, why) + cards, used, complete, memory.responded)
+            session?.markStopped(kind)
+            // LION-AGENT-FIX-2: كل خروج للحلقة يمر من هنا؛ حفظ متزامن أخير لأحدث حالة بعد أي حفظ مجمّع معلّق.
+            session?.let { CheckpointSaver.flush(prefs, it) }
+            return Result(if (used.isEmpty()) shown else shown + statusReport(complete, why) + cards, used, complete, memory.responded, stopKind = kind)
         }
         private var cycle = 0
         private var stepBudgetNow = maxSteps
@@ -1036,7 +1046,7 @@ object ToolAgent {
             CheckpointStore.save(prefs, session)
             return Turn.Done(finish(
                 "توقفت فوراً بناءً على طلبك ولم أنفّذ أي خطوة إضافية. حُفظ ما أُنجز سابقاً. أستمع لملاحظتك الآن، ثم أتابع من النقطة نفسها إن رغبت.",
-                false, "قاطع المستخدم"
+                false, "قاطع المستخدم", StopKind.ABORT
             ))
         }
         // ما تعيده صفحات الويب قد يُعدَّل في العرض (أسوار كود/اقتباسات منحنية): نُرجعه لصيغة المحلّل.
@@ -1083,7 +1093,7 @@ object ToolAgent {
             return Turn.Done(finish(
                 reply.trim().removePrefix("⚠️").trim() +
                     "\n\nحُفظ ما أُنجز. يتابع مزود بديل من النقطة نفسها، أو أرسل أي رد لأتابع.",
-                false, "تعذّر المزود الحالي"
+                false, "تعذّر المزود الحالي", StopKind.QUOTA
             ).copy(stalled = true))
         }
         transientRetries = 0
@@ -1097,7 +1107,9 @@ object ToolAgent {
         session?.let {
             ProviderStick.set(prefs, it.chatId, provider, model)
             memory.checkpoint(historyBuffer, current)
-            CheckpointStore.save(prefs, it)
+            // LION-AGENT-FIX-2: المسار الساخن لكل خطوة — حفظ مجمّع غير متزامن بدل حفظ متزامن،
+            // والحالة النهائية تُضمن بـ flush في finish() عند كل خروج للحلقة.
+            CheckpointSaver.schedule(prefs, it)
         }
         // حماية من الحلقة: طلب إذن الكتابة بعد منحه لا يحتاج سؤال المستخدم مرة أخرى.
         if (memory.writeGranted && permissionNudges < 3 && isPermissionAsk(reply) && budget.allow("permission", 3)) {
@@ -1135,11 +1147,14 @@ object ToolAgent {
             memory.checkpoint(historyBuffer + ChatTurn("user", current) + ChatTurn("assistant", reply), current)
             session?.let { CheckpointStore.save(prefs, it) }
             onProgress?.invoke("💬 بانتظار ردك")
+            // LION-AGENT-FIX-1: انتظار قرار المستخدم يُسجَّل ABORT على النتيجة والجلسة.
+            session?.markStopped(StopKind.ABORT)
             return Turn.Done(Result(
                 askWithReport(explicitAsk),
                 used,
                 complete = false,
-                responded = memory.responded
+                responded = memory.responded,
+                stopKind = StopKind.ABORT
             ))
         }
 
@@ -1192,7 +1207,7 @@ object ToolAgent {
             session?.let { CheckpointStore.save(prefs, it) }
             return Turn.Done(finish(
                 "⚠️ هذا المزود لا يلتزم ببروتوكول الأدوات. حُفظ السياق والتقدم، ويتابع مزود بديل من النقطة نفسها.",
-                false, "المزود لا يستعمل الأدوات"
+                false, "المزود لا يستعمل الأدوات", StopKind.FAILURE_STALL
             ).copy(stalled = true, protocolStall = true))
         }
         if (calls.isEmpty() && forceExecution && !answerOnly && isIntentOnly(reply)) {
@@ -1212,7 +1227,7 @@ object ToolAgent {
             session?.let { CheckpointStore.save(prefs, it) }
             return Turn.Done(finish(
                 "⚠️ المزود الحالي كرّر الوعد بالعمل دون تنفيذ فعلي. حُفظ السياق والتقدم، ويتابع مزود بديل من النقطة نفسها.",
-                false, "المزود لا ينفّذ"
+                false, "المزود لا ينفّذ", StopKind.FAILURE_STALL
             ).copy(stalled = true, protocolStall = true))
         }
         // الرد صالح: يمر إلى معالجة الأدوات أو مسار الختام.
@@ -1267,7 +1282,9 @@ object ToolAgent {
                 memory.checkpoint(historyBuffer + ChatTurn("user", current) + ChatTurn("assistant", reply), current)
                 session?.let { CheckpointStore.save(prefs, it) }
                 onProgress?.invoke("💬 بانتظار قرارك بشأن الإذن")
-                return Turn.Done(Result(askWithReport(question), used, complete = false, responded = memory.responded))
+                // LION-AGENT-FIX-1: انتظار قرار المستخدم يُسجَّل ABORT على النتيجة والجلسة.
+                session?.markStopped(StopKind.ABORT)
+                return Turn.Done(Result(askWithReport(question), used, complete = false, responded = memory.responded, stopKind = StopKind.ABORT))
             }
             val inTime = System.currentTimeMillis() + 45_000L < deadline
             // مهمة تنفيذية بلا أي أداة = غالباً النموذج اكتفى بالكلام: دفعة واحدة ثم يُحكم بالنتيجة (الميزانية المشتركة).
@@ -1277,7 +1294,9 @@ object ToolAgent {
                     session?.askQuestion(trimmed)
                     memory.checkpoint(historyBuffer + ChatTurn("user", current) + ChatTurn("assistant", reply), current)
                     session?.let { CheckpointStore.save(prefs, it) }
-                    return Turn.Done(Result(askWithReport(trimmed), used, complete = false, responded = memory.responded))
+                    // LION-AGENT-FIX-1: انتظار قرار المستخدم يُسجَّل ABORT على النتيجة والجلسة.
+                    session?.markStopped(StopKind.ABORT)
+                    return Turn.Done(Result(askWithReport(trimmed), used, complete = false, responded = memory.responded, stopKind = StopKind.ABORT))
                 }
                 if (budget.allow("start", 2)) {
                     nudges++
@@ -1292,7 +1311,7 @@ object ToolAgent {
                 }
             }
             if (AnswerGuard.claimsCompletedAction(reply) && okMutations == 0 && !memory.hasConfirmedMutation()) {
-                return Turn.Done(finish("رفضت إعلان تعديل أو رفع بلا نتيجة أداة تؤكده. لم أعتبر المهمة مكتملة.", false, "لا دليل على تنفيذ التعديل"))
+                return Turn.Done(finish("رفضت إعلان تعديل أو رفع بلا نتيجة أداة تؤكده. لم أعتبر المهمة مكتملة.", false, "لا دليل على تنفيذ التعديل", StopKind.COMPLETION_GUARD))
             }
 
             // ===== بوابة الإنهاء الموحّدة: اجمع كل البنود المتبقية =====
@@ -1393,7 +1412,8 @@ object ToolAgent {
                     else -> endNudges++
                 }
                 session?.recordNote("بوابة الإنهاء الموحّدة: ${unmet.size} بنود في رسالة واحدة (" + unmet.joinToString("،") { it.kind } + ")")
-                session?.let { CheckpointStore.save(prefs, it) }
+                // LION-AGENT-FIX-2: حفظ مجمّع في المسار الساخن.
+                session?.let { CheckpointSaver.schedule(prefs, it) }
                 publish("🔎 ${unmet.size} بنود قبل الإنهاء — أطلبها من $label دفعة واحدة")
                 historyBuffer.add(ChatTurn("user", current))
                 historyBuffer.add(ChatTurn("assistant", reply))
@@ -1410,7 +1430,7 @@ object ToolAgent {
                 val head = reply.trim().takeIf { it.isNotBlank() && !it.contains("استدعاء أدوات") }.orEmpty()
                 return Turn.Done(finish(
                     (if (head.isNotBlank()) head + "\n\n" else "") + FinishReport.stopText(hard),
-                    false, hard.first().summary.take(80)
+                    false, hard.first().summary.take(80), StopKind.COMPLETION_GUARD
                 ).copy(stalled = hard.any { it.stalls }, protocolStall = hard.any { it.protocol }))
             }
 
@@ -1424,7 +1444,7 @@ object ToolAgent {
             if (contract != null && !contract.allDone) {
                 session?.recordNote("عقد الإنهاء: ${contract.open.size} بنود لم تُنجز")
                 session?.let { CheckpointStore.save(prefs, it) }
-                return Turn.Done(finish(answer, false, "بنود لم تُنجز في عقد الإنهاء"))
+                return Turn.Done(finish(answer, false, "بنود لم تُنجز في عقد الإنهاء", StopKind.COMPLETION_GUARD))
             }
             val verdict = CompletionGuard.verdict(
                 mutationIntent = mutationIntent,
@@ -1438,7 +1458,7 @@ object ToolAgent {
             if (!verdict.complete) {
                 session?.recordNote("رُفض إعلان الاكتمال: " + verdict.why)
                 session?.let { CheckpointStore.save(prefs, it) }
-                return Turn.Done(finish(answer + "\n\n⚠️ لم أعتبر المهمة مكتملة: " + verdict.why + ". حُفظ السياق ويُتابع من النقطة نفسها.", false, verdict.why))
+                return Turn.Done(finish(answer + "\n\n⚠️ لم أعتبر المهمة مكتملة: " + verdict.why + ". حُفظ السياق ويُتابع من النقطة نفسها.", false, verdict.why, StopKind.COMPLETION_GUARD))
             }
             if (used.isNotEmpty()) session?.recordNote("اكتملت المهمة: " + answer.take(240))
             if (used.isNotEmpty()) {
@@ -1489,7 +1509,7 @@ object ToolAgent {
             session?.recordNote("توقفت الأدوات لتكرار نفس الاستدعاء دون تقدّم")
             return Turn.Done(finish(
                 "المزود علق في تكرار نفس الاستدعاء. حُفظ ما أُنجز ويتابع مزود بديل من النقطة نفسها.",
-                false, "تكرار نفس الاستدعاء دون تقدّم"
+                false, "تكرار نفس الاستدعاء دون تقدّم", StopKind.FAILURE_STALL
             ).copy(stalled = true))
         }
 
@@ -1511,7 +1531,9 @@ object ToolAgent {
                 memory.checkpoint(historyBuffer + ChatTurn("user", current) + ChatTurn("assistant", reply), current)
                 session?.let { CheckpointStore.save(prefs, it) }
                 onProgress?.invoke("💬 بانتظار إذنك: $what")
-                return Turn.Done(Result(askWithReport(question), used, complete = false, responded = memory.responded))
+                // LION-AGENT-FIX-1: انتظار قرار المستخدم يُسجَّل ABORT على النتيجة والجلسة.
+                session?.markStopped(StopKind.ABORT)
+                return Turn.Done(Result(askWithReport(question), used, complete = false, responded = memory.responded, stopKind = StopKind.ABORT))
             }
         }
         // مفصل خطر (حذف/استبدال/دفع مدمّر/صدفة مدمّرة/مسار توقيع): ينفَّذ دون سؤال فقط إن سمّاه المستخدم في طلبه،
@@ -1537,7 +1559,9 @@ object ToolAgent {
                 memory.checkpoint(historyBuffer + ChatTurn("user", current) + ChatTurn("assistant", reply), current)
                 session?.let { CheckpointStore.save(prefs, it) }
                 onProgress?.invoke("💬 بانتظار موافقتك على: ${risky.label}")
-                return Turn.Done(Result(askWithReport(question), used, complete = false, responded = memory.responded))
+                // LION-AGENT-FIX-1: انتظار قرار المستخدم يُسجَّل ABORT على النتيجة والجلسة.
+                session?.markStopped(StopKind.ABORT)
+                return Turn.Done(Result(askWithReport(question), used, complete = false, responded = memory.responded, stopKind = StopKind.ABORT))
             }
         }
         // Access requests use the decision card, never an implicit grant.
@@ -1552,7 +1576,9 @@ object ToolAgent {
             memory.checkpoint(historyBuffer, current)
             session?.let { CheckpointStore.save(prefs, it) }
             onProgress?.invoke("💬 بانتظار إعداد الوصول: $resource")
-            return Turn.Done(Result(askWithReport(question), used, complete = false, responded = memory.responded))
+            // LION-AGENT-FIX-1: انتظار قرار المستخدم يُسجَّل ABORT على النتيجة والجلسة.
+            session?.markStopped(StopKind.ABORT)
+            return Turn.Done(Result(askWithReport(question), used, complete = false, responded = memory.responded, stopKind = StopKind.ABORT))
         }
         // قراءات مستقلة متعددة في الدفعة نفسها تُنفَّذ بالتوازي؛ التسجيل والحوكمة تبقى تسلسلية كما هي.
         val prefetched = java.util.IdentityHashMap<ToolCall, ToolResult>()
@@ -1574,7 +1600,8 @@ object ToolAgent {
                 "⏸ لم تُنفَّذ ${call.name}: أوقفها المستخدم"
             } else processCall(call, prefetched)
         }
-        session?.let { CheckpointStore.save(prefs, it) }
+        // LION-AGENT-FIX-2: حفظ مجمّع في المسار الساخن (بعد كل دفعة أدوات).
+        session?.let { CheckpointSaver.schedule(prefs, it) }
         // تقدّم المرحلة: آخر أداة عملية في الدفعة تنقل مرحلة المهمة، فتُرتَّب الأدوات في التعليمات القادمة حسبها.
         for (c in calls) {
             val p = AiTools.phaseOf(c.name)
@@ -1589,7 +1616,7 @@ object ToolAgent {
                 "توقفت لأن الأداة «$tool» فشلت 4 مرات بنفس السبب ولم تنفع إعادة المحاولة.\n" +
                     "السبب الظاهر: $why\n" +
                     "ما أُنجز حتى الآن محفوظ في سجل الخطوات. للمتابعة: غيّر المزود/النموذج، أو أعطني توجيهاً مختلفاً (مثلاً مسار الملف الصحيح أو النص الحالي حرفياً).",
-                false, "فشل متكرر بنفس السبب: $tool"
+                false, "فشل متكرر بنفس السبب: $tool", StopKind.FAILURE_STALL
             ))
         }
         if (protocolStopTool.isNotBlank()) {
@@ -1599,7 +1626,7 @@ object ToolAgent {
             session?.let { CheckpointStore.save(prefs, it) }
             return Turn.Done(finish(
                 "المزود الحالي يرسل استدعاء «$t» بلا معاملات (3 مرات). حُفظ ما أُنجز ويتابع مزود بديل من النقطة نفسها.",
-                false, "معاملات أداة مفقودة من المزود"
+                false, "معاملات أداة مفقودة من المزود", StopKind.FAILURE_STALL
             ).copy(stalled = true, protocolStall = true))
         }
         if (loopResultStop.isNotBlank()) {
@@ -1607,7 +1634,7 @@ object ToolAgent {
             return Turn.Done(finish(
                 "توقفت لأن الأداة «$loopResultStop» أعادت النتيجة نفسها بالمدخلات نفسها 4 مرات دون تقدّم.\n" +
                     "ما أُنجز محفوظ في سجل الخطوات. للمتابعة: غيّر المزود/النموذج أو أعطني توجيهاً مختلفاً.",
-                false, "تكرار نتيجة متطابقة: $loopResultStop"
+                false, "تكرار نتيجة متطابقة: $loopResultStop", StopKind.FAILURE_STALL
             ))
         }
         if (failHint.isNotBlank()) { extra.append("\n\n").append(failHint); failHint = "" }
@@ -1640,7 +1667,8 @@ object ToolAgent {
             (if (lookupScope && okCount > 0) "\n\n" + ScopeGuard.FINISH_NOW
             else "\n\nأكمل المهمة الآن: استخدم أداة أخرى إن لزم، أو قدّم الإجابة النهائية بالعربية." + ScopeGuard.progressNote(okCount + failCount) + phases.directive().let { if (it.isBlank()) "" else "\n" + it })
         memory.checkpoint(historyBuffer, current)
-        session?.let { CheckpointStore.save(prefs, it) }
+        // LION-AGENT-FIX-2: حفظ مجمّع في المسار الساخن (نهاية كل دفعة).
+        session?.let { CheckpointSaver.schedule(prefs, it) }
         // تقدّم فعلي (أدوات نجحت) ⇒ نمدّد السقف بدل التوقف في منتصف سلسلة طويلة.
         if (autoExtend && stepBudgetNow < AGENT_HARD_MAX_STEPS && okCount > lastExtensionOk) {
             val extraSteps = maxSteps.coerceAtLeast(MAX_STEPS_TOOLS)
@@ -1754,6 +1782,8 @@ object ToolAgent {
                     val beganMutation = memory.beginMutation(fingerprint)
                     memory.checkpoint(historyBuffer, current)
                     val sess = session
+                    // LION-AGENT-FIX-2: حفظ أمان قبل التعديل يبقى متزامناً عمداً (لا يُجمَّع):
+                    // تنفيذ العملية مُشروط بنجاحه (saved)، فالتبديل بحفظ غير متزامن يكسر ضمانة نقطة الاستئناف.
                     val saved = beganMutation && sess != null && runCatching {
                         prefs.edit().putString("ckpt_" + sess.chatId, sess.toJson().toString()).commit()
                     }.getOrDefault(false)
@@ -1782,7 +1812,8 @@ object ToolAgent {
                     if (cacheable && it.ok) memory.recordRead(fingerprint, it.output, path)
                 }
             }
-            session?.let { CheckpointStore.save(prefs, it) }
+            // LION-AGENT-FIX-2: حفظ مجمّع في المسار الساخن (بعد كل نتيجة أداة).
+            session?.let { CheckpointSaver.schedule(prefs, it) }
             return accountResult(call, result, path, target, desc, mutating)
         }
         /** محاسبة نتيجة الأداة: سجل العمل الحي، العدّادات، تعلّم الفشل، وحقن المخرج في السياق. */
@@ -1905,7 +1936,8 @@ object ToolAgent {
             injectResult(call.name, shown)
             memory.checkpoint(historyBuffer, "تابع المهمة من نتائج الأدوات المحفوظة؛ لا تكرر العمليات المنجزة.\n" + userRequest)
             session?.recordTool(call.name, result.ok, result.output, if (call.name == "github_clone") cloneTargetPath(call) else path)
-            session?.let { CheckpointStore.save(prefs, it) }
+            // LION-AGENT-FIX-2: حفظ مجمّع في المسار الساخن (بعد تسجيل كل نتيجة).
+            session?.let { CheckpointSaver.schedule(prefs, it) }
             return "${if (result.ok) "✅" else "❌"} ${call.name}\n$shown"
         }
         /** حلقة الوكيل الرئيسية: كل خطوة تعيد بناء التعليمات حسب مرحلة المهمة، ثم مسار الأدوات أو مسار الختام. */
@@ -1941,7 +1973,7 @@ object ToolAgent {
                 CheckpointStore.save(prefs, session)
                 return finish(
                     "توقفت عند نقطة آمنة وحُفظ ما أنجزته. أستمع لملاحظتك الآن، ثم أتابع من النقطة نفسها.",
-                    false, "قاطع المستخدم"
+                    false, "قاطع المستخدم", StopKind.ABORT
                 )
             }
             val now = System.currentTimeMillis()
@@ -1954,7 +1986,8 @@ object ToolAgent {
                     "انتهى وقت التنفيذ قبل اكتمال المهمة. حُفظ ما أُنجز ويمكن المتابعة من النقطة نفسها."
                 }
                 session?.recordNote(reason)
-                return finish(text, false, reason)
+                // LION-AGENT-FIX-1: نفاد الوقت سقف مورد للجلسة يُصنّف مع سقف الخطوات/الدورات.
+                return finish(text, false, reason, StopKind.MAX_STEPS)
             }
             compressHistory()
             publish("$label يخطط للخطوة ${step + 1}")
@@ -2014,15 +2047,17 @@ object ToolAgent {
 
         val stop = loopStop ?: StopDecision(
             summary = "توقف العمل مؤقتاً بعد مرحلة طويلة حتى لا تُفقد النتائج. أرسل أي رد لأواصل من النقطة نفسها.",
-            reason = "بلوغ الحد الأقصى لدورات المتابعة ($cycleCap دورات)"
+            reason = "بلوغ الحد الأقصى لدورات المتابعة ($cycleCap دورات)",
+            kind = StopKind.MAX_STEPS
         )
         session?.recordNote(stop.reason)
-        return finish(stop.summary, false, stop.reason)
+        return finish(stop.summary, false, stop.reason, stop.kind)
         }
     }
 
 
-    internal data class StopDecision(val summary: String, val reason: String)
+    /** LION-AGENT-FIX-1: قرار التوقف يحمل التصنيف الصريح إلى جانب النص. */
+    internal data class StopDecision(val summary: String, val reason: String, val kind: StopKind)
 
     /** يصنّف سبب توقف حلقة الوكيل بدقة عند نهاية كل دورة بدلاً من رسالة مبهمة موحّدة. */
     internal fun classifyLoopStop(
@@ -2037,23 +2072,28 @@ object ToolAgent {
     ): StopDecision? = when {
         now >= hardDeadline - 45_000L -> StopDecision(
             summary = "وصلت المهمة إلى السقف الزمني الأقصى للجلسة (3 ساعات) وحُفظ كل ما أُنجز بأمان. أرسل أي رد للمتابعة من النقطة نفسها.",
-            reason = "بلوغ السقف الزمني الأقصى للجلسة (3 ساعات)"
+            reason = "بلوغ السقف الزمني الأقصى للجلسة (3 ساعات)",
+            kind = StopKind.MAX_STEPS
         )
         now + 45_000L > deadline -> StopDecision(
             summary = "انتهت المهلة الزمنية المتاحة لهذه الجولة قبل اكتمال بقية الخطوات، وحُفظ ما أُنجز. أرسل أي رد للمتابعة من النقطة نفسها.",
-            reason = "انتهاء المهلة الزمنية للجولة"
+            reason = "انتهاء المهلة الزمنية للجولة",
+            kind = StopKind.MAX_STEPS
         )
         !autoExtend -> StopDecision(
             summary = "وصلت المهمة إلى سقف الخطوات المحدد في الإعدادات ($stepBudget خطوة، والتمديد التلقائي معطّل). حُفظ ما أُنجز؛ فعّل «التمديد التلقائي للخطوات» أو أرسل أي رد للمتابعة.",
-            reason = "بلوغ سقف الخطوات اليدوي ($stepBudget خطوة)"
+            reason = "بلوغ سقف الخطوات اليدوي ($stepBudget خطوة)",
+            kind = StopKind.MAX_STEPS
         )
         cycleProgressOk <= 0 -> StopDecision(
             summary = "توقفت المهمة لأن الدورة الأخيرة استنفدت خطواتها دون نجاح أي أداة جديدة. راجع الأخطاء المسجّلة أعلاه أو بدّل المزود، ثم أرسل رداً للمتابعة.",
-            reason = "استنفاد الدورة دون تقدّم ناجح"
+            reason = "استنفاد الدورة دون تقدّم ناجح",
+            kind = StopKind.FAILURE_STALL
         )
         cycle >= maxCycles -> StopDecision(
             summary = "وصلت المهمة إلى الحد الأقصى لدورات المتابعة التلقائية ($maxCycles دورات) وحُفظت جميع النتائج. أرسل أي رد لأواصل من النقطة نفسها.",
-            reason = "بلوغ الحد الأقصى لدورات المتابعة ($maxCycles دورات)"
+            reason = "بلوغ الحد الأقصى لدورات المتابعة ($maxCycles دورات)",
+            kind = StopKind.MAX_STEPS
         )
         else -> null
     }

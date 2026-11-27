@@ -18,7 +18,12 @@ data class ToolCall(val name: String, val args: JSONObject, val raw: String = ""
  */
 object ToolCallCodec {
     private val MARKER = Regex("\\[\\[TOOL\\]\\](.*?)\\[\\[/TOOL\\]\\]", RegexOption.DOT_MATCHES_ALL)
-    private val TOOL_TAG = Regex("<tool_call>(.*?)</tool_call>", RegexOption.DOT_MATCHES_ALL)
+    // LION-TOOL-FIX-1: مراجعة TOOL_TAG — الفحص البايتي للملف بيّن أن النمط سليم أصلاً
+    // (`<tool_call>(.*?)</tool_call>` مع DOT_MATCHES_ALL) وأن قراءةً سابقة له ظنّته نمطاً فارغاً
+    // لأن أدوات العرض تلتهم وسوم HTML الشبيهة بـوسم الأداة. التعديل الوحيد المطبَّق: تقويم
+    // علامات الاقتباس المنحنية في جسم كتلة <tool_call> (كما يفعل جسر الويب) كي لا تُسقَط
+    // نداءات صحيحة وصلت باقتباس منحني. بقية المسارات (MARKER/FENCE/الصيغ المعطوبة) لم تُمسّ.
+    private val TOOL_TAG = Regex("<tool_call[^>]*>\\s*(.*?)\\s*</tool_call\\s*>", RegexOption.DOT_MATCHES_ALL)
     private val FENCE = Regex("```(?:tool|json|ai-tool)?\\s*(\\{.*?\\})\\s*```", RegexOption.DOT_MATCHES_ALL)
 
     // صيغة DSML (DeepSeek وأشباهه): <｜DSML｜invoke name="x"><｜DSML｜parameter name="args">{json}</｜DSML｜parameter>
@@ -31,6 +36,12 @@ object ToolCallCodec {
         "<[^<>a-zA-Z/]*DSML[^<>a-zA-Z]*parameter\\s+[^>]*?name\\s*=\\s*[\"']([^\"']+)[\"'][^>]*>(.*?)</[^<>a-zA-Z]*DSML[^<>a-zA-Z]*parameter\\s*>",
         RegexOption.DOT_MATCHES_ALL
     )
+    /** LION-TOOL-FIX-1: تقويم علامات الاقتباس المنحنية التي تنتجها واجهات الويب (نفس قواعد WebToolBridge.straightenQuotes). */
+    private fun straightenQuotes(s: String): String = s
+        .replace('“', '"').replace('”', '"').replace('„', '"').replace('‟', '"')
+        .replace('«', '"').replace('»', '"')
+        .trim()
+
     /** مفاتيح نصية حرة يجب ألا تُحوَّل إلى JSONObject/JSONArray حتى لو احتوت JSON خاماً بداخلها. */
     private val RAW_TEXT_KEYS = setOf(
         "content", "text", "old", "new", "old_text", "new_text", "code", "patch",
@@ -137,7 +148,7 @@ object ToolCallCodec {
         parseDsml(text, known).takeIf { it.isNotEmpty() }?.let { return it }
         val blocks = mutableListOf<String>()
         MARKER.findAll(text).forEach { blocks.add(it.groupValues[1]) }
-        TOOL_TAG.findAll(text).forEach { blocks.add(it.groupValues[1]) }
+        TOOL_TAG.findAll(text).forEach { blocks.add(straightenQuotes(it.groupValues[1])) } // LION-TOOL-FIX-1
         FENCE.findAll(text).forEach { blocks.add(it.groupValues[1]) }
         // صيغ معطوبة: إغلاق بـ [[TOOL]] بدل [[/TOOL]]، أو بلا إغلاق.
         if (blocks.isEmpty()) {

@@ -60,6 +60,8 @@ internal class AndroidWebSessionHost(
     private var destroyed = false
     private var chooserCallback: ValueCallback<Array<Uri>>? = null
     private val chooserKey = "lion_web_files_" + System.identityHashCode(this)
+    /** LION-LEARN-PERSIST: مفتاح تخزين النطاقات المتعلَّمة، بنفس prefs التي تحفظ روابط المحادثات web_chat_url_*. */
+    private val learnedHostsKey = "web_learned_hosts"
     private val chooserLauncher: ActivityResultLauncher<Intent>? = runCatching {
         activity.activityResultRegistry.register(chooserKey, ActivityResultContracts.StartActivityForResult()) { res ->
             val cb = chooserCallback
@@ -156,6 +158,41 @@ internal class AndroidWebSessionHost(
     init {
         WebSessionStatus.hostAlive = true
         runCatching { activity.window.decorView.viewTreeObserver.addOnGlobalLayoutListener(imeGuard) }
+        wireLearnedHostsPersistence()
+    }
+
+    /**
+     * LION-LEARN-PERSIST: ربط تخزين النطاقات المتعلَّمة (تحويلات صفحات المستخدم www ← chat وأمثالها)
+     * بنفس SharedPreferences المستخدمة لروابط المحادثات، كي لا تُنسى بعد إعادة تشغيل التطبيق
+     * (كان سبباً في «اختفاء» المحادثات بعد إعادة التشغيل). التخزين JSON واحد، والقراءة كسولية
+     * عند أول وصول داخل [WebSiteAdapter.learnedFor]. بلا ربط يبقى التعلم في الذاكرة فقط (اختبارات JVM).
+     */
+    private fun wireLearnedHostsPersistence() {
+        runCatching {
+            WebSiteAdapter.wirePersistence(
+                store = { learned ->
+                    val o = JSONObject()
+                    learned.forEach { (id, hosts) -> o.put(id, org.json.JSONArray(hosts.toList())) }
+                    prefs.edit().putString(learnedHostsKey, o.toString()).apply()
+                },
+                loader = {
+                    val raw = runCatching { prefs.getString(learnedHostsKey, null) }.getOrNull().orEmpty()
+                    if (raw.isBlank()) emptyMap()
+                    else runCatching {
+                        val o = JSONObject(raw)
+                        val out = linkedMapOf<String, Set<String>>()
+                        o.keys().forEach { id ->
+                            val a = o.optJSONArray(id) ?: return@forEach
+                            val hosts = (0 until a.length())
+                                .mapNotNull { i -> a.optString(i).trim().takeIf { it.isNotEmpty() } }
+                                .toSet()
+                            if (hosts.isNotEmpty()) out[id] = hosts
+                        }
+                        out.toMap()
+                    }.getOrDefault(emptyMap())
+                }
+            )
+        }
     }
 
     /** Allow programmatic editor focus without creating an IME connection behind chat. */
@@ -586,7 +623,12 @@ internal class AndroidWebSessionHost(
         p.deadline = minOf(maxOf(p.deadline, System.currentTimeMillis() + 60_000L), p.hardLimit)
         WebSessionTransport.extend(p.request.token, p.deadline)
         level(p.adapter.id, WebSessionStatus.Level.AMBER, "إعادة تهيئة تلقائية للجلسة")
-        status(p, "${decision.reason}")
+        // LION-CHAT-KEEP-3: عند الحذف النهائي لرابط المحادثة نستبدل سبب الحالة التقني برسالة عربية واضحة
+        // للمستخدم، عبر قناة الإشعار الموجودة نفسها (status ← web_session_event + WebSessionMirror)
+        // ولوحة الجلسة عبر display، بلا أي نظام UI جديد.
+        val notice = decision.userNotice.ifBlank { decision.reason }
+        status(p, notice)
+        if (decision.userNotice.isNotBlank()) display(false, decision.userNotice)
         scheduleTick(p, 700L)
         return true
     }
@@ -1351,7 +1393,10 @@ internal object WebPreSubmitRecovery {
         val recover: Boolean,
         val clearSavedChatUrl: Boolean = false,
         val fallbackToBaseUrl: Boolean = false,
-        val reason: String = ""
+        val reason: String = "",
+        /** LION-CHAT-KEEP-3: رسالة عربية للمستخدم عند قرار نهائي (حذف رابط المحادثة المحفوظ 404/410).
+         *  فارغة = لا إشعار خاص، وتُعرض [reason] التقنية كالمعتاد عبر قناة الحالة. */
+        val userNotice: String = ""
     )
 
     fun decide(
@@ -1370,7 +1415,9 @@ internal object WebPreSubmitRecovery {
                     recover = true,
                     clearSavedChatUrl = true,
                     fallbackToBaseUrl = true,
-                    reason = "رابط المحادثة المحفوظ لم يعد صالحاً (HTTP $httpStatus)؛ أعود للمدخل الأساسي مع السياق الكامل"
+                    reason = "رابط المحادثة المحفوظ لم يعد صالحاً (HTTP $httpStatus)؛ أعود للمدخل الأساسي مع السياق الكامل",
+                    // LION-CHAT-KEEP-3: الحذف هنا قرار نهائي لا رجعة فيه، فيوجب إبلاغ المستخدم برسالة واضحة.
+                    userNotice = "رابط محادثة الموقع لم يعد صالحاً؛ أنشأتُ سياقاً جديداً من السجل"
                 )
                 httpStatus in 500..599 || httpStatus == 429 || httpStatus == 408 -> Decision(
                     recover = true,

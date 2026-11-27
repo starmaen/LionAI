@@ -85,7 +85,19 @@ enum class ToolPhase(val label: String) {
  * [executed] = false: رُفضت الأداة قبل أي تنفيذ (وسائط ناقصة، إذن كتابة، حوكمة، أداة مجهولة) فلم يتغير شيء.
  * لا تُسجَّل عندئذٍ كعملية «غير مؤكدة»، وإلا طالب التطبيق بالتحقق من تعديل لم يحدث أصلاً.
  */
-data class ToolResult(val name: String, val output: String, val ok: Boolean, val executed: Boolean = true)
+/**
+ * LION-TOOL-FIX-5: errorCode/retryable حقلا اختياريان يُحملان مع النتيجة دون تغيير الرسالة النصية العربية:
+ * رمز فشل قصير (E_*) للنقل البرمجي والتقارير، وretryable=true للفئات العابرة (شبكة/مهلة/حصة)
+ * وfalse للفئات القاطعة، وnull عندما لا يمكن التحديد. صيغة بروتوكول النص تبقى كما هي بلا أي تغيير.
+ */
+data class ToolResult(
+    val name: String,
+    val output: String,
+    val ok: Boolean,
+    val executed: Boolean = true,
+    val errorCode: String? = null,
+    val retryable: Boolean? = null
+)
 
 // سجل عمليات الأدوات (ToolAudit) نُقل إلى ToolAudit.kt: ملف مستقل مع حفظ دائم في prefs.
 
@@ -506,6 +518,9 @@ object AiTools {
 
     fun allowWrite(prefs: SharedPreferences): Boolean = prefs.getBoolean("agent_write", true)
 
+    // LION-TOOL-FIX-4: تفعيل المجموعات هنا تعابير نمطية مضبوطة يدوياً على نص المستخدم (عربي/إنجليزي)؛
+    // توحيدها الكامل ليشتق من سجل الأدوات يخاطر بتغيير المجموعات الفعّالة عملياً بلا داعٍ،
+    // لذا ثُبّت السلوك الحالي في اختبار ToolGroupActivationTest على مدخلات ممثِّلة بدل إعادة كتابته.
     fun groupsFor(text: String, prefs: SharedPreferences): Set<ToolGroup> {
         if (!agentEnabled(prefs)) return emptySet()
         val t = TextNorm.forMatch(text)
@@ -941,6 +956,52 @@ object AiTools {
         return null
     }
 
+    /**
+     * LION-TOOL-FIX-2: تقرير حالة الوصول للمورد المطلوب بدل الفشل الدائم.
+     * يقرأ الحالة الفعلية (توكن GitHub، إعداد الكتابة، الموصلات، صلاحية الإشعارات، مساحة العمل)
+     * ويوضح ما يلزم للتفعيل، ولا يمنح أي صلاحية ولا يتجاوز الأبواب — توصيف السجل يقرّر ذلك.
+     */
+    internal fun accessRequestReport(ctx: ToolContext, args: JSONObject): String = buildString {
+        val resource = args.optString("resource").trim().ifBlank { "غير محدد" }
+        val reason = args.optString("reason").trim()
+        val r = resource.lowercase()
+        append("🧭 طلب الوصول: ").append(resource).append('\n')
+        if (reason.isNotBlank()) append("• السبب المعلن: ").append(reason).append('\n')
+        val connectors = ConnectorAuth.all.filter { r.contains(it.id) || r.contains(it.name.lowercase()) }
+        when {
+            r.contains("github") || r.contains("git") -> {
+                val ready = githubReady(ctx.prefs)
+                append("• حالة GitHub: ").append(if (ready) "متصل بتوكن صالح" else "غير مربوط").append('\n')
+                if (!ready) append("• المطلوب: يضيف المستخدم توكن GitHub من الإعدادات ثم تتحقق بـ tools_groups.\n")
+            }
+            r.contains("notif") || r.contains("اشعار") || r.contains("إشعار") -> {
+                val enabled = runCatching { NotificationAccess.isEnabled(ctx.context) }.getOrDefault(false)
+                append("• صلاحية قراءة الإشعارات: ").append(if (enabled) "مفعّلة" else "غير مفعّلة").append('\n')
+                if (!enabled) append("• المطلوب: منح التطبيق صلاحية الوصول إلى الإشعارات من إعدادات النظام.\n")
+            }
+            r.contains("connector") || r.contains("موصل") || connectors.isNotEmpty() -> {
+                connectors.ifEmpty { ConnectorAuth.all }.forEach { def ->
+                    val connected = ConnectorAuth.isConnected(ctx.prefs, def.id)
+                    append("• موصل ").append(def.name).append(": ")
+                        .append(if (connected) "مربوط" else "غير مربوط").append('\n')
+                    if (!connected) append("• المطلوب: ربط ").append(def.name).append(" من شاشة «الموصلات».\n")
+                }
+            }
+            r.contains("write") || r.contains("shell") || r.contains("كتابة") ||
+                r.contains("تعديل") || r.contains("تنفيذ") -> {
+                append("• الكتابة في الإعدادات: ").append(if (ctx.allowWrite) "مسموحة" else "معطّلة").append('\n')
+                append("• إذن هذه المهمة: ").append(if (ctx.writeAuthorized) "ممنوح" else "غير ممنوح").append('\n')
+                if (!ctx.allowWrite) append("• المطلوب: تفعيل «السماح للذكاء بالكتابة» من إعدادات أدوات المطوّر.\n")
+            }
+            r.contains("file") || r.contains("ملف") -> {
+                append("• مساحة العمل: متاحة للقراءة دائماً؛ الكتابة تخضع لإعداد «السماح بالكتابة» الحالي (")
+                    .append(if (ctx.allowWrite) "مسموح" else "معطّل").append(").\n")
+            }
+            else -> append("• لم يُحدَّد مورد معروف؛ استدعِ tools_groups لرؤية حالة كل المجموعات والموصلات والصلاحيات.\n")
+        }
+        append("• هذا الطلب لا يمنح صلاحيات تلقائياً ولا يتجاوز الإعدادات؛ التفعيل بموافقة المستخدم على بطاقة القرار أو من إعداداته.\n")
+    }
+
     /** نماذج مختلفة تسمّي المعامل نفسه بأسماء مختلفة؛ نكمل المفتاح المعياري الناقص فقط ولا نغيّر الموجود. */
     internal val ARG_ALIASES = mapOf(
         "path" to listOf("file_path", "filepath", "filename", "file_name", "file", "target_path", "filePath", "directory", "dir", "folder"),
@@ -1090,6 +1151,7 @@ object AiTools {
         "firestore_set" to listOf("path"),
         "site_probe" to listOf("url"),
         "toolchain_install" to listOf("package"),
+        "tools_request_access" to listOf("resource"),
         "code_analyze" to listOf("code"),
         "code_analyze_file" to listOf("path"),
         "code_patch" to listOf("path", "find"),
@@ -1195,11 +1257,17 @@ object AiTools {
             ?.let { byName[it]?.group }
     }
 
-    /** قائمة المجموعات مع عدد أدوات كل منها: ما يراه النموذج حين يستدعي tools_schema بلا group. */
-    internal fun groupsOverview(): String = buildString {
+    /**
+     * قائمة المجموعات مع عدد أدوات كل منها: ما يراه النموذج حين يستدعي tools_schema بلا group.
+     * LION-TOOL-FIX-3: العدّاد المعلن مشتق من الأدوات المفعّلة فعلاً (موصلها مربوط) —
+     * الفلتر نفسه المستخدم في spec()/openAiTools() مصدر واحد للحقيقة،
+     * فلا تُعلن أدوات شبحية لا يمكن استدعاؤها بحالتها الحالية.
+     */
+    internal fun groupsOverview(prefs: SharedPreferences): String = buildString {
+        val enabled = defs.filter { it.connector == null || ConnectorAuth.isConnected(prefs, it.connector) }
         append("tools_schema يحتاج المعامل group (مثال: tools_schema {\"group\":\"files\"}). المجموعات المتاحة:\n")
         ToolGroup.values().forEach { g ->
-            append("• ").append(g.id).append(" — ").append(g.label).append(": ").append(defs.count { it.group == g }).append(" أداة\n")
+            append("• ").append(g.id).append(" — ").append(g.label).append(": ").append(enabled.count { it.group == g }).append(" أداة\n")
         }
         append("ويمكنك تمرير اسم أداة (tool) لتحصل على مجموعتها.")
     }
@@ -1319,8 +1387,38 @@ object AiTools {
         }
     }
 
+    // LION-TOOL-FIX-5: الفئات العابرة (شبكة/مهلة/حصة/5xx) — إعادة المحاولة قد تنفع معها.
+    internal val TRANSIENT_FAILURE = Regex(
+        "(connection abort|connection reset|timed? ?out|unable to resolve host|socketexception|failed to connect|" +
+            "unexpected end of stream|انقطع|انتهت المهلة|\\b(?:429|5\\d\\d)\\b|quota|rate limit)",
+        RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * LION-TOOL-FIX-5: تصنيف مركزي لفشل الأدوات إلى رمز قصير + إمكانية إعادة المحاولة.
+     * الرسالة النصية العربية تبقى كما هي؛ الرمز يُحمل فقط في [ToolResult.errorCode].
+     * قواعد قاعدة البيانات → E_DB، وأخطاء الملفات/الإدخال → E_FILE_IO، والشبكة العابرة → E_NET_TRANSIENT.
+     */
+    internal fun classifyFailure(e: Throwable): Pair<String, Boolean?> {
+        val msg = (e.message ?: "").lowercase()
+        val type = e.javaClass.simpleName.lowercase()
+        val transient = TRANSIENT_FAILURE.containsMatchIn(msg) || TRANSIENT_FAILURE.containsMatchIn(type)
+        return when {
+            e is IllegalArgumentException -> "E_BAD_ARGS" to false
+            e is GitHubException -> "E_GITHUB_HTTP" to (e.status == 429 || e.status >= 500)
+            e is McpException -> "E_MCP" to null
+            transient -> "E_NET_TRANSIENT" to true
+            "sql" in type || "sqlite" in type || "sql" in msg || "sqlite" in msg || "database" in msg -> "E_DB" to false
+            e is java.io.IOException -> "E_FILE_IO" to null
+            else -> "E_TOOL_FAILED" to null
+        }
+    }
+
     suspend fun execute(ctx: ToolContext, call: ToolCall): ToolResult {
-        val def = byName[call.name] ?: return ToolResult(call.name, ToolAliases.unknownMessage(call.name, byName.keys), false, executed = false)
+        val def = byName[call.name] ?: return ToolResult(
+            call.name, ToolAliases.unknownMessage(call.name, byName.keys), false, executed = false,
+            errorCode = "E_UNKNOWN_TOOL", retryable = false
+        )
         val sentBefore = call.args.keys().asSequence().toList()
         normalizeArgs(call.args, call.name)
         if (isMutation(call) && !ctx.allowWrite) {
@@ -1332,7 +1430,9 @@ object AiTools {
                     "افتح: الإعدادات ← أدوات المطوّر ← فعّل «السماح للذكاء بالكتابة»، ثم أعد الطلب. لن أكرر المحاولة تلقائياً قبل التفعيل."
                 ),
                 false,
-                executed = false
+                executed = false,
+                errorCode = "E_WRITE_DISABLED",
+                retryable = false
             )
         }
         if (isMutation(call) && !ctx.writeAuthorized) {
@@ -1344,7 +1444,9 @@ object AiTools {
                     "اكتب أمراً صريحاً واضحاً مثل «عدّل الملف X» أو «نفّذ الإصلاح»، أو اضغط «موافق» على بطاقة الإذن إن ظهرت لك."
                 ),
                 false,
-                executed = false
+                executed = false,
+                errorCode = "E_WRITE_NOT_AUTHORIZED",
+                retryable = false
             )
         }
         val shellWrite = call.name in setOf("shell_exec", "execute_command", "code_run") &&
@@ -1371,7 +1473,9 @@ object AiTools {
                         "وإن كان مشروعاً قائماً فلا تحتاج Manifest أصلاً: أنهِ الدورة المفتوحة بـ pipeline_reset ثم أعد المحاولة — لن تُحظر الكتابة."
                 ),
                 false,
-                executed = false
+                executed = false,
+                errorCode = "E_PIPELINE_GATE",
+                retryable = false
             )
         }
         validateArgs(ToolCall(call.name, call.args))?.let { problem ->
@@ -1381,7 +1485,7 @@ object AiTools {
                     "المفاتيح المرسلة: ${sentBefore.joinToString("، ")}."
                 )
             } else problem
-            val err = ToolResult(call.name, "❌ $msg", false, executed = false)
+            val err = ToolResult(call.name, "❌ $msg", false, executed = false, errorCode = "E_INVALID_ARGS", retryable = false)
             ToolAudit.add(call.name, false, err.output)
             return err
         }
@@ -1396,17 +1500,21 @@ object AiTools {
             ToolResult(call.name, output.take(16_000), true)
         } catch (e: GitHubException) {
             val hint = GitHubErrorHint.explain(e.status, e.message.orEmpty())
-            ToolResult(call.name, "❌ GitHub ${e.status}: ${e.message}" + if (hint.isBlank()) "" else "\n$hint", false)
+            val (code, retry) = classifyFailure(e)
+            ToolResult(call.name, "❌ GitHub ${e.status}: ${e.message}" + if (hint.isBlank()) "" else "\n$hint", false, errorCode = code, retryable = retry)
         } catch (e: McpException) {
-            ToolResult(call.name, "❌ MCP: ${e.message}", false)
+            val (code, retry) = classifyFailure(e)
+            ToolResult(call.name, "❌ MCP: ${e.message}", false, errorCode = code, retryable = retry)
         } catch (e: IllegalArgumentException) {
             val base = e.message ?: "معاملات غير صالحة"
             val withSig = if (def.signature.isNotBlank() && !base.contains("التوقيع المتوقع")) {
                 "$base (التوقيع المتوقع: ${def.signature})"
             } else base
-            ToolResult(call.name, "❌ $withSig", false)
+            val (code, retry) = classifyFailure(e)
+            ToolResult(call.name, "❌ $withSig", false, errorCode = code, retryable = retry)
         } catch (e: Exception) {
-            ToolResult(call.name, "❌ ${e.message ?: e.javaClass.simpleName}", false)
+            val (code, retry) = classifyFailure(e)
+            ToolResult(call.name, "❌ ${e.message ?: e.javaClass.simpleName}", false, errorCode = code, retryable = retry)
         }
         ToolAudit.add(call.name, result.ok, result.output)
         return result
@@ -1489,12 +1597,17 @@ object AiTools {
             "speak_text" -> SpeechTools.speak(ctx, args)
             "listen_speech" -> SpeechTools.listen(ctx, args)
 
-            "tools_request_access" -> throw IllegalStateException("طلب الوصول يحتاج جلسة وكيل تفاعلية وبطاقة قرار؛ لم تُمنح أي صلاحية")
+            // LION-TOOL-FIX-2: كانت الأداة ترمي استثناءً دائماً بغضّ النظر عن الطلب، فيفشل كل نداء لها
+            // رغم أن وصفها في السجل «طلب الوصول عبر بطاقة قرار؛ لا يمنح صلاحيات تلقائياً».
+            // في جلسة الوكيل التفاعلية يُعترض النداء قبل التنفيذ ويُعرض كبطاقة قرار (ToolAgent)؛
+            // أما هذا المسار (غير التفاعلي/القراءة فقط) فيعيد تقرير حالة الوصول الفعلية للمورد
+            // وما يلزم لتفعيله — دون منح أي صلاحية وبلا تجاوز أي باب.
+            "tools_request_access" -> accessRequestReport(ctx, args)
             "tools_schema" -> {
                 val raw = args.optString("group").trim().lowercase()
                 val group = schemaGroup(args)
                 if (group == null && raw.isBlank()) {
-                    groupsOverview()
+                    groupsOverview(ctx.prefs) // LION-TOOL-FIX-3: العدّاد من المجموعة المفعّلة فعلاً
                 } else {
                     val target = group ?: throw IllegalArgumentException(
                         "مجموعة غير معروفة. المتاح: " + ToolGroup.values().joinToString(", ") { it.id }

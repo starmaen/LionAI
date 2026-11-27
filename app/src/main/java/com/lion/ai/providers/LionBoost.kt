@@ -34,13 +34,17 @@ internal object LionText {
 }
 
 internal object LionTokens {
-    /** تقدير تقريبي لرموز Qwen: العربية ≈ 2.2 حرف/رمز وغيرها ≈ 3.8. */
+    /**
+     * تقدير تقريبي لرموز Qwen: العربية والنص المختلط ≈ 2.5 حرف/رمز (LION-AGENT-FIX-4:
+     * كانت 2.2 فكانت تُضخّم تقدير العربية وتضيّق ميزانية السياق بلا داعٍ)، وغيرها ≈ 3.8.
+     * نقطة تقدير وحيدة: كل مواضع الميزانية والضغط تمر عبر هذه الدالة.
+     */
     fun estimate(text: String): Int {
         if (text.isEmpty()) return 0
         var ar = 0
         var other = 0
         for (c in text) if (LionText.isArabic(c)) ar++ else other++
-        return Math.ceil(ar / 2.2 + other / 3.8).toInt() + 1
+        return Math.ceil(ar / 2.5 + other / 3.8).toInt() + 1
     }
 
     fun estimate(turns: List<ChatTurn>): Int = turns.sumOf { estimate(it.content) + 4 }

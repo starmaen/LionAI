@@ -7,6 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.lion.ai.agent.AgentSession
 import com.lion.ai.agent.AgentSessions
+import com.lion.ai.agent.StopKind
 import com.lion.ai.agent.ToolAgent
 
 class AgentSessionTest {
@@ -118,5 +119,47 @@ class AgentSessionTest {
         AgentSessions.clear("chat_clear")
         assertFalse(AgentSessions.hasProgress("chat_clear"))
         assertNull(AgentSessions.peek("chat_clear"))
+    }
+
+    @Test
+    fun evictionPastCapIsRecordedAndWindowStaysBounded() {
+        // LION-AGENT-FIX-3: تجاوز سقف نافذة الخطوات كان يحذف الأقدم بصمت؛
+        // الآن يُسجَّل ما حُذف ويظهر في سياق الاستئناف، والنافذة تبقى محدودة.
+        val session = AgentSession("chat_evict")
+        session.start("مهمة طويلة بسياق ضخم", "Claude")
+        repeat(75) { index ->
+            session.recordTool("file_read", true, "نتيجة رقم $index مع محتوى يُلخّص", "src/File$index.kt")
+        }
+        // النافذة محدودة دائماً بالسقف
+        assertTrue(session.stepCount() <= 60)
+        // ما حُذف مُسجّل: العدد وملخصات قصيرة لآخر المحذوف
+        assertEquals(75 + 1 - 60, session.evictedCount) // +1 لخطوة provider في start
+        val evicted = session.evictedSummary()
+        assertTrue(evicted.isNotBlank())
+        assertTrue(evicted.contains("file_read"))
+        // الوكيل يرى الإفصاح داخل كتلة السياق
+        val context = session.contextBlock()
+        assertTrue(context.contains("حُذف "))
+        assertTrue(context.contains("لا تفترض نتائج لم تعد في السجل"))
+        // التصدير/الاستيراد يحفظان الإفصاح للاستئناف بعد إعادة إنشاء الوكيل
+        val exported = session.toJson()
+        assertEquals(75 + 1 - 60, exported.optInt("evicted_count", -1))
+        val restored = AgentSession.fromJson(exported)
+        assertEquals(session.evictedCount, restored.evictedCount)
+        assertTrue(restored.evictedSummary().isNotBlank())
+    }
+
+    @Test
+    fun stopKindIsRecordedAndSurvivesCheckpointRoundTrip() {
+        // LION-AGENT-FIX-1: سبب التوقف تصنيف صريح على الجلسة، يُحفظ ويُستعاد مع checkpoint.
+        val session = AgentSession("chat_stopkind")
+        assertNull(session.stopKind)
+        session.markStopped(StopKind.FAILURE_STALL)
+        assertEquals(StopKind.FAILURE_STALL, session.stopKind)
+        val restored = AgentSession.fromJson(session.toJson())
+        assertEquals(StopKind.FAILURE_STALL, restored.stopKind)
+        // إعادة تعيين الجلسة تمسح التصنيف
+        session.reset()
+        assertNull(session.stopKind)
     }
 }

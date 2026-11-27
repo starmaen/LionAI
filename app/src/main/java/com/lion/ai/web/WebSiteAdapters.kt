@@ -32,7 +32,7 @@ data class WebSiteAdapter(
     val busyText: String = ""
 ) {
     /** النطاقات المقبولة: المعرَّفة + ما تعلّمه الجسر من تحويل صفحة أضافها المستخدم (www ← chat وأمثالها). */
-    fun allHosts(): Set<String> = hosts + (learnedHosts[id] ?: emptySet())
+    fun allHosts(): Set<String> = hosts + learnedFor(id)
 
     fun accepts(url: String): Boolean {
         val known = allHosts()
@@ -51,9 +51,67 @@ data class WebSiteAdapter(
     companion object {
         /** نطاقات تحويل تعلّمها الجسر لصفحات المستخدم (بالمعرّف): في الذاكرة، وتُحفظ أيضاً في بطاقة الصفحة. */
         val learnedHosts = java.util.concurrent.ConcurrentHashMap<String, Set<String>>()
+
+        /** LION-LEARN-PERSIST: قفل التعلم/الاستعادة كي يكون الحفظ والإنعاش آمنين من خيوط متعددة. */
+        private val learnLock = Any()
+
+        /**
+         * LION-LEARN-PERSIST: خطاف حفظ اختياري يربطه مضيف الجلسات الذي يملك SharedPreferences
+         * (نفس المخزن الذي يحفظ روابط المحادثات web_chat_url_*). يُستدعى بعد كل تعلم جديد
+         * بخريطة التعلم كاملة (معرّف ← النطاقات). بلا ربط يبقى التعلم في الذاكرة فقط،
+         * فتعمل اختبارات JVM والتشغيل بلا سياق أندرويد كما كانت.
+         */
+        @Volatile var persistence: ((Map<String, Set<String>>) -> Unit)? = null
+
+        /** رافع ما حفظه التشغيل السابق؛ يُستهلك مرة واحدة عند أول وصول للنطاقات المتعلَّمة. */
+        @Volatile private var restoreLoader: (() -> Map<String, Set<String>>)? = null
+        @Volatile private var restored = false
+
         fun learn(id: String, host: String) {
             val h = host.trim().lowercase()
-            if (h.isNotBlank()) learnedHosts[id] = (learnedHosts[id] ?: emptySet()) + h
+            if (h.isBlank()) return
+            synchronized(learnLock) {
+                learnedHosts[id] = (learnedHosts[id] ?: emptySet()) + h
+                // فشل الحفظ لا يمس التعلم في الذاكرة: التخزين تحسين لا شرط (ويظل حفظ بطاقة الصفحة كما هو).
+                runCatching { persistence?.invoke(learnedHosts.toMap()) }
+            }
+        }
+
+        /** ربط التخزين: [store] يحفظ كل تعلم جديد، و[loader] يقرأ المحفوظ سابقاً عند أول وصول. */
+        fun wirePersistence(
+            store: ((Map<String, Set<String>>) -> Unit)?,
+            loader: (() -> Map<String, Set<String>>)? = null
+        ) {
+            synchronized(learnLock) {
+                persistence = store
+                restoreLoader = loader
+                restored = loader == null
+            }
+        }
+
+        /** النطاقات المتعلَّمة لمعرّف، مع تحميل كسول مرة واحدة لما حفظه التشغيل السابق. */
+        fun learnedFor(id: String): Set<String> {
+            if (!restored) synchronized(learnLock) {
+                if (!restored) {
+                    restored = true
+                    val saved = runCatching { restoreLoader?.invoke() }.getOrNull().orEmpty()
+                    saved.forEach { (key, hosts) ->
+                        val clean = hosts.map { it.trim().lowercase() }.filter { it.isNotBlank() }.toSet()
+                        if (clean.isNotEmpty()) learnedHosts[key] = (learnedHosts[key] ?: emptySet()) + clean
+                    }
+                }
+            }
+            return learnedHosts[id] ?: emptySet()
+        }
+
+        /** تصفير حالة التعلم والربط (اختبارات JVM فقط: الجسر مفرد يعيش عبر العملية كلها). */
+        internal fun resetLearnedForTest() {
+            synchronized(learnLock) {
+                learnedHosts.clear()
+                persistence = null
+                restoreLoader = null
+                restored = false
+            }
         }
     }
 
@@ -177,7 +235,9 @@ object WebSiteAdapters {
             hosts = setOf("claude.ai"),
             input = ".ProseMirror[contenteditable='true'], [contenteditable='true'][role='textbox']",
             send = "button[aria-label='Send message'], button[aria-label='Send Message']",
-            answer = "[data-is-streaming] .font-claude-response, .font-claude-response"
+            // LION-CHAT-KEEP-4: ردّ Claude بنص متغيّر داخل .font-claude-response؛ نضيف نمطاً أوسع على
+            // نفس عائلة الصنف يبقى صالحاً إن غيّر الموقع اللاحقة، دون المساس بالتفكير أو رسالة المستخدم.
+            answer = "[data-is-streaming] .font-claude-response, .font-claude-response, [class*='claude-response']"
         ),
         "deepseek_web" to Spec(
             hosts = setOf("chat.deepseek.com", "deepseek.com"),
@@ -221,7 +281,9 @@ object WebSiteAdapters {
             // غير مُتحقق منه على صفحة حقيقية؛ استخدم «تقرير البنية» إن لزم.
             input = "#ask-input, div[contenteditable='true'][role='textbox'], textarea[placeholder]",
             send = "button[data-testid='submit-button'], button[aria-label='Submit'], button[aria-label*='Submit' i]",
-            answer = "div[id^='markdown-content-'], [data-testid='answer'], [data-testid='answer-text']",
+            // LION-CHAT-KEEP-4: احتياط عام يبقى صالحاً إن غيّر الموقع بادئة معرّفات الرد (div[id^=…])،
+            // على نمط بقية المواقع (ptero/lumo/qwen)؛ فرق الأساس ومرشّح دور المستخدم يمنعان التقاط الرسالة.
+            answer = "div[id^='markdown-content-'], [data-testid='answer'], [data-testid='answer-text'], [class*='markdown']",
             stop = "button[aria-label='Stop'], button[aria-label*='Stop' i]",
             settleMs = 3000
         ),
@@ -238,12 +300,14 @@ object WebSiteAdapters {
         "meta_web" to Spec(
             hosts = setOf("www.meta.ai", "meta.ai"),
             input = "[contenteditable='true'][role='textbox'], textarea",
-            answer = "[data-testid='assistant-message']"
+            // LION-CHAT-KEEP-4: احتياط بالأنماط المتعارفة (data-testid/الأصناف) يبقى صالحاً إن تغيّر testid الخاص بالموقع.
+            answer = "[data-testid='assistant-message'], [data-testid*='assistant'], [class*='assistant']"
         ),
         "zai_web" to Spec(
             hosts = setOf("chat.z.ai", "z.ai"),
             input = "textarea, [contenteditable='true']",
-            answer = ".chat-assistant-message"
+            // LION-CHAT-KEEP-4: محدد عام احتياطي على أنماط الأدوار المتعارفة، يبقى صالحاً إن غيّر الموقع صنفه الخاص.
+            answer = ".chat-assistant-message, [data-testid*='assistant'], [class*='assistant-message'], [class*='markdown']"
         ),
         "deepai_web" to Spec(
             url = "https://deepai.org/chat",

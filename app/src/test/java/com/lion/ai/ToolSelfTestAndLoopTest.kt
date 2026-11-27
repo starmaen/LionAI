@@ -7,6 +7,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.agent.StopKind
 import com.lion.ai.agent.ToolAgent
 import com.lion.ai.agent.ToolSelfTest
 import com.lion.ai.tools.ToolResult
@@ -105,6 +106,8 @@ class ToolSelfTestAndLoopTest {
         )
         assertNotNull(manualCap)
         assertTrue(manualCap!!.reason.contains("سقف الخطوات اليدوي"))
+        // LION-AGENT-FIX-1: سبب التوقف مصنّف صراحةً لا بنثر يُحلَّل
+        assertEquals(StopKind.MAX_STEPS, manualCap.kind)
 
         // 3) دورة كاملة بلا أي أداة ناجحة -> يتوقف بدل الدوران العقيم
         val stalled = ToolAgent.classifyLoopStop(
@@ -119,6 +122,7 @@ class ToolSelfTestAndLoopTest {
         )
         assertNotNull(stalled)
         assertTrue(stalled!!.reason.contains("دون تقدّم ناجح"))
+        assertEquals(StopKind.FAILURE_STALL, stalled.kind)
 
         // 4) السقف المطلق (3 ساعات) مقابل مهلة الجولة العادية
         val hardStop = ToolAgent.classifyLoopStop(
@@ -133,6 +137,7 @@ class ToolSelfTestAndLoopTest {
         )
         assertNotNull(hardStop)
         assertTrue(hardStop!!.reason.contains("3 ساعات"))
+        assertEquals(StopKind.MAX_STEPS, hardStop.kind)
 
         val cycleTimeout = ToolAgent.classifyLoopStop(
             now = now,
@@ -146,6 +151,7 @@ class ToolSelfTestAndLoopTest {
         )
         assertNotNull(cycleTimeout)
         assertTrue(cycleTimeout!!.reason.contains("المهلة الزمنية للجولة"))
+        assertEquals(StopKind.MAX_STEPS, cycleTimeout.kind)
 
         // 5) استنفاد MAX_CYCLES
         val maxCyclesStop = ToolAgent.classifyLoopStop(
@@ -160,6 +166,7 @@ class ToolSelfTestAndLoopTest {
         )
         assertNotNull(maxCyclesStop)
         assertTrue(maxCyclesStop!!.reason.contains("الحد الأقصى لدورات المتابعة"))
+        assertEquals(StopKind.MAX_STEPS, maxCyclesStop.kind)
     }
 
     @Test
@@ -212,6 +219,8 @@ class ToolSelfTestAndLoopTest {
         assertTrue(brokenRestore.recover)
         assertTrue(brokenRestore.clearSavedChatUrl)
         assertTrue(brokenRestore.fallbackToBaseUrl)
+        // LION-CHAT-KEEP-3: قرار الحذف النهائي يحمل إشعاراً عربياً واضحاً يُعرض للمستخدم عبر قناة الحالة.
+        assertEquals("رابط محادثة الموقع لم يعد صالحاً؛ أنشأتُ سياقاً جديداً من السجل", brokenRestore.userNotice)
 
         // توقف عارض WebView قبل الإرسال -> يستشفي لمرة واحدة.
         val renderCrash = WebPreSubmitRecovery.decide(
@@ -240,6 +249,8 @@ class ToolSelfTestAndLoopTest {
         assertTrue(serverError.recover)
         assertFalse(serverError.clearSavedChatUrl)
         assertTrue(serverError.fallbackToBaseUrl)
+        // LION-CHAT-KEEP-3: الأخطاء العابرة تحمل السبب التقني وحده بلا إشعار حذف نهائي.
+        assertTrue(serverError.userNotice.isBlank())
 
         // حد المعدل 429 نفس الحكم.
         val rateLimited = WebPreSubmitRecovery.decide(
@@ -284,5 +295,7 @@ class ToolSelfTestAndLoopTest {
         assertTrue(gone.recover)
         assertTrue(gone.clearSavedChatUrl)
         assertTrue(gone.fallbackToBaseUrl)
+        // LION-CHAT-KEEP-3: 410 حاسم أيضاً: نفس إشعار المستخدم العربي.
+        assertEquals("رابط محادثة الموقع لم يعد صالحاً؛ أنشأتُ سياقاً جديداً من السجل", gone.userNotice)
     }
 }

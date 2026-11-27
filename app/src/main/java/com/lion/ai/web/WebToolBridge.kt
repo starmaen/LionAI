@@ -3,6 +3,7 @@ import android.content.SharedPreferences
 import com.lion.ai.agent.ToolAgent
 import com.lion.ai.providers.ChatTurn
 import com.lion.ai.tools.AiTools
+import com.lion.ai.tools.ToolGroup
 import com.lion.ai.ui.LionApp
 
 /**
@@ -37,7 +38,7 @@ object WebToolBridge {
             WebChatRuntime.routes(prefs).firstOrNull()?.provider ?: provider
         else provider
 
-    private val PROTOCOL = """
+    private val PROTOCOL_CORE = """
         أنت تعمل عبر تطبيق Lion AI على أندرويد، والتطبيق هو من ينفّذ الأدوات فعلياً على جهاز المستخدم وحساباته، لا أنت.
         لتنفيذ أداة اكتب في ردك كتلة (أو أكثر) بهذا الشكل حرفياً ثم توقف وانتظر النتيجة في الرسالة التالية:
         [[TOOL]]{"name":"file_read","args":{"path":"app/build.gradle.kts"}}[[/TOOL]]
@@ -54,16 +55,33 @@ object WebToolBridge {
         - بعد الرفع: استدعِ github_wait_run وقرأ سجل الفشل بـ github_run_logs إن فشل، ثم أصلح وأعد الرفع حتى ينجح البناء. لا تعلن النجاح قبل نجاح البناء فعلاً.
         - إن أعادت أداة خطأً فاقرأه كاملاً، وضع فرضية للسبب الجذري وتحقق منها بقراءة/فحص قبل التعديل (قد يخطئ الفاحص نفسه)، ثم عدّل وأعد الفحص. إن فشلت الأداة نفسها مرتين بنفس السبب فغيّر الأسلوب ولا تكرر المحاولة؛ وعند التوقف اشرح ما جرّبته والسبب الأرجح وما تبقى.
         - عند الانتهاء اكتب إجابة نهائية بالعربية بلا أي كتلة [[TOOL]].
-        أدوات شائعة: file_tree, file_read, file_write, file_edit, file_apply_patch, file_diff, code_doctor, gate_run,
-        github_repo_overview, github_list_tree, github_read_file, github_search_code, github_push_workspace,
-        github_dispatch, github_wait_run, github_run_logs, build_diagnose, execute_command.
-        لمخطط مجموعة أدوات استدعِ tools_schema مع المعامل group (مثال: tools_schema {"group":"files"})، ولحالة المجموعات والصلاحيات استدعِ tools_groups.
-        المجموعات: github, web, files, database, firebase, code, util, connectors, comms, shell, quality, control, memory, mcp, meta.
+    """.trimIndent()
+
+    private val PROTOCOL_TAIL = """
         للتعديل النصي في ملف موجود استخدم file_edit (old = النص الحالي حرفياً، new = الجديد) فهو أوثق من file_apply_patch.
         للسرعة: اجمع كل الأدوات المستقلة في رد واحد (كتلة [[TOOL]] لكل أداة) بدل أداة واحدة في كل رد؛ فكل رد = جولة كاملة عبر الصفحة.
         عند نقص صلاحية أو ربط حساب استدعِ tools_request_access مع resource وreason؛ يعرض التطبيق بطاقة قرار ويحفظ المهمة.
         الموافقة النصية لا تربط حساباً ولا تمنح صلاحية أندرويد ولا تتجاوز الإعدادات. تحقق بـ tools_groups بعد استئناف المهمة.
     """.trimIndent()
+
+    private val SCHEMA_HINT =
+        "لمخطط مجموعة أدوات استدعِ tools_schema مع المعامل group (مثال: tools_schema {\"group\":\"files\"})، ولحالة المجموعات والصلاحيات استدعِ tools_groups."
+
+    // LION-TOOL-FIX-3: القوائم المعلَنة للنموذج تُشتق من سجل الأدوات وقت التشغيل (المتاح فعلاً) بدل نص جامد
+    // ينسحب عن الواقع عند تعديل السجل أو المجموعات (أدوات شبحية). الأداة الشائعة غير المسجلة تسقط صامتة من السطر،
+    // والمجموعات تُقرأ من enum المجموعات نفسه، فلا يتغير السجل إلا وتتغير معه قوائم النموذج.
+    private fun commonToolsLine(): String {
+        val known = runCatching { AiTools.knownToolNames() }.getOrDefault(emptySet())
+        val live = COMMON_TOOLS.filter { it in known }
+        return if (live.isEmpty()) "" else "أدوات شائعة: " + live.joinToString(", ") + "."
+    }
+
+    private fun groupsLine(): String =
+        "المجموعات: " + ToolGroup.values().joinToString(", ") { it.id } + "."
+
+    private fun protocol(): String = listOf(PROTOCOL_CORE, commonToolsLine(), SCHEMA_HINT, groupsLine(), PROTOCOL_TAIL)
+        .filter { it.isNotBlank() }
+        .joinToString("\n")
 
     /** علامة وجود ترويسة البروتوكول داخل نص الرسالة المُرسلة للموقع. */
     const val HEADER_MARK = "لتنفيذ أداة اكتب في ردك"
@@ -95,7 +113,8 @@ object WebToolBridge {
         if (text.length <= FIRST_MAX) text
         else text.take(FIRST_MAX / 2) + "\n…[اقتُطع الوسط لطول الرسالة]…\n" + text.takeLast(FIRST_MAX / 2)
 
-    private val COMMON_TOOLS = listOf(
+    // LION-TOOL-FIX-3: internal ليتمكن اختبار الاتساق (ToolRegistryConsistencyTest) من التحقق أن كل اسم في القائمة مسجل.
+    internal val COMMON_TOOLS = listOf(
         "file_tree", "file_read", "file_write", "file_edit", "file_apply_patch", "file_diff", "code_doctor", "gate_run",
         "repo_map", "github_latest_run", "github_repo_overview", "github_list_tree", "github_read_file", "github_search_code",
         "github_push_workspace", "github_dispatch", "github_wait_run", "github_run_logs", "build_diagnose",
@@ -105,7 +124,7 @@ object WebToolBridge {
     /** التعليمات + تواقيع الأدوات الشائعة (بلا حاجة لـtools_schema لكل أداة، فتقل الرحلات). */
     private fun header(): String {
         val sigs = runCatching { AiTools.signatures(COMMON_TOOLS) }.getOrDefault("")
-        return if (sigs.isBlank()) PROTOCOL else PROTOCOL + "\n\nتواقيع الأدوات الشائعة:\n" + sigs
+        return if (sigs.isBlank()) protocol() else protocol() + "\n\nتواقيع الأدوات الشائعة:\n" + sigs
     }
 
     const val CONTEXT_START = "[LION_WEB_CONTEXT]"
