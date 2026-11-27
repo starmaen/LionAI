@@ -38,6 +38,38 @@ data class ProviderInfo(
 }
 
 /**
+ * نماذج AIFreeForever المدمجة: لكل نموذج صفحة دردشة /chat/<slug> فتعمل كمزود مستقل (جلسة وسجل مستقلان)
+ * عبر نفس جسر الشبكة والأدوات الخاص بالموقع. أي نموذج آخر من الموقع يُضاف برابطه من «إضافة صفحة».
+ */
+internal val AIFREEFOREVER_MODELS: List<Triple<String, String, String>> = listOf(
+    Triple("sonnet55", "Claude Sonnet 5.5", "claude-sonnet-5-5"),
+    Triple("opus55", "Claude Opus 5.5", "claude-opus-5-5"),
+    Triple("fable51", "Claude Fable 5.1", "claude-fable-5-1"),
+    Triple("gpt6luna", "GPT-6 Luna", "gpt-6-luna"),
+    Triple("gpt5", "GPT-5", "gpt-5"),
+    Triple("gemini4", "Gemini 4 Carbon", "gemini-4-carbon"),
+    Triple("deepseekv4", "DeepSeek V4 Flash", "deepseek-v4-flash"),
+    Triple("kimik26", "Kimi K2.6", "kimi-k2-6"),
+    Triple("qwen37", "Qwen 3.7", "qwen3-7")
+)
+
+internal fun aifreeforeverProviders(): List<ProviderInfo> = AIFREEFOREVER_MODELS.map { (key, name, slug) ->
+    ProviderInfo(
+        id = "aifreeforever_$key",
+        label = "AIFreeForever · $name (بدون مفتاح)",
+        tagline = "مجاني — $name عبر دردشة AIFreeForever",
+        docsUrl = "https://aifreeforever.com/chat/$slug",
+        defaultModel = "default",
+        shortName = "AFF · $name",
+        modelHint = "صفحة النموذج المباشرة على AIFreeForever (جلسة مستقلة). يلتقط الجسر الجواب من بثّ الموقع نفسه " +
+            "كمزود API. الموقع خلف Cloudflare وقد يطلب تحققاً أو رمزاً بالبريد بعد عدة رسائل: أكمله من «الجلسة».",
+        models = listOf("default"),
+        keyless = true,
+        webviewUrl = "https://aifreeforever.com/chat/$slug"
+    )
+}
+
+/**
  * المزودون المدمجون الثابتون. القائمة الفعلية [PROVIDERS] تضيف إليها منصات المستخدم
  * ([UserPlatforms]) وصفحات الويب التي أضافها بالرابط ([UserWebSites]).
  */
@@ -790,9 +822,9 @@ val BUILTIN_PROVIDERS = listOf(
         docsUrl = "https://aifreeforever.com",
         defaultModel = "default",
         shortName = "AIFreeForever",
-        modelHint = "تفتح مباشرة على دردشة Claude Haiku 5.5 (يمكنك إضافة صفحة أي نموذج آخر من الموقع بالرابط " +
-            "مثل aifreeforever.com/chat/gpt-5-mini فتُربط بالجسر والأدوات تلقائياً). الموقع خلف حماية " +
-            "Cloudflare وقد يطلب التحقق مرة واحدة أو رمزاً بالبريد بعد عدة رسائل: أكمله من «الجلسة».",
+        modelHint = "تفتح مباشرة على دردشة Claude Haiku 5.5، ويلتقط الجسر الجواب من بثّ الموقع نفسه كمزود API. " +
+            "نماذج أخرى جاهزة تظهر كمزودات «AIFreeForever · …»، ولأي نموذج آخر أضف رابطه (aifreeforever.com/chat/<نموذج>) " +
+            "فيرث الربط تلقائياً. الموقع خلف حماية Cloudflare وقد يطلب التحقق أو رمزاً بالبريد بعد عدة رسائل: أكمله من «الجلسة».",
         models = listOf("default"),
         keyless = true,
         webviewUrl = "https://aifreeforever.com/chat/claude-haiku-5-5"
@@ -1058,7 +1090,7 @@ val BUILTIN_PROVIDERS = listOf(
         category = "video",
         webviewUrl = "https://app.runwayml.com"
     )
-)
+) + aifreeforeverProviders()
 
 /**
  * المدمجون + المنصات التي أضافها المستخدم (UserPlatforms) + صفحات الويب المضافة بالرابط
