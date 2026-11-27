@@ -133,7 +133,7 @@ class AgentSessionTest {
         // النافذة محدودة دائماً بالسقف
         assertTrue(session.stepCount() <= 60)
         // ما حُذف مُسجّل: العدد وملخصات قصيرة لآخر المحذوف
-        assertEquals(75 + 1 - 60, session.evictedCount) // +1 لخطوة provider في start
+        assertEquals(75 - 60, session.evictedCount) // start بمزود واحد لا يضيف خطوة (الخطوة تُضاف فقط عند handoff)
         val evicted = session.evictedSummary()
         assertTrue(evicted.isNotBlank())
         assertTrue(evicted.contains("file_read"))
@@ -143,7 +143,7 @@ class AgentSessionTest {
         assertTrue(context.contains("لا تفترض نتائج لم تعد في السجل"))
         // التصدير/الاستيراد يحفظان الإفصاح للاستئناف بعد إعادة إنشاء الوكيل
         val exported = session.toJson()
-        assertEquals(75 + 1 - 60, exported.optInt("evicted_count", -1))
+        assertEquals(75 - 60, exported.optInt("evicted_count", -1))
         val restored = AgentSession.fromJson(exported)
         assertEquals(session.evictedCount, restored.evictedCount)
         assertTrue(restored.evictedSummary().isNotBlank())
