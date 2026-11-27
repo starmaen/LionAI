@@ -1,5 +1,6 @@
 /* Runs only by evaluateJavascript on an allowlisted HTTPS top-level page.
- * No Java interface, cookie extraction, fetch, or local tool capability. */
+ * No Java interface, cookie extraction, own network requests, or local tool capability.
+ * (LION-TAP-1 only OBSERVES the page's own fetch/XHR responses for opted-in sites via a cloned stream.) */
 (function () {
   'use strict';
   const C = __LION_CONFIG__;
@@ -17,6 +18,199 @@
     readyState: document.readyState, expectedHosts: C.hosts
   };
   if (location.protocol !== 'https:' || !C.hosts.includes(location.hostname)) return result('origin', pageInfo);
+
+  // ===== LION-TAP-1: التقاط شبكة الصفحة (جسر شبيه بمزود API) =====
+  // يعترض fetch/XHR في الصفحة نفسها (نفس الأصل والكوكيز وحماية Cloudflare) ويقرأ جواب طلب الدردشة الفعلي
+  // من البث، فلا تلوّث الجوابَ عناصرُ الواجهة (اقتراحات/تذييل/«يفكر») ويُعرف الاكتمال بنهاية البث نفسها.
+  // الطلب المعني = أول طلب أُرسل بعد نقرنا ويحمل نص رسالتنا في جسمه. أي فشل هنا يعود تلقائياً لقراءة الصفحة.
+  function tapNorm(s) { return String(s || '').split('\\n').join(' ').split('\\r').join(' ').split('\\t').join(' ').replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase(); }
+  function tapBodyText(b) {
+    try {
+      if (b == null) return '';
+      if (typeof b === 'string') return b;
+      if (typeof FormData !== 'undefined' && b instanceof FormData) {
+        const out = []; b.forEach(function (v) { if (typeof v === 'string') out.push(v); }); return out.join('\n');
+      }
+      if (typeof URLSearchParams !== 'undefined' && b instanceof URLSearchParams) return b.toString();
+      if (typeof Blob !== 'undefined' && b instanceof Blob) return '';
+    } catch (e) {}
+    return '';
+  }
+  function installTap() {
+    if (window.__lionTap) return;
+    const T = window.__lionTap = {calls: [], seq: 0};
+    const CAP = 2000000;
+    function add(url, method, body) {
+      const c = {id: ++T.seq, url: String(url || ''), method: String(method || 'GET').toUpperCase(), body: tapBodyText(body).slice(0, 400000),
+        t0: Date.now(), status: 0, ctype: '', raw: '', done: false, err: '', lastAt: 0};
+      T.calls.push(c); if (T.calls.length > 40) T.calls.shift();
+      return c;
+    }
+    try {
+      const origFetch = window.fetch;
+      if (typeof origFetch === 'function') {
+        window.fetch = function (input, init) {
+          let c = null;
+          try {
+            const isReq = typeof Request !== 'undefined' && input instanceof Request;
+            const method = (init && init.method) || (isReq ? input.method : 'GET');
+            const url = isReq ? input.url : (input && input.url) || input;
+            c = add(url, method, init && init.body);
+            if (isReq && !c.body && c.method !== 'GET') { try { input.clone().text().then(function (t) { c.body = String(t || '').slice(0, 400000); }); } catch (e) {} }
+          } catch (e) { c = null; }
+          const p = origFetch.apply(this, arguments);
+          if (!c) return p;
+          return p.then(function (res) {
+            try {
+              c.status = res.status; c.ctype = (res.headers && res.headers.get('content-type')) || '';
+              const stream = /event-stream|ndjson|x-ndjson|stream/i.test(c.ctype);
+              if (c.method === 'GET' && !stream) { c.done = true; return res; }
+              const clone = res.clone();
+              if (!clone.body || !clone.body.getReader) {
+                clone.text().then(function (t) { c.raw = String(t || '').slice(0, CAP); c.lastAt = Date.now(); c.done = true; }, function (e) { c.err = String(e); c.done = true; });
+                return res;
+              }
+              const reader = clone.body.getReader(), dec = new TextDecoder('utf-8');
+              (function pump() {
+                reader.read().then(function (r) {
+                  if (r.done) { c.raw += dec.decode(); c.done = true; c.lastAt = Date.now(); return; }
+                  if (c.raw.length < CAP) c.raw += dec.decode(r.value, {stream: true});
+                  c.lastAt = Date.now(); pump();
+                }, function (e) { c.err = String(e && e.message || e); c.done = true; });
+              })();
+            } catch (e) { c.done = true; }
+            return res;
+          }, function (e) { c.err = String(e && e.message || e); c.done = true; throw e; });
+        };
+      }
+    } catch (e) {}
+    try {
+      const XO = XMLHttpRequest.prototype.open, XS = XMLHttpRequest.prototype.send;
+      XMLHttpRequest.prototype.open = function (m, u) { this.__lionM = m; this.__lionU = u; return XO.apply(this, arguments); };
+      XMLHttpRequest.prototype.send = function (body) {
+        try {
+          const c = add(this.__lionU, this.__lionM, body), x = this;
+          const upd = function () {
+            try {
+              c.status = x.status; c.ctype = x.getResponseHeader('content-type') || c.ctype;
+              if (x.responseType === '' || x.responseType === 'text') c.raw = String(x.responseText || '').slice(0, CAP);
+              c.lastAt = Date.now();
+            } catch (e) {}
+          };
+          x.addEventListener('progress', upd);
+          x.addEventListener('readystatechange', function () { if (x.readyState >= 3) upd(); });
+          x.addEventListener('loadend', function () { upd(); c.done = true; });
+        } catch (e) {}
+        return XS.apply(this, arguments);
+      };
+    } catch (e) {}
+  }
+  const TAP_SKIP = /^(reasoning|reasoning_content|thinking|thought|thoughts|analysis|role|type|id|model|object|finish_reason|usage|created|index|status|error|code)$/i;
+  function tapStr(v) {
+    if (typeof v === 'string') return v;
+    if (Array.isArray(v)) return v.map(function (x) { return (x && x.thought === true) ? '' : tapStr(x); }).join('');
+    if (v && typeof v === 'object') {
+      if (typeof v.text === 'string' && v.thought !== true && !/think/i.test(String(v.type || ''))) return v.text;
+      return '';
+    }
+    return '';
+  }
+  function tapDelta(o) {
+    if (o == null) return '';
+    if (typeof o === 'string') return o;
+    if (Array.isArray(o)) return o.map(tapDelta).join('');
+    if (typeof o !== 'object') return '';
+    try {
+      if (o.choices && o.choices[0]) {
+        const ch = o.choices[0];
+        if (ch.delta) return tapStr(ch.delta.content != null ? ch.delta.content : ch.delta.text);
+        if (ch.message) return tapStr(ch.message.content);
+        if (ch.text != null) return tapStr(ch.text);
+      }
+      if (o.type === 'content_block_delta' && o.delta) return o.delta.type === 'text_delta' ? tapStr(o.delta.text) : '';
+      if (o.type === 'content_block_start' || o.type === 'message_start' || o.type === 'ping') return '';
+      if (o.candidates && o.candidates[0] && o.candidates[0].content && o.candidates[0].content.parts) return tapStr(o.candidates[0].content.parts);
+      if (typeof o.delta === 'string') return o.delta;
+      if (o.delta && typeof o.delta === 'object') { const d = tapStr(o.delta.text != null ? o.delta.text : o.delta.content); if (d) return d; }
+      if (typeof o.textDelta === 'string') return o.textDelta;
+      if (/text/i.test(String(o.type || '')) && /think|reason/i.test(String(o.type || ''))) return '';
+      const keys = ['response', 'text', 'content', 'token', 'output', 'answer', 'completion', 'chunk', 'reply', 'result', 'message', 'data'];
+      for (let i = 0; i < keys.length; i++) {
+        const v = o[keys[i]];
+        if (typeof v === 'string' && v) return v;
+        if (v && typeof v === 'object' && !TAP_SKIP.test(keys[i])) { const t = tapDelta(v); if (t) return t; }
+      }
+    } catch (e) {}
+    return '';
+  }
+  function tapExtract(c) {
+    const raw = c.raw || '';
+    if (!raw) return '';
+    const pieces = [];
+    const sse = /event-stream/i.test(c.ctype) || /^\s*(data|event|id):/m.test(raw.slice(0, 400));
+    const lines = raw.split(/\r?\n/);
+    let json = false;
+    if (sse) {
+      for (let i = 0; i < lines.length; i++) {
+        const l = lines[i];
+        if (l.indexOf('data:') !== 0) continue;
+        const p = l.slice(5).replace(/^ /, '');
+        if (!p || p === '[DONE]') continue;
+        try { pieces.push(tapDelta(JSON.parse(p))); } catch (e) { pieces.push(p); }
+      }
+    } else {
+      // أسطر JSON متتابعة (NDJSON) أو تنسيق Vercel AI SDK (0:"نص")
+      let parsedLines = 0;
+      for (let i = 0; i < lines.length; i++) {
+        const l = lines[i].trim();
+        if (!l) continue;
+        let m = /^0:(".*")$/.exec(l);
+        if (m) { try { pieces.push(JSON.parse(m[1])); parsedLines++; continue; } catch (e) {} }
+        if (l[0] === '{' && l[l.length - 1] === '}') { try { pieces.push(tapDelta(JSON.parse(l))); parsedLines++; continue; } catch (e) {} }
+      }
+      if (!parsedLines) {
+        const t = raw.trim();
+        if ((t[0] === '{' || t[0] === '[') && c.done) { try { return tapDelta(JSON.parse(t)).trim(); } catch (e) {} json = true; }
+        if (!json && !/^\s*</.test(raw)) return raw.trim();
+        return '';
+      }
+    }
+    const list = pieces.filter(function (p) { return typeof p === 'string'; });
+    if (list.length > 2) {
+      let cumulative = true;
+      for (let i = 1; i < list.length; i++) { if (!list[i].startsWith(list[i - 1])) { cumulative = false; break; } }
+      if (cumulative) return list[list.length - 1].trim();
+    }
+    return list.join('').trim();
+  }
+  function tapPick(st) {
+    const T = window.__lionTap; if (!T) return null;
+    const marker = tapNorm(prompt).slice(0, 40);
+    if (marker.length < 3) return null;
+    const since = (st.clickedAt || 0) - 2500;
+    let learned = ''; try { learned = localStorage.getItem('lion_tap_ep_' + location.hostname) || ''; } catch (e) {}
+    let best = null;
+    for (let i = 0; i < T.calls.length; i++) {
+      const c = T.calls[i];
+      if (c.t0 < since || c.method === 'GET' || !c.body) continue;
+      if (tapNorm(c.body).indexOf(marker) === -1) continue;
+      let path = ''; try { path = new URL(c.url, location.href).pathname; } catch (e) {}
+      const text = tapExtract(c);
+      const score = text.length + (path && path === learned ? 1000000 : 0);
+      if (!best || score >= best.score) best = {c: c, path: path, text: text, score: score};
+    }
+    if (!best) return null;
+    const c = best.c;
+    let error = '';
+    if (c.status >= 400 || (c.done && c.err && !best.text)) {
+      let detail = '';
+      if (c.status >= 400) { try { const j = JSON.parse(c.raw); detail = String(j.error && (j.error.message || j.error) || j.message || j.detail || '').slice(0, 300); } catch (e) { detail = (c.raw || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200); } }
+      error = 'رفض الموقع الطلب (HTTP ' + (c.status || '؟') + (detail ? ': ' + detail : '') + '). إن كان يطلب تحققاً أو رمزاً بالبريد فأكمله من «الجلسة» ثم أعد المحاولة.';
+    }
+    if (best.text && best.path) { try { localStorage.setItem('lion_tap_ep_' + location.hostname, best.path); } catch (e) {} }
+    return {text: best.text, done: c.done, error: error, diag: best.path + ':' + c.status + ':' + (best.text || '').length + (c.done ? ':done' : ':live')};
+  }
+  if (C.tap === true) { try { installTap(); } catch (e) {} }
   function visible(n) {
     if (!n) return false;
     try {
@@ -504,12 +698,17 @@
     // الجواب هو ما بعد رسالتنا. نأخذ ما قبلها فقط للصفحات الأحدث-أولاً (newestFirst)؛ وإلا التقطنا بقايا الدور السابق.
     let answer = (C.newestFirst === true && prior.length > after.length) ? prior : after;
     if (collapsed(answer) === collapsed(expectedText())) answer = '';
+    if (answer && Array.isArray(C.noise)) {
+      C.noise.forEach(function (src) { try { answer = answer.replace(new RegExp(src, 'gi'), ''); } catch (e) {} });
+      answer = answer.replace(/\n{3,}/g, '\n\n').trim();
+    }
     return {shown: true, answer: answer};
   }
   // مؤشرات «الموقع ما زال يعمل» عندما لا يُعرف زر الإيقاف الخاص به: بدونها كان السكون القصير
   // (تفكير/بحث/استدعاء أداة) يُحسب اكتمالاً فيصل الجواب مقطوعاً.
   function genericBusy() {
     try {
+      if (C.busyText) { try { if (new RegExp(C.busyText, 'i').test(document.body.innerText || '')) return true; } catch (e) {} }
       return nodes('[aria-busy="true"], [data-is-streaming="true"], [data-streaming="true"], [class*="streaming"], [class*="typing-indicator"], [class*="is-generating"]').some(visible);
     } catch (e) { return false; }
   }
@@ -822,6 +1021,23 @@
       const stopping = explicitStop || busyNow || (state.sent && genericStop());
       const info = 'a=' + list.length + ' new=' + (isNew ? 1 : 0) + ' shown=' + (fb.shown ? 1 : 0) +
         ' stop=' + (stopping ? 1 : 0) + ' len=' + (value || '').length;
+      // LION-TAP-1: جواب البث الشبكي للموقع (إن وُجد) أدق من قراءة الصفحة ويحدد الاكتمال بنهاية البث.
+      if (C.tap === true) {
+        let tp = null;
+        try { tp = tapPick(state); } catch (e) { tp = null; }
+        if (tp) {
+          if (!state.sent) { state.sent = true; persistState(state); }
+          const tinfo = info + ' tap=' + tp.diag;
+          if (tp.error && !tp.text) return result('site_error', {text: tp.error, diag: tinfo});
+          if (tp.text) {
+            if (tp.text !== state.last) { state.last = tp.text; state.changed = Date.now(); }
+            const tdone = tp.done && Date.now() - state.changed >= 350;
+            return result(tdone ? 'complete' : 'streaming',
+              {text: tp.text, generating: !tp.done, observedStop: true, viaFallback: false, diag: tinfo});
+          }
+          if (!tp.done) return result('sent', {generating: true, diag: tinfo});
+        }
+      }
       if (C.error) {
         // The site answered with its own error message instead of a reply: surface it, don't treat it as an answer.
         const errs = nodes(C.error).filter(function (n) { return visible(n) && state.baselineErr.indexOf(n) === -1; })

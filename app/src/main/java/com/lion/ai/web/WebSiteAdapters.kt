@@ -4,6 +4,7 @@ import java.net.URI
 import org.json.JSONObject
 import com.lion.ai.Message
 import com.lion.ai.data.UserWebSites
+import com.lion.ai.providers.AIFREEFOREVER_MODELS
 import com.lion.ai.providers.PROVIDERS
 import com.lion.ai.providers.ProviderGroup
 import com.lion.ai.providers.ProviderInfo
@@ -22,7 +23,13 @@ data class WebSiteAdapter(
     /** Selector of the site's own error message (shown instead of a reply); empty = none known. */
     val error: String = "",
     /** مداخل بديلة لنفس الخدمة تُجرَّب آلياً عند فشل تحميل المدخل الأساسي (رفض/تحويل). */
-    val altUrls: List<String> = emptyList()
+    val altUrls: List<String> = emptyList(),
+    /** true = التقاط شبكة الصفحة: يقرأ الجسر جواب طلب الدردشة الفعلي من بثّ الموقع (كمزود API) بدل نص الصفحة. */
+    val tap: Boolean = false,
+    /** تعابير نمطية تُحذف من الجواب الملتقط من نص الصفحة (تذييل/مؤشرات الموقع). */
+    val noise: List<String> = emptyList(),
+    /** تعبير نمطي لنص مؤشر «الموقع يعمل الآن» (مثل «AI is thinking») حين لا يوجد زر إيقاف معروف. */
+    val busyText: String = ""
 ) {
     /** النطاقات المقبولة: المعرَّفة + ما تعلّمه الجسر من تحويل صفحة أضافها المستخدم (www ← chat وأمثالها). */
     fun allHosts(): Set<String> = hosts + (learnedHosts[id] ?: emptySet())
@@ -53,6 +60,7 @@ data class WebSiteAdapter(
     fun json(): JSONObject = JSONObject().put("id", id).put("hosts", org.json.JSONArray(allHosts().toList()))
         .put("input", input).put("send", send).put("answer", answer)
         .put("stop", stop).put("complete", complete).put("fallback", fallback).put("joinAnswers", joinAnswers).put("settleMs", settleMs).put("error", error)
+        .put("tap", tap).put("noise", org.json.JSONArray(noise)).put("busyText", busyText)
 }
 
 object WebSiteAdapters {
@@ -78,7 +86,30 @@ object WebSiteAdapters {
         /** true = use only this site's answer selector, not the generic assistant-role ones. */
         val exclusiveAnswer: Boolean = false,
         val error: String = "",
-        val altUrls: List<String> = emptyList()
+        val altUrls: List<String> = emptyList(),
+        val tap: Boolean = false,
+        val noise: List<String> = emptyList(),
+        val busyText: String = ""
+    )
+
+    /**
+     * AIFreeForever (Astro): لكل نموذج صفحة دردشة مباشرة /chat/<model> فيها مربع الكتابة مفتوحاً (الجذر يفتح واجهة
+     * «نص/صور» فلا يصل الجسر إلى الحقل). المحرر textarea بنص إرشادي «Ask AI anything…» وفي المحادثة «Reply to …»،
+     * وزر الإرسال سهم أيقوني بلا تسمية (يكشفه الجسر بالموضع). الصفحة تخلط الجواب بأزرار نسخ/تعديل وتذييل
+     * «You are chatting with AI…» واقتراحات متابعة ومؤشر «AI is thinking»، ولا سمة دور ثابتة للجواب؛ لذلك
+     * LION-TAP-1: يُقرأ الجواب من بثّ طلب الدردشة نفسه (كمزود API) ويبقى التقاط الصفحة احتياطاً بحذف الضجيج المعروف.
+     * الموقع خلف Cloudflare وقد يطلب رمز تحقق بالبريد بعد عدة رسائل: يعرض الجسر سببه (رفض الطلب) ولا يخمّن.
+     */
+    private val AIFF_BASE = Spec(
+        hosts = setOf("aifreeforever.com", "www.aifreeforever.com"),
+        input = "textarea[placeholder*='Ask AI' i], textarea[placeholder*='Reply to' i], textarea[placeholder*='Message' i]",
+        settleMs = 5000,
+        tap = true,
+        busyText = "AI is thinking",
+        noise = listOf(
+            "You are chatting with AI \\([^)]*\\)\\. It is not human and can make mistakes\\.?",
+            "AI is thinking"
+        )
     )
 
     /** Site extras are UNIONED with the generic selectors so a narrow site rule cannot disable the shared bridge. */
@@ -231,17 +262,8 @@ object WebSiteAdapters {
             error = "#errorpopup",
             settleMs = 3500
         ),
-        // AIFreeForever (Astro): لكل نموذج صفحة دردشة مباشرة /chat/<model> فيها مربع الكتابة مفتوحاً. الجذر
-        // aifreeforever.com يفتح واجهة بوضعي «نص/صور» فلا يصل الجسر إلى حقل الدردشة. المحرر في الصفحة الأولى
-        // textarea بنص إرشادي «Ask AI anything…» وفي صفحة المحادثة «Reply to <النموذج>…»، وزر الإرسال سهم
-        // أيقوني بلا تسمية (يكشفه الجسر بالموضع). الجواب بلا سمة دور ثابتة: نعتمد المحددات العامة والالتقاط
-        // الاحتياطي بنص الصفحة، وتُضبط محددات أدق من «تقرير البنية» عند الحاجة. الموقع خلف Cloudflare وقد يطلب
-        // رمز تحقق بالبريد بعد عدة رسائل: يعرض الجسر سببه ولا يخمّن.
-        "aifreeforever_web" to Spec(
+        "aifreeforever_web" to AIFF_BASE.copy(
             url = "https://aifreeforever.com/chat/claude-haiku-5-5",
-            hosts = setOf("aifreeforever.com", "www.aifreeforever.com"),
-            input = "textarea[placeholder*='Ask AI' i], textarea[placeholder*='Reply to' i], textarea[placeholder*='Message' i]",
-            settleMs = 5000,
             altUrls = listOf(
                 "https://aifreeforever.com/chat/claude-sonnet-5-5",
                 "https://aifreeforever.com/chat/gpt-5-mini",
@@ -253,7 +275,9 @@ object WebSiteAdapters {
             input = "ms-autosize-textarea textarea, textarea",
             answer = "ms-chat-turn[data-role='model'], ms-model-turn, .model-response"
         )
-    )
+    ) + AIFREEFOREVER_MODELS.associate { (key, _, slug) ->
+        "aifreeforever_$key" to AIFF_BASE.copy(url = "https://aifreeforever.com/chat/$slug")
+    }
 
     /** مواصفات موقع مدمج يطابق نطاق الرابط؛ null إن لم يُعرف الموقع. */
     internal fun specForHost(url: String): Spec? {
@@ -297,7 +321,8 @@ object WebSiteAdapters {
                 else union(custom?.answer.orEmpty(), spec.answer, ANSWER),
                 union(custom?.stop.orEmpty(), spec.stop, STOP),
                 union(spec.complete, COMPLETE),
-                spec.fallback, spec.joinAnswers, settle, spec.error, spec.altUrls
+                spec.fallback, spec.joinAnswers, settle, spec.error, spec.altUrls,
+                spec.tap, spec.noise, spec.busyText
             )
         }
 
@@ -307,7 +332,9 @@ object WebSiteAdapters {
             ?.trim()?.takeIf { it.isNotEmpty() } ?: default
         return base.copy(input = setting("input", base.input), send = setting("send", base.send),
             answer = setting("answer", base.answer), stop = setting("stop", base.stop),
-            complete = setting("complete", base.complete))
+            complete = setting("complete", base.complete),
+            // «محددات المطور»: web_dom_<id>_tap = 1 يفعّل التقاط الشبكة لأي موقع، 0 يعطّله.
+            tap = when (setting("tap", "")) { "1", "true" -> true; "0", "false" -> false; else -> base.tap })
     }
 
     /** كل مزودات الويب المعرَّفة (المدمجة + ما أُضيف يدوياً بالرابط): للبحث بنطاق الصفحة. */
