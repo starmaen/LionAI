@@ -52,7 +52,9 @@ class ContinuityRoutingTest {
     @Test fun hiddenMutationPathsAreClassifiedBeforeExecution() {
         assertTrue(AiTools.isMutation(ToolCall("web_api",org.json.JSONObject().put("method","POST"),"")))
         assertFalse(AiTools.isMutation(ToolCall("web_api",org.json.JSONObject().put("method","GET"),"")))
-        assertTrue(AiTools.isMutation(ToolCall("db_query",org.json.JSONObject(),"")))
+        // LION-DB-SPLIT-1: db_query قراءة خالصة الآن، والكتابة عبر db_execute (write=true)
+        assertTrue(AiTools.isMutation(ToolCall("db_execute",org.json.JSONObject(),"")))
+        assertFalse(AiTools.isMutation(ToolCall("db_query",org.json.JSONObject(),"")))
         assertTrue(AiTools.isMutation(ToolCall("mcp_call",org.json.JSONObject(),"")))
         assertFalse(AiTools.isMutation(ToolCall("github_read_file",org.json.JSONObject(),"")))
     }
