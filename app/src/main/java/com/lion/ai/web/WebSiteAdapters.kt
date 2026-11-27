@@ -4,6 +4,7 @@ import java.net.URI
 import org.json.JSONObject
 import com.lion.ai.Message
 import com.lion.ai.data.UserWebSites
+import com.lion.ai.providers.AIFREEFOREVER_MODELS
 import com.lion.ai.providers.PROVIDERS
 import com.lion.ai.providers.ProviderGroup
 import com.lion.ai.providers.ProviderInfo
