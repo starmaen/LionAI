@@ -53,4 +53,21 @@ internal object TodoPlan {
     fun load(prefs: SharedPreferences, chatId: String): List<Item> = runCatching {
         parse(JSONArray(prefs.getString("todo_" + chatId, "[]")))
     }.getOrDefault(emptyList())
+
+
+    /**
+     * بوابة الخطة: تعديل بلا خطة مكتوبة = تنفيذ أعمى. تُفحص قبل أول أداة تعديل في المهمة،
+     * فإن لم تكن هناك خطة محفوظة لهذه المحادثة ولم يكتبها المزود بعد، تُعاد رسالة توجيه واحدة
+     * إلى todo_write بدل تنفيذ التعديل. لا تُمنع القراءة ولا الأسئلة ولا المهام القصيرة التي
+     * كتب المزود خطتها فعلاً.
+     *
+     * @return نص التوجيه إن لزم المنع، أو null إن كان التنفيذ مسموحاً.
+     */
+    fun gate(prefs: SharedPreferences, chatId: String, mutationRequested: Boolean, planWritten: Boolean): String? {
+        if (!mutationRequested || planWritten || chatId.isBlank()) return null
+        if (load(prefs, chatId).isNotEmpty()) return null
+        return "⛔ لا تعديل قبل خطة مكتوبة. استدعِ todo_write أولاً بخطوات المهمة " +
+            "(بند لكل مطلوب، وحالة أول بند in_progress)، ثم أعد المحاولة. " +
+            "الخطة شرط مسبق لأول أداة تعديل في المهمة، لا اختيار."
+    }
 }

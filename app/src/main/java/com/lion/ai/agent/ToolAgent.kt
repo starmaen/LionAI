@@ -631,7 +631,8 @@ object ToolAgent {
         private val stats = RoundStats()
         private var syntaxVerified = false
         private var autoVerifyRuns = 0
-        private var planNudges = 0
+                private var planNudges = 0
+        private var planGateNudges = 0
         private var criteria: List<String> = emptyList()
         private val analysisRequest = AnalysisProtocol.isAnalysis(userRequest, readOnly)
         private var groundingNudges = 0
@@ -866,7 +867,8 @@ object ToolAgent {
         /** عدد مرات تدخل كل بوابة في هذه المهمة: يبيّن أي مزود يحتاج «وصاية» أكثر من غيره. */
         private fun gateLine(): String? = InterventionReport.format(
             listOf(
-                "تذكير التحقق" to gateNudges, "فحص صياغة آلي" to autoVerifyRuns, "بوابة الاكتمال" to planNudges,
+                                "تذكير التحقق" to gateNudges, "فحص صياغة آلي" to autoVerifyRuns, "بوابة الاكتمال" to planNudges,
+                "بوابة الخطة" to planGateNudges,
                 "ارتكاز الأدلة" to groundingNudges, "انتظار البناء" to ciNudges, "تذكير الإنهاء" to endNudges,
                 "بدء بالأدوات" to nudges, "تكرار" to repeatNudges, "ملاحظات مُدرجة" to injectedNotes
             )
@@ -1579,6 +1581,23 @@ object ToolAgent {
             // LION-AGENT-FIX-1: انتظار قرار المستخدم يُسجَّل ABORT على النتيجة والجلسة.
             session?.markStopped(StopKind.ABORT)
             return Turn.Done(Result(askWithReport(question), used, complete = false, responded = memory.responded, stopKind = StopKind.ABORT))
+        }
+                        // بوابة الخطة: أول أداة تعديل في المهمة تتطلب خطة مكتوبة بـ todo_write، فلا تنفيذ أعمى.
+        // لا تُمنع القراءة ولا الأسئلة، ولا تُمنع المهمة إن كانت الخطة محفوظة من خطوة سابقة في المحادثة نفسها.
+        if (planGateNudges < 2 && calls.any { AiTools.isMutation(it) }) {
+            val block = TodoPlan.gate(
+                prefs, session?.chatId.orEmpty(),
+                mutationRequested = true,
+                planWritten = "todo_write" in used
+            )
+            if (block != null) {
+                planGateNudges++
+                session?.recordNote("منعت أداة تعديل قبل كتابة خطة (بوابة الخطة $planGateNudges/2)")
+                historyBuffer.add(ChatTurn("user", current))
+                historyBuffer.add(ChatTurn("assistant", reply))
+                current = block
+                return Turn.Next(current)
+            }
         }
         // قراءات مستقلة متعددة في الدفعة نفسها تُنفَّذ بالتوازي؛ التسجيل والحوكمة تبقى تسلسلية كما هي.
         val prefetched = java.util.IdentityHashMap<ToolCall, ToolResult>()
