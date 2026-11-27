@@ -1582,9 +1582,9 @@ object ToolAgent {
             session?.markStopped(StopKind.ABORT)
             return Turn.Done(Result(askWithReport(question), used, complete = false, responded = memory.responded, stopKind = StopKind.ABORT))
         }
-                        // بوابة الخطة: أول أداة تعديل في المهمة تتطلب خطة مكتوبة بـ todo_write، فلا تنفيذ أعمى.
+        // بوابة الخطة: أول أداة تعديل في المهمة تتطلب خطة مكتوبة بـ todo_write، فلا تنفيذ أعمى.
         // لا تُمنع القراءة ولا الأسئلة، ولا تُمنع المهمة إن كانت الخطة محفوظة من خطوة سابقة في المحادثة نفسها.
-        if (planGateNudges < 2 && calls.any { AiTools.isMutation(it) }) {
+        if (planGateNudges < 2 && !readOnly && !WriteIntent.isReadOnlyRequest(userRequest) && calls.any { AiTools.isMutation(it) }) {
             val block = TodoPlan.gate(
                 prefs, session?.chatId.orEmpty(),
                 mutationRequested = true,
