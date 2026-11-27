@@ -88,6 +88,17 @@ class AgentMethodologyTest {
         assertTrue(TodoPlan.load(prefs, "other").isEmpty())
     }
 
+        // ---- بوابة الخطة: لا تعديل قبل خطة مكتوبة
+    @Test fun planGateBlocksMutationWithoutPlan() {
+        val prefs = FakePrefs()
+        assertNotNull(TodoPlan.gate(prefs, "c1", mutationRequested = true, planWritten = false))
+        assertNull(TodoPlan.gate(prefs, "c1", mutationRequested = false, planWritten = false))
+        assertNull(TodoPlan.gate(prefs, "c1", mutationRequested = true, planWritten = true))
+        assertNull(TodoPlan.gate(prefs, "", mutationRequested = true, planWritten = false))
+        TodoPlan.save(prefs, "c1", listOf(TodoPlan.Item("خطوة", "pending")))
+        assertNull(TodoPlan.gate(prefs, "c1", mutationRequested = true, planWritten = false))
+    }
+
     @Test fun todoToolIsInLeanSetAndMetaGroup() {
         assertTrue("todo_write" in ToolAgent.LEAN_TOOLS)
         val spec = AiTools.spec(setOf(ToolGroup.META), FakePrefs())
