@@ -316,7 +316,10 @@ object LlmClient {
                 val shaped = WebToolBridge.plan(route.provider, systemPrompt, message)
                 // معرّف المحادثة يأتي من الطلب نفسه؛ ActiveChat متغير عام يتغير عند تبديل علامة التبويب
                 // فيوجّه الرد/إعادة التحميل/الانعكاس إلى محادثة خاطئة.
-                val chatKey = chatId.ifBlank { ActiveChat.id }
+                // LION-CHAT-KEEP-2: إن فارغ الاثنان كان المفتاح `web_chat_url_{provider}_` بلا لاحقة
+                // فتصبح خانة مشتركة تُطمسها كل محادثة وتفقد رابطها المحفوظ. «default» ثابتة
+                // فنفس الجلسة تقرأ وتكتب الخانة نفسها دائماً بدل تصادم متغيّر.
+                val chatKey = chatId.ifBlank { ActiveChat.id }.ifBlank { "default" }
                 val (recapFull, recapDelta) = WebToolBridge.recaps(route.provider, chatKey, history)
                 val result = WebSessionTransport.exchange(
                     route.provider, shaped.text, remaining, shaped.fresh, recapFull, recapDelta,

@@ -1340,6 +1340,9 @@ internal class AndroidWebSessionHost(
  * سياسة استشفاء جلسة الويب قبل إرسال الرسالة (معزولة لاختبار JVM المباشر دون WebView).
  * القاعدة الذهبية: لا إعادة محاولة مطلقاً إذا أُرسلت الرسالة (submitted == true) أو سُجّلت محاولة استشفاء سابقة،
  * ولا عند أخطاء الشهادة (SSL) أو رفض الصلاحية الصريح (HTTP 401/403).
+ * LION-CHAT-KEEP-1: رابط المحادثة المحفوظ يُحذف فقط عند فشل حاسم (HTTP 404/410)؛ الأخطاء العابرة
+ * (5xx/429/408، PAGE_ERROR، LOAD_TIMEOUT) تُبقيه كما هو — تحميل متعثر واحد لا يجدر به أن يفقد
+ * ارتباط التطبيق بخيط المحادثة على الموقع للأبد، فالرابط قد يعمل من المحاولة التالية.
  */
 internal object WebPreSubmitRecovery {
     enum class Trigger { RENDER_GONE, PAGE_ERROR, HTTP_ERROR, SSL_ERROR, LOAD_TIMEOUT }
@@ -1371,9 +1374,10 @@ internal object WebPreSubmitRecovery {
                 )
                 httpStatus in 500..599 || httpStatus == 429 || httpStatus == 408 -> Decision(
                     recover = true,
-                    clearSavedChatUrl = restoredChatUrl,
+                    // LION-CHAT-KEEP-1: خطأ خادم عابر لا يحذف رابط المحادثة المحفوظ.
+                    clearSavedChatUrl = false,
                     fallbackToBaseUrl = restoredChatUrl,
-                    reason = "خطأ خادم عابر (HTTP $httpStatus) قبل الإرسال؛ أعيد التحميل مرة واحدة"
+                    reason = "خطأ خادم عابر (HTTP $httpStatus) قبل الإرسال؛ أعيد التحميل مرة واحدة (رابط محادثتك يبقى محفوظاً)"
                 )
                 else -> Decision(false)
             }
@@ -1385,15 +1389,17 @@ internal object WebPreSubmitRecovery {
             )
             Trigger.PAGE_ERROR -> Decision(
                 recover = true,
-                clearSavedChatUrl = restoredChatUrl,
+                // LION-CHAT-KEEP-1: فشل تحميل عابر لا يحذف رابط المحادثة المحفوظ.
+                clearSavedChatUrl = false,
                 fallbackToBaseUrl = restoredChatUrl,
-                reason = "تعذّر التحميل الأولي قبل الإرسال؛ أعيد التحميل تلقائياً مرة واحدة"
+                reason = "تعذّر التحميل الأولي قبل الإرسال؛ أعيد التحميل تلقائياً مرة واحدة (رابط محادثتك يبقى محفوظاً)"
             )
             Trigger.LOAD_TIMEOUT -> Decision(
                 recover = true,
-                clearSavedChatUrl = restoredChatUrl,
+                // LION-CHAT-KEEP-1: مهلة تحميل عابرة لا تحذف رابط المحادثة المحفوظ.
+                clearSavedChatUrl = false,
                 fallbackToBaseUrl = true,
-                reason = "تأخر التحميل الأولي 30ث قبل الإرسال؛ أعيد فتح المدخل الأساسي مرة واحدة"
+                reason = "تأخر التحميل الأولي 30ث قبل الإرسال؛ أعيد فتح المدخل الأساسي مرة واحدة (رابط محادثتك يبقى محفوظاً)"
             )
         }
     }
