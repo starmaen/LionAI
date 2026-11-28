@@ -130,6 +130,7 @@ import com.lion.ai.agent.PendingAction
 import com.lion.ai.ui.LionApp
 import com.lion.ai.web.WebSessionPanel
 import com.lion.ai.web.WebSource
+import com.lion.ai.tools.McpServerControl
 
 data class Message(
     val text: String,
@@ -148,6 +149,12 @@ data class Message(
 data class Contact(val name: String, val number: String, val normalized: String? = null)
 
 class MainActivity : ComponentActivity() {
+    private val termuxPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) McpServerControl.autoStart(this@MainActivity) { }
+    }
+
     override fun onStop() {
         runCatching { com.lion.ai.data.ChatRepository.flushPending() }
         super.onStop()
@@ -156,6 +163,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        McpServerControl.autoStart(this) { termuxPermission.launch(McpServerControl.PERMISSION) }
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
