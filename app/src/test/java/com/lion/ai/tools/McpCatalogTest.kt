@@ -32,6 +32,18 @@ class McpCatalogTest {
     }
 
     @Test
+    fun fetchServersAreLocalCommands() {
+        val official = McpCatalog.byId("fetch")
+        assertTrue(official != null && !official.remote)
+        assertEquals("uvx mcp-server-fetch", official!!.target)
+        val node = McpCatalog.byId("fetch-node")
+        assertTrue(node != null && !node.remote)
+        assertTrue("fetch-node يجب أن يعمل بـ npx", node!!.target.startsWith("npx -y "))
+        assertTrue(McpCatalog.isCatalogRef("fetch"))
+        assertTrue(McpCatalog.isCatalogRef("fetch-node"))
+    }
+
+    @Test
     fun githubEndpointIsOfficial() {
         val github = McpCatalog.byId("github")
         assertTrue(github != null)
