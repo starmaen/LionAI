@@ -1,5 +1,7 @@
 package com.lion.ai.agent
 
+import com.lion.ai.core.MergeIntent
+
 /**
  * آلة حالات واحدة لدورة العمل على مشروع: فهم ← استنساخ ← فرع ← تعديل ← تحقق ← دفع ← بناء ← إصلاح ← دمج.
  *
@@ -116,7 +118,7 @@ internal class PhaseTracker {
         val step = when {
             pushed && !prDone && PR_REQUEST.containsMatchIn(request) ->
                 "لم تكتمل المهمة: طلب المستخدم فتح PR ولم تستدعِ github_create_pr بعد. استدعِه الآن من فرع العمل إلى الفرع الافتراضي، ثم تابع البناء بـ github_wait_run."
-            phase == Phase.BUILD_OK && prDone && "github_merge_pr" !in used && MERGE_REQUEST.containsMatchIn(request) ->
+            phase == Phase.BUILD_OK && prDone && "github_merge_pr" !in used && MergeIntent.requested(request) ->
                 "لم تكتمل المهمة: نجح البناء وطلب المستخدم الدمج صراحةً ولم تستدعِ github_merge_pr بعد. استدعِه الآن للـ PR نفسه " +
                     "(ستظهر بطاقة موافقة)، ثم أكمل ما بقي من خطواته (مثل حذف الفرع) وأعطِ الملخص النهائي."
             else -> null
@@ -138,11 +140,6 @@ internal class PhaseTracker {
         val PUSH = setOf("push_workspace", "commit_files", "write_file", "delete_file")
         val PR_REQUEST = Regex(
             "(?:\\bPR\\b|pull\\s*request|بول\\s*ريكوست|طلب\\s*(?:سحب|دمج))", RegexOption.IGNORE_CASE
-        )
-        // أمر دمج صريح فقط («ادمج» أو «ثم الدمج» أو merge the PR)؛ «لا تدمج» لا يطابق فلا يُدفَع المزود إلى دمج ممنوع.
-        val MERGE_REQUEST = Regex(
-            "(?:(?<![\\p{L}])[اأإ]دمج(?![\\p{L}])|(?:ثم|و)\\s*(?:من\\s*ثم\\s*)?الدمج|\\bmerge\\s+(?:the\\s+)?(?:pr|pull))",
-            RegexOption.IGNORE_CASE
         )
     }
 }
