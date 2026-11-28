@@ -49,7 +49,7 @@ object OpenCodeConfig {
         if (clean.startsWith("http://") || clean.startsWith("https://")) {
             entry.put("type", "remote").put("url", clean).put("timeout", REMOTE_MCP_TIMEOUT_MS)
             val headers = parsePairs(extras, ':', '=')
-            if (headers.length() > 0) entry.put("headers", headers)
+            if (headers.length() > 0) entry.put("headers", headers).put("oauth", false)
         } else {
             val parts = clean.split(Regex("\\s+")).filter { it.isNotBlank() }.map(::guestPath)
             entry.put("type", "local").put("command", JSONArray(parts)).put("timeout", LOCAL_MCP_TIMEOUT_MS)
@@ -85,6 +85,11 @@ object OpenCodeConfig {
             }
             e.optJSONObject("environment")?.let { env ->
                 env.keys().asSequence().toList().forEach { k -> env.put(k, guestPath(env.optString(k))) }
+            }
+            if (e.optString("type", "local") == "remote") {
+                val url = e.optString("url")
+                if (url.startsWith("/http")) e.put("url", url.trimStart('/'))
+                if (e.has("headers") && !e.has("oauth")) e.put("oauth", false)
             }
             if (!e.has("timeout")) {
                 e.put("timeout", if (e.optString("type", "local") == "remote") REMOTE_MCP_TIMEOUT_MS else LOCAL_MCP_TIMEOUT_MS)
