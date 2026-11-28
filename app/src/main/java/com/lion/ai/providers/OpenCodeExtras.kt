@@ -60,6 +60,7 @@ fun OpenCodeExtrasCard() {
     var agentName by remember { mutableStateOf("") }
     var agentDesc by remember { mutableStateOf("") }
     var agentPrompt by remember { mutableStateOf("") }
+    var mcpDetail by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
         val (c, r) = withContext(Dispatchers.IO) {
@@ -205,6 +206,9 @@ fun OpenCodeExtrasCard() {
                         Text(st, color = if (st.startsWith("✅")) Color(0xFFEDEDED) else if (st.startsWith("❌")) Color(0xFFEDEDED) else XMUTED, fontSize = 11.sp)
                     }
                 }
+                TextButton(onClick = { mcpDetail = OpenCodeConfig.describeMcp(config, m.name) }) {
+                    Text("الإعداد", color = XGOLD, fontSize = 11.sp)
+                }
                 TextButton(enabled = !busy, onClick = { applyConfig { OpenCodeConfig.removeMcp(it, m.name) } }) {
                     Text("حذف", color = Color(0xFFEDEDED), fontSize = 11.sp)
                 }
@@ -251,6 +255,9 @@ fun OpenCodeExtrasCard() {
         ) { Text("حفظ القواعد", color = Color(0xFF0D0D0D)) }
 
         // 4) وكلاء مخصصون
+        if (mcpDetail.isNotBlank()) {
+            Text(mcpDetail, color = XMUTED, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+        }
         Spacer(Modifier.height(6.dp))
         Text("🤖 وكلاء مخصصون", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
         Text("وكيل فرعي بتعليمات خاصة (مراجع كود، مختبِر…) يستدعيه OpenCode عند الحاجة.", color = XMUTED, fontSize = 11.sp)
