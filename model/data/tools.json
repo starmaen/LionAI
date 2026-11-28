@@ -160,6 +160,7 @@
  "manifest_validate",
  "mcp_add_server",
  "mcp_call",
+ "mcp_catalog",
  "mcp_list_tools",
  "mcp_ping",
  "mcp_remove_server",
