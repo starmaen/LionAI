@@ -34,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import com.lion.ai.tools.McpServerControl
 
 private val XGOLD = Color(0xFFEDEDED)
 private val XMUTED = Color(0xFF9A9A9A)
@@ -194,6 +195,7 @@ fun OpenCodeExtrasCard() {
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A2A))
             ) { Text("اختبار الأوامر", color = XGOLD, fontSize = 11.sp) }
         }
+        LocalMcpSection()
         OpenCodeConfig.mcpList(config).forEach { m ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -220,6 +222,7 @@ fun OpenCodeExtrasCard() {
             onClick = {
                 val n = mcpName; val t = mcpTarget; val x = mcpExtras
                 applyConfig { OpenCodeConfig.addMcp(it, n, t, x) }
+                scope.launch(Dispatchers.IO) { McpServerControl.onMcpAdded(context, n, t) }
                 mcpName = ""; mcpTarget = ""; mcpExtras = ""
             },
             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEDEDED))
