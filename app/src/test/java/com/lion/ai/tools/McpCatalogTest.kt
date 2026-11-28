@@ -77,6 +77,38 @@ class McpCatalogTest {
     }
 
     @Test
+    fun gitmcpEndpointIsFreeAndVerified() {
+        val gitmcp = McpCatalog.byId("gitmcp")
+        assertTrue(gitmcp != null)
+        assertEquals("https://gitmcp.io/docs", gitmcp!!.target)
+        assertFalse("gitmcp مجاني بلا توكن", gitmcp.needsToken)
+    }
+
+    @Test
+    fun huggingfaceEndpointIsPresent() {
+        val hf = McpCatalog.byId("huggingface")
+        assertTrue(hf != null)
+        assertEquals("https://huggingface.co/mcp", hf!!.target)
+        assertFalse(hf.needsToken)
+    }
+
+    @Test
+    fun cloudflareDocsEndpointIsPresent() {
+        val cf = McpCatalog.byId("cloudflare")
+        assertTrue(cf != null)
+        assertEquals("https://docs.mcp.cloudflare.com/mcp", cf!!.target)
+        assertFalse(cf.needsToken)
+    }
+
+    @Test
+    fun exaRequiresToken() {
+        val exa = McpCatalog.byId("exa")
+        assertTrue(exa != null)
+        assertEquals("https://mcp.exa.ai/mcp", exa!!.target)
+        assertTrue("exa يتطلب مفتاح API", exa.needsToken)
+    }
+
+    @Test
     fun describeListsEveryEntryWithGuidance() {
         val text = McpCatalog.describe()
         for (entry in McpCatalog.ALL) {

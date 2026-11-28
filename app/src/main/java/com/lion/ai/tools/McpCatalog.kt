@@ -43,6 +43,30 @@ object McpCatalog {
             target = "https://learn.microsoft.com/api/mcp",
             needsToken = false,
             description = "توثيق Microsoft/Azure الرسمي مع مقالات كاملة."
+        ),
+        McpCatalogEntry(
+            "gitmcp", "GitMCP — توثيق أي مستودع", remote = true,
+            target = "https://gitmcp.io/docs",
+            needsToken = false,
+            description = "توثيق محدّث لأي مستودع GitHub عام مباشرة من مصدره؛ يكمّل deepwiki بمهام التطوير (تحقّق منه بتشغيل فعلي)."
+        ),
+        McpCatalogEntry(
+            "huggingface", "Hugging Face — النماذج والبيانات", remote = true,
+            target = "https://huggingface.co/mcp",
+            needsToken = false,
+            description = "بحث النماذج ومجموعات البيانات والمساحات على Hugging Face؛ مفيد لمهام الذكاء الاصطناعي (قد يطلب دخولاً لبعض العمليات المتقدمة)."
+        ),
+        McpCatalogEntry(
+            "cloudflare", "Cloudflare Docs — بحث التوثيق", remote = true,
+            target = "https://docs.mcp.cloudflare.com/mcp",
+            needsToken = false,
+            description = "بحث ذكي في توثيق Cloudflare كامل (Workers وPages وR2 وغيرها) مع اقتباسات مباشرة."
+        ),
+        McpCatalogEntry(
+            "exa", "Exa — بحث ويب دلالي", remote = true,
+            target = "https://mcp.exa.ai/mcp",
+            needsToken = true,
+            description = "بحث دلالي قوي في الويب بنتائج نظيفة أفضل من بحث الكلمات المفتاحية؛ يتطلب مفتاح Exa API كتوكن."
         )
     )
 
