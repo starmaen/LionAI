@@ -168,6 +168,9 @@ object AiTools {
         Def("web_search", ToolGroup.WEB, """{"query":"..."}""", "بحث ويب سريع بمصادر"),
         Def("web_api", ToolGroup.WEB, """{"url":"https://...","method":"GET","body":"","content_type":"application/json"}""", "استدعاء API وإرجاع JSON/نص"),
         Def("web_download", ToolGroup.WEB, """{"url":"https://...","name":"file.bin"}""", "تنزيل ملف إلى مساحة العمل"),
+        Def("docs_lookup", ToolGroup.WEB, """{"query":"useState compose","url":"","max_chars":6000}""", "توثيق رسمي (Android وKotlin وGradle وMDN وPython وNode وReact وGitHub): يختار الصفحات الأنسب ويستخرج المقاطع"),
+        Def("package_info", ToolGroup.WEB, """{"ecosystem":"npm","name":"react"}""", "آخر إصدار مستقر لحزمة من npm أو pypi أو maven بصيغة groupId:artifactId قبل تعديل الاعتماديات"),
+        Def("web_research", ToolGroup.WEB, """{"query":"...","pages":3,"max_chars":3000}""", "بحث عام ثم قراءة أفضل الصفحات كاملة بالتوازي للمسائل التقنية والأخطاء"),
 
         // Files
         Def("file_list", ToolGroup.FILES, """{"path":""}""", "عرض ملفات مساحة العمل"),
@@ -489,7 +492,8 @@ object AiTools {
         "file_read", "read_file", "file_read_many", "file_tree", "file_list", "list_dir",
         "file_search", "repo_map", "code_analyze_file",
         "github_repo_overview", "github_list_tree", "github_read_file", "github_list_dir",
-        "github_search_code", "github_clone"
+        "github_search_code", "github_clone",
+        "docs_lookup", "package_info", "web_research"
     )
 
     /** مجموعات دورة تطوير الكود: أدوات الكتابة فيها تُعدّ تعديلاً؛ كتابة الاتصالات/الموصلات مرافقة لا تنقل المرحلة. */
@@ -1110,6 +1114,9 @@ object AiTools {
         "web_search" to listOf("query"),
         "web_api" to listOf("url"),
         "web_download" to listOf("url"),
+        "docs_lookup" to listOf("query"),
+        "package_info" to listOf("ecosystem", "name"),
+        "web_research" to listOf("query"),
         "file_search" to listOf("query"),
         "file_read" to listOf("path"),
         "todo_write" to listOf("items"),
@@ -1584,6 +1591,7 @@ object AiTools {
         aiRunData(ctx, name, args)?.let { return it }
         aiRunFiles(ctx, name, args)?.let { return it }
         aiRunGithub(ctx, name, args)?.let { return it }
+        aiRunWebDocs(ctx, name, args)?.let { return it }
         return when (name) {
             "toolchain_status" -> AiTools.toolchainReport(ctx)
             "lion_engine" -> LionEngine.toolAction(ctx, args)
