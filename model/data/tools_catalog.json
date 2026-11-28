@@ -464,6 +464,41 @@
   "connector": null
  },
  {
+  "name": "docs_lookup",
+  "group": "web",
+  "args": {
+   "query": "useState compose",
+   "url": "",
+   "max_chars": 6000
+  },
+  "description": "توثيق رسمي (Android وKotlin وGradle وMDN وPython وNode وReact وGitHub): يختار الصفحات الأنسب ويستخرج المقاطع",
+  "write": false,
+  "connector": null
+ },
+ {
+  "name": "package_info",
+  "group": "web",
+  "args": {
+   "ecosystem": "npm",
+   "name": "react"
+  },
+  "description": "آخر إصدار مستقر لحزمة من npm أو pypi أو maven بصيغة groupId:artifactId قبل تعديل الاعتماديات",
+  "write": false,
+  "connector": null
+ },
+ {
+  "name": "web_research",
+  "group": "web",
+  "args": {
+   "query": "...",
+   "pages": 3,
+   "max_chars": 3000
+  },
+  "description": "بحث عام ثم قراءة أفضل الصفحات كاملة بالتوازي للمسائل التقنية والأخطاء",
+  "write": false,
+  "connector": null
+ },
+ {
   "name": "file_list",
   "group": "files",
   "args": {
