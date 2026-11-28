@@ -85,6 +85,18 @@ object McpCatalog {
             description = "ذاكرة كيانات وعلاقات (رسم معرفي) يحفظ فيها الوكيل ما يتعلّمه بين الجلسات."
         ),
         McpCatalogEntry(
+            "fetch", "Fetch — جلب صفحات الويب (الرسمي)", remote = false,
+            target = "uvx mcp-server-fetch",
+            needsToken = false,
+            description = "الخادم الرسمي mcp-server-fetch: يجلب أي رابط ويحوّله إلى Markdown مع max_length وstart_index لقراءة الصفحات الطويلة على دفعات. يحتاج uv في Termux (pkg install uv)؛ إن لم يتوفر فاستخدم fetch-node."
+        ),
+        McpCatalogEntry(
+            "fetch-node", "Fetch (Node) — جلب الويب بلا Python", remote = false,
+            target = "npx -y mcp-fetch-server",
+            needsToken = false,
+            description = "بديل يعمل بـ npx فقط (نفس مسار supergateway): أدوات fetch_html وfetch_markdown وfetch_txt وfetch_json مع ترويسات مخصصة. تحقّق منه بمصافحة MCP فعلية."
+        ),
+        McpCatalogEntry(
             "sequential-thinking", "Sequential Thinking — تخطيط خطوة بخطوة", remote = false,
             target = "npx -y @modelcontextprotocol/server-sequential-thinking",
             needsToken = false,
