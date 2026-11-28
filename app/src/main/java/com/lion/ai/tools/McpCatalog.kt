@@ -84,11 +84,17 @@ object McpCatalog {
             needsToken = false,
             description = "ذاكرة كيانات وعلاقات (رسم معرفي) يحفظ فيها الوكيل ما يتعلّمه بين الجلسات."
         ),
-        McpCatalogEntry(
+                McpCatalogEntry(
             "sequential-thinking", "Sequential Thinking — تخطيط خطوة بخطوة", remote = false,
             target = "npx -y @modelcontextprotocol/server-sequential-thinking",
             needsToken = false,
             description = "أداة تفكير منظم متسلسل للمهام المعقدة: يفكّك المشكلة ويسمح بمراجعة الفرضيات."
+        ),
+        McpCatalogEntry(
+            "fetch", "Fetch — جلب صفحات الويب كنص", remote = false,
+            target = "npx -y @anthropic-ai/mcp-fetch",
+            needsToken = false,
+            description = "يجلب محتوى صفحات الويب كنص نظيف بدون متصفح؛ بديل خفيف لـ Puppeteer يعمل مباشرة على Termux بلا تثبيت إضافي."
         )
     )
 
