@@ -1,0 +1,87 @@
+package com.lion.ai.tools
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** دليل MCP المدمج: معرّفات فريدة، روابط بعيدة صالحة، وحل المعرّف عند الإضافة. */
+class McpCatalogTest {
+
+    @Test
+    fun idsAreUnique() {
+        val ids = McpCatalog.ALL.map { it.id }
+        assertEquals(ids.size, ids.toSet().size)
+        assertTrue(ids.isNotEmpty())
+    }
+
+    @Test
+    fun remoteTargetsAreHttps() {
+        for (entry in McpCatalog.ALL.filter { it.remote }) {
+            assertTrue("الخادم البعيد ${entry.id} يجب أن يستخدم https://", entry.target.startsWith("https://"))
+        }
+    }
+
+    @Test
+    fun localTargetsAreCommandsNotUrls() {
+        for (entry in McpCatalog.ALL.filter { !it.remote }) {
+            assertFalse("الخادم المحلي ${entry.id} لا يجوز أن يكون رابطاً", entry.target.startsWith("http"))
+            assertTrue("الخادم المحلي ${entry.id} يجب أن يكون أمراً قابلاً للتنفيذ", entry.target.isNotBlank())
+        }
+    }
+
+    @Test
+    fun githubEndpointIsOfficial() {
+        val github = McpCatalog.byId("github")
+        assertTrue(github != null)
+        assertEquals("https://api.githubcopilot.com/mcp", github!!.target)
+        assertTrue("github يتطلب توكناً", github.needsToken)
+    }
+
+    @Test
+    fun byIdIsCaseInsensitive() {
+        assertEquals("github", McpCatalog.byId("GITHUB")?.id)
+        assertNull(McpCatalog.byId("no_such_server"))
+    }
+
+    @Test
+    fun isCatalogRefRejectsUrlsAndCommands() {
+        assertTrue(McpCatalog.isCatalogRef("github"))
+        assertTrue(McpCatalog.isCatalogRef("Context7"))
+        assertFalse(McpCatalog.isCatalogRef("https://api.githubcopilot.com/mcp"))
+        assertFalse(McpCatalog.isCatalogRef("npx -y @modelcontextprotocol/server-filesystem"))
+        assertFalse(McpCatalog.isCatalogRef("http://127.0.0.1:3001/mcp"))
+        assertFalse(McpCatalog.isCatalogRef("not_in_catalog"))
+    }
+
+    @Test
+    fun resolveServerFillsRemoteTargetAndToken() {
+        val server = McpCatalog.resolveServer("", "", "github", "tok", true)
+        assertTrue(server != null)
+        assertEquals("github", server!!.id)
+        assertEquals("https://api.githubcopilot.com/mcp", server.url)
+        assertEquals("tok", server.token)
+    }
+
+    @Test
+    fun resolveServerKeepsCustomIdAndName() {
+        val server = McpCatalog.resolveServer("my_docs", "توثيقي", "context7", "", true)
+        assertEquals("my_docs", server!!.id)
+        assertEquals("توثيقي", server.name)
+    }
+
+    @Test
+    fun resolveServerReturnsNullForLocalEntries() {
+        assertNull(McpCatalog.resolveServer("fs", "fs", "filesystem", "", true))
+    }
+
+    @Test
+    fun describeListsEveryEntryWithGuidance() {
+        val text = McpCatalog.describe()
+        for (entry in McpCatalog.ALL) {
+            assertTrue("الوصف لا يذكر ${entry.id}", entry.id in text)
+        }
+        assertTrue("الوصف يجب أن يوضح طريقة الإضافة", "mcp_add_server" in text)
+    }
+}
