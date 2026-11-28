@@ -115,6 +115,19 @@ object OpenCodeConfig {
         }.toList()
     }
 
+    /** الإعداد الفعلي لخادم معيّن للعرض، مع إخفاء قيم الترويسات والمتغيرات (يبقى ظاهراً نوعها فقط). */
+    fun describeMcp(config: JSONObject, name: String): String {
+        val e = config.optJSONObject("mcp")?.optJSONObject(name) ?: return "لا يوجد إعداد باسم $name"
+        val out = JSONObject(e.toString())
+        out.optJSONObject("headers")?.let { h ->
+            h.keys().asSequence().toList().forEach { k -> h.put(k, h.optString(k).take(7) + "***") }
+        }
+        out.optJSONObject("environment")?.let { env ->
+            env.keys().asSequence().toList().forEach { k -> env.put(k, "***") }
+        }
+        return out.toString(2)
+    }
+
     fun removeMcp(config: JSONObject, name: String): JSONObject = withoutKey(config, "mcp", name.trim().lowercase())
 
     fun mcpList(config: JSONObject): List<McpEntry> {
