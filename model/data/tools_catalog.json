@@ -2978,5 +2978,13 @@
   "description": "اختبار اتصال خادم MCP",
   "write": false,
   "connector": null
+ },
+ {
+  "name": "mcp_catalog",
+  "group": "mcp",
+  "args": {},
+  "description": "دليل خوادم MCP جاهزة موثوقة (بعيدة ومحلية) مع طريقة إضافة كل منها",
+  "write": false,
+  "connector": null
  }
 ]

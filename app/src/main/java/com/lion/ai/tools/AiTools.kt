@@ -424,7 +424,8 @@ object AiTools {
         Def("mcp_remove_server", ToolGroup.MCP, """{"id":"files"}""", "حذف خادم MCP", true),
         Def("mcp_list_tools", ToolGroup.MCP, """{"server":"files"}""", "سرد أدوات خادم MCP"),
         Def("mcp_call", ToolGroup.MCP, """{"server":"files","tool":"read_file","args":{"path":"README.md"}}""", "استدعاء أداة من خادم MCP", true),
-        Def("mcp_ping", ToolGroup.MCP, """{"server":"files"}""", "اختبار اتصال خادم MCP")
+        Def("mcp_ping", ToolGroup.MCP, """{"server":"files"}""", "اختبار اتصال خادم MCP"),
+        Def("mcp_catalog", ToolGroup.MCP, "{}", "دليل خوادم MCP جاهزة موثوقة (بعيدة ومحلية) مع طريقة إضافة كل منها")
     )
 
     internal val byName = defs.associateBy { it.name }
@@ -1511,7 +1512,7 @@ object AiTools {
             ToolResult(call.name, "❌ GitHub ${e.status}: ${e.message}" + if (hint.isBlank()) "" else "\n$hint", false, errorCode = code, retryable = retry)
         } catch (e: McpException) {
             val (code, retry) = classifyFailure(e)
-            ToolResult(call.name, "❌ MCP: ${e.message}", false, errorCode = code, retryable = retry)
+            ToolResult(call.name, "❌ MCP: " + McpErrorHint.decorate(e.message.orEmpty()), false, errorCode = code, retryable = retry)
         } catch (e: IllegalArgumentException) {
             val base = e.message ?: "معاملات غير صالحة"
             val withSig = if (def.signature.isNotBlank() && !base.contains("التوقيع المتوقع")) {
@@ -2006,7 +2007,7 @@ object AiTools {
             // ===== MCP =====
             "mcp_servers" -> {
                 val list = McpClient.servers(ctx.prefs)
-                if (list.isEmpty()) "لا خوادم MCP مضافة. استخدم mcp_add_server (Streamable HTTP) لربط filesystem/shell/git/android-build/session-mesh."
+                if (list.isEmpty()) "لا خوادم MCP مضافة. استخدم mcp_catalog لعرض الخوادم الجاهزة ثم mcp_add_server لإضافة واحد منها (أو أي خادم Streamable HTTP)."
                 else list.joinToString("\n") { McpConfig.mask(it) }
             }
             "mcp_add_server" -> {
@@ -2015,17 +2016,23 @@ object AiTools {
                     name.lowercase().replace(Regex("[^a-z0-9_]+"), "_").trim('_').take(32)
                 }
                 if (id.isBlank()) throw IllegalArgumentException("معرّف الخادم مطلوب")
-                McpClient.addServer(
-                    ctx.prefs,
+                val urlRef = req(args, "url").trim()
+                val server = if (McpCatalog.isCatalogRef(urlRef)) {
+                    McpCatalog.resolveServer(id, name, urlRef, args.optString("token"), args.optBoolean("enabled", true))
+                        ?: throw IllegalArgumentException(
+                            "الخادم «$urlRef» من الدليل خادم محلي (أوامر npx): أضفه من قسم «خوادم MCP المحلية» في إعدادات المطوّر ليُشغّل عبر supergateway في Termux."
+                        )
+                } else {
                     McpServer(
                         id = id,
                         name = name,
-                        url = req(args, "url"),
+                        url = urlRef,
                         token = args.optString("token"),
                         enabled = args.optBoolean("enabled", true)
                     )
-                )
-                "✅ أُضيف خادم MCP $id. استخدم mcp_ping ثم mcp_list_tools."
+                }
+                McpClient.addServer(ctx.prefs, server)
+                "✅ أُضيف خادم MCP ${server.id}. استخدم mcp_ping ثم mcp_list_tools."
             }
             "mcp_remove_server" -> if (McpClient.removeServer(ctx.prefs, req(args, "id"))) "✅ حُذف خادم MCP." else "❌ غير موجود."
             "mcp_list_tools" -> {
@@ -2051,6 +2058,7 @@ object AiTools {
                 McpClient.callTool(ctx.prefs, req(args, "server"), req(args, "tool"), toolArgs)
             }
             "mcp_ping" -> McpClient.ping(ctx.prefs, req(args, "server"))
+            "mcp_catalog" -> McpCatalog.describe()
 
             else -> "❌ أداة غير معروفة: $name"
         }

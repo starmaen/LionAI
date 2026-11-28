@@ -1321,7 +1321,9 @@ fun LionApp() {
             val answeringViaWeb = plan.firstOrNull()?.let { WebChatRuntime.handles(it.provider) } == true
             val sources = if (!answeringViaWeb && CentralBrain.shouldSearch(prefs, kind, chatMode, prompt, central)) {
                 withContext(Dispatchers.IO) {
-                    runCatching { WebGrounding.search(prompt) }.getOrDefault(emptyList<WebSource>())
+                    // مهام التطوير/الكود: قراءة كاملة للصفحة الأولى الموثوقة إضافة إلى المقتطفات.
+                    val deep = kind == TaskKind.DEV || kind == TaskKind.CODE
+                    runCatching { WebGrounding.search(prompt, deep = deep) }.getOrDefault(emptyList<WebSource>())
                 }
             } else {
                 emptyList<WebSource>()

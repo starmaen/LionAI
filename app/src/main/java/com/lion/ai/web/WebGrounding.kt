@@ -4,6 +4,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -15,6 +16,7 @@ import java.util.Locale
 import com.lion.ai.agent.TaskKind
 import com.lion.ai.agent.TextNorm
 import com.lion.ai.agent.UserIntent
+import com.lion.ai.tools.LocalRag
 
 /** مصدر ويب مختصر يُعرض أسفل الرد ويُرسل إلى النموذج كسياق. */
 data class WebSource(
@@ -37,6 +39,7 @@ object WebGrounding {
     private const val READ_TIMEOUT_MS = 7_000
     private const val MAX_SOURCES = 6
     private const val MAX_SNIPPET = 420
+    private const val DEEP_EXCERPT_CHARS = 1_400
     private const val FILE_MARK = "محتوى الملف ("
 
     private val QUESTION_PREFIXES = listOf(
@@ -123,8 +126,10 @@ object WebGrounding {
     /**
      * يجمع المصادر بالتوازي ثم يرتّبها: المواقع الموثوقة أولاً، مع حد أقصى
      * مصدرين من النطاق نفسه لتنويع المصادر.
+     * مع deep=true (مهام التطوير) يقرأ الصفحة الأولى الموثوقة كاملاً ويقتطع منها
+     * المقاطع المرتبطة بالسؤال بدل الاكتفاء بمقتطف ~420 حرفاً.
      */
-    suspend fun search(query: String): List<WebSource> = coroutineScope {
+    suspend fun search(query: String, deep: Boolean = false): List<WebSource> = coroutineScope {
         val q = buildQuery(query)
         if (q.isBlank()) return@coroutineScope emptyList()
         val normalized = TextNorm.forMatch(q)
@@ -170,8 +175,37 @@ object WebGrounding {
         if (all.isEmpty()) {
             runCatching { searchDuckDuckGo(q) }.getOrDefault(emptyList())
         } else {
-            rank(all)
+            val ranked = rank(all)
+            if (deep) ranked + deepRead(ranked.firstOrNull(), q) else ranked
         }
+    }
+
+    /** قراءة كاملة واحدة محدودة: الصفحة الأولى الموثوقة فقط، بلا كسر للميزانية العامة. */
+    private suspend fun deepRead(source: WebSource?, query: String): List<WebSource> = coroutineScope {
+        if (source == null || !isDeepReadable(source.url)) return@coroutineScope emptyList()
+        val html = withContext(Dispatchers.IO) {
+            runCatching { httpGet(source.url, "text/html,*/*") }.getOrDefault("")
+        }
+        val excerpt = pageExcerpt(html, query)
+        if (excerpt.isBlank()) emptyList()
+        else listOf(WebSource(source.title + " — قراءة كاملة", source.url, excerpt))
+    }
+
+    /** النطاقات الموثوقة فقط للقراءة الكاملة: صفحات سريعة وخالية من القمامة، والـ PDF مستبعد. */
+    internal fun isDeepReadable(url: String): Boolean {
+        val lower = url.substringBefore('#').lowercase(Locale.ROOT)
+        if (lower.endsWith(".pdf") || lower.endsWith(".zip") || lower.endsWith(".gz")) return false
+        val host = hostOf(lower)
+        return TRUSTED_DOMAINS.any { host == it || host.endsWith(".$it") }
+    }
+
+    /** ينزّع HTML ويعيد المقاطع الأكثر صلة بالسؤال عبر LocalRag (دالة نقية قابلة للاختبار). */
+    internal fun pageExcerpt(html: String, query: String, maxChars: Int = DEEP_EXCERPT_CHARS): String {
+        val stripped = html
+            .replace(Regex("<(script|style|noscript)[\\s\\S]*?</\\1>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)), " ")
+        val text = cleanHtml(stripped)
+        if (text.length < 200) return ""
+        return LocalRag.select(text, query, maxChars)
     }
 
     /** كتلة سياق مرقمة تُضاف إلى رسالة المستخدم قبل إرسالها للنموذج. */
