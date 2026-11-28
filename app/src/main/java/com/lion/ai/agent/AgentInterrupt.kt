@@ -43,16 +43,36 @@ object AgentInterrupt {
     private fun norm(t: String) = t.replace(Regex("[\\u064B-\\u065F\\u0670]"), "")
         .replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا').replace('ة', 'ه')
 
-    /** رفض لتعديل/متابعة بأي صياغة («لا تعدل»، «لاترفع تعديلات»، «قلت لا تعدل أي شيء»…) في أي موضع من الرسالة. */
-    fun deniesChanges(text: String): Boolean {
-        val t = norm(text.trim())
-        return t.isNotEmpty() && (DENY_ACTION.containsMatchIn(t) || isStopCommand(t))
+    // رفض محدد الهدف لا يعني «أوقف كل شيء»: «لا تدمج» أو «لا تعدل ملف X» يُمرَّر ملاحظةً ويتابع الوكيل بقية العمل.
+    // كان أي مطابقة تُلغي إذن الكتابة للمحادثة كلها فيتعطل الدفع وإصلاح البناء بعد ملاحظة عابرة.
+    private val FILE_TOKEN = Regex("[\\p{L}\\p{N}_./-]+\\.[A-Za-z][A-Za-z0-9]{0,5}(?![\\p{L}])|/")
+    private val TARGET_NOUN = setOf("ملف", "مجلد", "فرع", "file", "folder", "branch", "dir")
+    private val QUANTIFIER = setOf("اي", "كل", "جميع", "any", "all")
+    private val SENTENCE_END = Regex("\\.(?=\\s|$)|[،,؛;:!؟?\\n]")
+
+    /** المطابقة [m] رفض لهدف بعينه: فعل الدمج، أو اسم ملف/مسار، أو «ملف/فرع» متبوعاً باسم (لا «أي ملف»). */
+    private fun isScoped(t: String, m: MatchResult): Boolean {
+        if (m.value.contains("دمج")) return true
+        val rest = t.substring(m.range.last + 1).split(SENTENCE_END, limit = 2)[0]
+        if (FILE_TOKEN.containsMatchIn(rest)) return true
+        val tokens = rest.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        return tokens.indices.any { i ->
+            tokens[i].lowercase() in TARGET_NOUN && i + 1 < tokens.size && (i == 0 || tokens[i - 1].lowercase() !in QUANTIFIER)
+        }
     }
 
-    /** إيقاف فوري: أمر إيقاف صريح، أو رفض قصير للتعديل/المتابعة. */
+    private fun globalDenial(t: String): Boolean = DENY_ACTION.findAll(t).any { !isScoped(t, it) }
+
+    /** رفض شامل لتعديل/متابعة بأي صياغة («لا تعدل»، «لاترفع تعديلات»، «قلت لا تعدل أي شيء»…) في أي موضع من الرسالة. */
+    fun deniesChanges(text: String): Boolean {
+        val t = norm(text.trim())
+        return t.isNotEmpty() && (isStopCommand(t) || globalDenial(t))
+    }
+
+    /** إيقاف فوري: أمر إيقاف صريح، أو رفض شامل قصير للتعديل/المتابعة. */
     fun isHardStop(text: String): Boolean {
         val t = norm(text.trim())
-        return isStopCommand(t) || (t.length <= 90 && DENY_ACTION.containsMatchIn(t))
+        return isStopCommand(t) || (t.length <= 90 && globalDenial(t))
     }
 
     /** إلغاء إذن الكتابة فوراً أثناء التشغيل (يُفحص قبل كل أداة تعديل). */

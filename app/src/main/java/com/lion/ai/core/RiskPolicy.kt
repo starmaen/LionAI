@@ -68,8 +68,8 @@ internal object RiskPolicy {
     /** المستخدم سمّى هدف العملية صراحةً (اسم الملف/الفرع/المسار) في طلبه نفسه. */
     private val DELETE_VERB = Regex("(?:حذف|احذف|ازل|أزل|إزالة|ازاله|امسح|مسح|remove|delete)")
 
-    private val MERGE_ASK = Regex("(?:ادمج|دمج|الدمج|اندمج|ضمّ|merge)", RegexOption.IGNORE_CASE)
-    internal fun userAskedToMerge(request: String): Boolean = MERGE_ASK.containsMatchIn(request)
+    // الدمج المنهيّ عنه («لا تدمج») لا يُجاز بلا بطاقة، و«المتصفح المدمج» لا يُعدّ طلباً: المنطق في MergeIntent.
+    internal fun userAskedToMerge(request: String): Boolean = MergeIntent.permits(request)
 
     private val BRANCH_DELETE_VERB = Regex("(?:حذف|احذف|خذف|ازل|أزل|إزالة|ازاله|امسح|مسح|نظف|نظّف|تنظيف|remove|delete|clean)", RegexOption.IGNORE_CASE)
     private val BRANCH_WORD = Regex("(?:فرع|فروع|branch)", RegexOption.IGNORE_CASE)
