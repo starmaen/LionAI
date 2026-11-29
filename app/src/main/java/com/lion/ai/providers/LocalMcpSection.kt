@@ -121,7 +121,9 @@ fun LocalMcpSection() {
         }
         if (entries.isEmpty()) Text("لا خوادم محلية بعد.", color = LG_MUTED, fontSize = 11.sp)
         if (status.isNotBlank()) {
-            Text(status, color = if (status.startsWith("✅")) LG_GOLD else LG_MUTED, fontSize = 11.sp)
+            androidx.compose.foundation.text.selection.SelectionContainer {
+                Text(status, color = if (status.startsWith("✅")) LG_GOLD else LG_MUTED, fontSize = 11.sp)
+            }
         }
         TextButton(enabled = !busy, onClick = { reload() }) { Text("🔄 تحديث", color = LG_GOLD, fontSize = 11.sp) }
 

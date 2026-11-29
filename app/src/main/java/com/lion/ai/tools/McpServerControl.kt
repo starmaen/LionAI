@@ -95,7 +95,7 @@ object McpServerControl {
         return add(context, name, t)
     }
 
-    /** تشغيل خادم معيّن وانتظار استجابته (حتى 20 ثانية). */
+    /** تشغيل خادم معيّن وانتظار استجابته (حتى 90 ثانية: أول تشغيل يحمّل الحزم). */
     fun start(context: Context, entry: LocalMcp): String {
         setAutostart(context, entry.name, true)
         if (isRunning(entry)) {
@@ -104,14 +104,14 @@ object McpServerControl {
         }
         val sent = sendToTermux(context, startCommand(entry))
         if (!sent.startsWith("✅")) return sent
-        repeat(20) {
+        repeat(90) {
             Thread.sleep(1_000)
             if (isRunning(entry)) {
                 register(context, entry)
                 return "✅ ${entry.name} يعمل: ${entry.endpoint}"
             }
         }
-        return "⏳ أُرسل أمر تشغيل ${entry.name} ولم يستجب بعد. راجع Termux إن استمر ذلك."
+        return "⏳ أُرسل أمر تشغيل ${entry.name} ولم يستجب خلال 90 ثانية. في Termux نفّذ: tail -3 ~/mcp-${entry.name}.log (إن لم يوجد الملف فالأمر لم يصل إلى Termux)"
     }
 
     /** إيقاف خادم معيّن؛ يُحفظ الاختيار فلا يُعاد تشغيله تلقائياً عند الفتح. */
@@ -192,9 +192,12 @@ object McpServerControl {
 
     private fun startCommand(e: LocalMcp): String {
         val quoted = e.command.replace("\"", "\\\"")
-        return "mkdir -p \$HOME/LionAI; nohup npx -y supergateway --stdio \"$quoted\" " +
+        val log = "\$HOME/mcp-${e.name}.log"
+        return "mkdir -p \$HOME/LionAI; echo \"[lion] start ${e.name} \$(date)\" > $log; " +
+            "(termux-wake-lock 2>/dev/null || true); " +
+            "nohup npx -y supergateway --stdio \"$quoted\" " +
             "--outputTransport streamableHttp --port ${e.port} --host 127.0.0.1 " +
-            "< /dev/null > \$HOME/mcp-${e.name}.log 2>&1 &"
+            "< /dev/null >> $log 2>&1 &"
     }
 
     /** يطابق سطر supergateway بالمنفذ؛ الصيغة [ ] تمنع pkill من مطابقة أمره هو. */
@@ -214,7 +217,7 @@ object McpServerControl {
             context.startService(intent)
             "✅ أُرسل الأمر إلى Termux"
         }.getOrElse {
-            "❌ تعذّر إرسال الأمر: ${it.message ?: "خطأ"}. تأكد من allow-external-apps=true في Termux"
+            "❌ تعذّر إرسال الأمر إلى Termux [${it::class.java.simpleName}]: ${it.message ?: "خطأ"}. تأكد من allow-external-apps=true في ~/.termux/termux.properties ثم أغلق Termux وافتحه"
         }
     }
 }
