@@ -1,5 +1,6 @@
 package com.lion.ai.tools
 
+import com.lion.ai.data.DependencyAudit
 import com.lion.ai.web.DocsLookup
 import org.json.JSONObject
 
@@ -18,10 +19,16 @@ internal suspend fun AiTools.aiRunWebDocs(
         int(args, "max_chars", 6_000)
     )
     "package_info" -> DocsLookup.packageInfo(req(args, "ecosystem"), req(args, "name"))
-    "web_research" -> DocsLookup.research(
+        "web_research" -> DocsLookup.research(
         req(args, "query"),
         int(args, "pages", 3),
         int(args, "max_chars", 3_000)
+    )
+    "dependency_audit" -> DependencyAudit.audit(
+        ctx.context,
+        args.optString("path"),
+        args.optBoolean("online", true),
+        int(args, "max_files", 5_000)
     )
     else -> null
 }

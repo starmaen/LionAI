@@ -170,7 +170,8 @@ object AiTools {
         Def("web_download", ToolGroup.WEB, """{"url":"https://...","name":"file.bin"}""", "تنزيل ملف إلى مساحة العمل"),
         Def("docs_lookup", ToolGroup.WEB, """{"query":"useState compose","url":"","max_chars":6000}""", "توثيق رسمي (Android وKotlin وGradle وMDN وPython وNode وReact وGitHub): يختار الصفحات الأنسب ويستخرج المقاطع"),
         Def("package_info", ToolGroup.WEB, """{"ecosystem":"npm","name":"react"}""", "آخر إصدار مستقر لحزمة من npm أو pypi أو maven بصيغة groupId:artifactId قبل تعديل الاعتماديات"),
-        Def("web_research", ToolGroup.WEB, """{"query":"...","pages":3,"max_chars":3000}""", "بحث عام ثم قراءة أفضل الصفحات كاملة بالتوازي للمسائل التقنية والأخطاء"),
+                Def("web_research", ToolGroup.WEB, """{"query":"...","pages":3,"max_chars":3000}""", "بحث عام ثم قراءة أفضل الصفحات كاملة بالتوازي للمسائل التقنية والأخطاء"),
+        Def("dependency_audit", ToolGroup.WEB, """{"path":"","online":true,"max_files":5000}""", "تدقيق الاعتماديات الثابتة ومقارنة النسخ؛ وعند online=true يستعلم OSV عن الثغرات المعروفة ويذكر نسخة الإصلاح"),
 
         // Files
         Def("file_list", ToolGroup.FILES, """{"path":""}""", "عرض ملفات مساحة العمل"),
@@ -2017,27 +2018,22 @@ object AiTools {
                 }
                 if (id.isBlank()) throw IllegalArgumentException("معرّف الخادم مطلوب")
                 val urlRef = req(args, "url").trim()
-                val localEntry = McpCatalog.byId(urlRef)?.takeIf { McpCatalog.isCatalogRef(urlRef) && !it.remote }
-                if (localEntry != null) {
-                    McpServerControl.add(ctx.context, localEntry.id, localEntry.target)
-                } else {
-                    val server = if (McpCatalog.isCatalogRef(urlRef)) {
-                        McpCatalog.resolveServer(id, name, urlRef, args.optString("token"), args.optBoolean("enabled", true))
-                            ?: throw IllegalArgumentException(
-                                "الخادم «$urlRef» من الدليل خادم محلي (أوامر npx): أضفه من قسم «خوادم MCP المحلية» في إعدادات المطوّر ليُشغّل عبر supergateway في Termux."
-                            )
-                    } else {
-                        McpServer(
-                            id = id,
-                            name = name,
-                            url = urlRef,
-                            token = args.optString("token"),
-                            enabled = args.optBoolean("enabled", true)
+                val server = if (McpCatalog.isCatalogRef(urlRef)) {
+                    McpCatalog.resolveServer(id, name, urlRef, args.optString("token"), args.optBoolean("enabled", true))
+                        ?: throw IllegalArgumentException(
+                            "الخادم «$urlRef» من الدليل خادم محلي (أوامر npx): أضفه من قسم «خوادم MCP المحلية» في إعدادات المطوّر ليُشغّل عبر supergateway في Termux."
                         )
-                    }
-                    McpClient.addServer(ctx.prefs, server)
-                    "✅ أُضيف خادم MCP ${server.id}. استخدم mcp_ping ثم mcp_list_tools."
+                } else {
+                    McpServer(
+                        id = id,
+                        name = name,
+                        url = urlRef,
+                        token = args.optString("token"),
+                        enabled = args.optBoolean("enabled", true)
+                    )
                 }
+                McpClient.addServer(ctx.prefs, server)
+                "✅ أُضيف خادم MCP ${server.id}. استخدم mcp_ping ثم mcp_list_tools."
             }
             "mcp_remove_server" -> if (McpClient.removeServer(ctx.prefs, req(args, "id"))) "✅ حُذف خادم MCP." else "❌ غير موجود."
             "mcp_list_tools" -> {
