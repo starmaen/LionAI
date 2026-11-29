@@ -191,25 +191,39 @@ object McpServerControl {
     }.getOrDefault(false)
 
     /**
-     * سبب الفشل الموثّق في السجل: "sh: supergateway: not found" لأن عدة npx متزامنة تكتب في كاش واحد.
-     * الحل: تثبيت supergateway عالمياً مرة واحدة (بقفل بسيط) وتشغيله مباشرة، مع فحص مسبق للأمر
-     * (uvx مثلاً) وتسجيل السبب في ~/mcp-NAME.log.
+     * سجل Termux أظهر: "nohup: failed to run command 'supergateway': No such file or directory" رغم أن
+     * command -v يجده، وسابقاً "sh: supergateway: not found". ملف supergateway يبدأ بـ #!/usr/bin/env node،
+     * وأرجّح أن جلسة RUN_COMMAND لا تحلّ هذا المسار (termux-exec غير محمّل) فيفشل تنفيذ السكربتات مباشرة.
+     * لذلك نشغّل node نفسه (ملف ELF) على ملف السكربت دون المرور بالـ shebang، ونحاول ضبط LD_PRELOAD،
+     * ونكتب التشخيص في ~/mcp-NAME.log.
      */
     private fun startCommand(e: LocalMcp): String {
-        val quoted = e.command.replace("\"", "\\\"")
+        val inner = if (e.command.startsWith("npx ")) {
+            "node \$(readlink -f \$(command -v npx)) " + e.command.removePrefix("npx ")
+        } else {
+            e.command
+        }
+        val quoted = inner.replace("\"", "\\\"")
         val log = "\$HOME/mcp-${e.name}.log"
+        val prefix = "/data/data/com.termux/files/usr"
         val bin = e.command.trim().substringBefore(' ').filter { it.isLetterOrDigit() || it in "._-" }
+        val env = "export PATH=$prefix/bin:\$PATH; " +
+            "if [ -z \"\$LD_PRELOAD\" ]; then for f in $prefix/lib/libtermux-exec-ld-preload.so $prefix/lib/libtermux-exec.so; do " +
+            "if [ -f \"\$f\" ]; then export LD_PRELOAD=\$f; break; fi; done; fi; " +
+            "echo \"[lion] LD_PRELOAD=\$LD_PRELOAD\" >> $log; "
         val checkBin = "command -v $bin >/dev/null 2>&1 || " +
             "{ echo \"[lion] ERROR: الأمر $bin غير موجود في Termux\" >> $log; exit 1; }; "
         val ensureGateway = "if ! command -v supergateway >/dev/null 2>&1; then " +
             "n=0; while ! mkdir \$HOME/.lion-npm-lock 2>/dev/null && [ \$n -lt 60 ]; do sleep 2; n=\$((n+1)); done; " +
-            "command -v supergateway >/dev/null 2>&1 || npm i -g supergateway >> $log 2>&1; " +
+            "command -v supergateway >/dev/null 2>&1 || node \$(readlink -f \$(command -v npm)) i -g supergateway >> $log 2>&1; " +
             "rmdir \$HOME/.lion-npm-lock 2>/dev/null; fi; " +
             "command -v supergateway >/dev/null 2>&1 || " +
-            "{ echo \"[lion] ERROR: تعذّر تثبيت supergateway\" >> $log; exit 1; }; "
+            "{ echo \"[lion] ERROR: تعذّر تثبيت supergateway\" >> $log; exit 1; }; " +
+            "GW=\$(readlink -f \$(command -v supergateway)); " +
+            "echo \"[lion] gw=\$GW shebang=\$(head -n 1 \$GW)\" >> $log; "
         return "mkdir -p \$HOME/LionAI; echo \"[lion] start ${e.name} \$(date)\" > $log; " +
-            "(termux-wake-lock 2>/dev/null || true); " + checkBin + ensureGateway +
-            "nohup supergateway --stdio \"$quoted\" " +
+            "(termux-wake-lock 2>/dev/null || true); " + env + checkBin + ensureGateway +
+            "nohup node \$GW --stdio \"$quoted\" " +
             "--outputTransport streamableHttp --port ${e.port} --host 127.0.0.1 " +
             "< /dev/null >> $log 2>&1 &"
     }
