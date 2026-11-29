@@ -26,7 +26,6 @@ object McpServerControl {
     private const val KEY = "local_mcp_registry_v1"
     private const val FIRST_PORT = 3001
     private const val DEFAULT_NAME = "filesystem"
-    private const val DEFAULT_COMMAND = "npx -y @modelcontextprotocol/server-filesystem \$HOME/LionAI"
     private const val DEFAULT_ENDPOINT = "http://127.0.0.1:$FIRST_PORT/mcp"
     private const val TERMUX_PKG = "com.termux"
     private const val TERMUX_SERVICE = "com.termux.app.RunCommandService"
