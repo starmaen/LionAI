@@ -26,6 +26,7 @@ object McpServerControl {
     private const val KEY = "local_mcp_registry_v1"
     private const val FIRST_PORT = 3001
     private const val DEFAULT_NAME = "filesystem"
+    private const val DEFAULT_COMMAND = "npx -y @modelcontextprotocol/server-filesystem \$HOME/LionAI"
     private const val DEFAULT_ENDPOINT = "http://127.0.0.1:$FIRST_PORT/mcp"
     private const val TERMUX_PKG = "com.termux"
     private const val TERMUX_SERVICE = "com.termux.app.RunCommandService"
@@ -38,7 +39,7 @@ object McpServerControl {
     fun list(context: Context): List<LocalMcp> {
         val raw = SecurePrefs.get(context).getString(KEY, null)
         if (raw == null) {
-            val seeded = emptyList<LocalMcp>()
+            val seeded = listOf(LocalMcp(DEFAULT_NAME, FIRST_PORT, DEFAULT_COMMAND, true))
             save(context, seeded)
             return seeded
         }
@@ -94,23 +95,23 @@ object McpServerControl {
         return add(context, name, t)
     }
 
-    /** تشغيل خادم معيّن وانتظار استجابته (حتى 90 ثانية: أول تشغيل يحمّل الحزم). */
-    fun start(context: Context, entry: LocalMcp, markAuto: Boolean = true): String {
-        if (markAuto) setAutostart(context, entry.name, true)
+    /** تشغيل خادم معيّن وانتظار استجابته (حتى 20 ثانية). */
+    fun start(context: Context, entry: LocalMcp): String {
+        setAutostart(context, entry.name, true)
         if (isRunning(entry)) {
             register(context, entry)
             return "✅ ${entry.name} يعمل: ${entry.endpoint}"
         }
         val sent = sendToTermux(context, startCommand(entry))
         if (!sent.startsWith("✅")) return sent
-        repeat(90) {
+        repeat(20) {
             Thread.sleep(1_000)
             if (isRunning(entry)) {
                 register(context, entry)
                 return "✅ ${entry.name} يعمل: ${entry.endpoint}"
             }
         }
-        return "⏳ أُرسل أمر تشغيل ${entry.name} ولم يستجب خلال 90 ثانية. في Termux نفّذ: tail -3 ~/mcp-${entry.name}.log (إن لم يوجد الملف فالأمر لم يصل إلى Termux)"
+        return "⏳ أُرسل أمر تشغيل ${entry.name} ولم يستجب بعد. راجع Termux إن استمر ذلك."
     }
 
     /** إيقاف خادم معيّن؛ يُحفظ الاختيار فلا يُعاد تشغيله تلقائياً عند الفتح. */
@@ -147,23 +148,7 @@ object McpServerControl {
             requestPermission()
             return
         }
-        // بالتوازي: خادم فاشل (مثل fetch بلا uv) ينتظر 90 ثانية ولا يجوز أن يؤخّر الباقي.
-        Thread {
-            auto.forEach { e ->
-                Thread { start(context, e, markAuto = false) }.apply { isDaemon = true }.start()
-                Thread.sleep(500)
-            }
-        }.apply { isDaemon = true }.start()
-    }
-
-    /** يسجّل في قائمة الوكيل كل خادم يعمل فعلاً ولم يُسجَّل بعد، دون إعادة ضبط جلسة الخادم المسجَّل. */
-    fun syncRegistered(context: Context, running: Collection<LocalMcp>) {
-        runCatching {
-            val existing = McpClient.servers(SecurePrefs.get(context))
-            running.forEach { e ->
-                if (existing.none { it.id == e.name && it.url == e.endpoint }) register(context, e)
-            }
-        }
+        Thread { auto.forEach { start(context, it) } }.apply { isDaemon = true }.start()
     }
 
     private fun setAutostart(context: Context, name: String, value: Boolean) {
@@ -205,42 +190,11 @@ object McpServerControl {
         }
     }.getOrDefault(false)
 
-    /**
-     * سجل Termux أظهر: "nohup: failed to run command 'supergateway': No such file or directory" رغم أن
-     * command -v يجده، وسابقاً "sh: supergateway: not found". ملف supergateway يبدأ بـ #!/usr/bin/env node،
-     * وأرجّح أن جلسة RUN_COMMAND لا تحلّ هذا المسار (termux-exec غير محمّل) فيفشل تنفيذ السكربتات مباشرة.
-     * لذلك نشغّل node نفسه (ملف ELF) على ملف السكربت دون المرور بالـ shebang، ونحاول ضبط LD_PRELOAD،
-     * ونكتب التشخيص في ~/mcp-NAME.log.
-     */
     private fun startCommand(e: LocalMcp): String {
-        val inner = if (e.command.startsWith("npx ")) {
-            "node \$(readlink -f \$(command -v npx)) " + e.command.removePrefix("npx ")
-        } else {
-            e.command
-        }
-        val quoted = inner.replace("\"", "\\\"")
-        val log = "\$HOME/mcp-${e.name}.log"
-        val prefix = "/data/data/com.termux/files/usr"
-        val bin = e.command.trim().substringBefore(' ').filter { it.isLetterOrDigit() || it in "._-" }
-        val env = "export PATH=$prefix/bin:\$PATH; " +
-            "if [ -z \"\$LD_PRELOAD\" ]; then for f in $prefix/lib/libtermux-exec-ld-preload.so $prefix/lib/libtermux-exec.so; do " +
-            "if [ -f \"\$f\" ]; then export LD_PRELOAD=\$f; break; fi; done; fi; " +
-            "echo \"[lion] LD_PRELOAD=\$LD_PRELOAD\" >> $log; "
-        val checkBin = "command -v $bin >/dev/null 2>&1 || " +
-            "{ echo \"[lion] ERROR: الأمر $bin غير موجود في Termux\" >> $log; exit 1; }; "
-        val ensureGateway = "if ! command -v supergateway >/dev/null 2>&1; then " +
-            "n=0; while ! mkdir \$HOME/.lion-npm-lock 2>/dev/null && [ \$n -lt 60 ]; do sleep 2; n=\$((n+1)); done; " +
-            "command -v supergateway >/dev/null 2>&1 || node \$(readlink -f \$(command -v npm)) i -g supergateway >> $log 2>&1; " +
-            "rmdir \$HOME/.lion-npm-lock 2>/dev/null; fi; " +
-            "command -v supergateway >/dev/null 2>&1 || " +
-            "{ echo \"[lion] ERROR: تعذّر تثبيت supergateway\" >> $log; exit 1; }; " +
-            "GW=\$(readlink -f \$(command -v supergateway)); " +
-            "echo \"[lion] gw=\$GW shebang=\$(head -n 1 \$GW)\" >> $log; "
-        return "mkdir -p \$HOME/LionAI; echo \"[lion] start ${e.name} \$(date)\" > $log; " +
-            "(termux-wake-lock 2>/dev/null || true); " + env + checkBin + ensureGateway +
-            "nohup node \$GW --stdio \"$quoted\" " +
+        val quoted = e.command.replace("\"", "\\\"")
+        return "mkdir -p \$HOME/LionAI; nohup npx -y supergateway --stdio \"$quoted\" " +
             "--outputTransport streamableHttp --port ${e.port} --host 127.0.0.1 " +
-            "< /dev/null >> $log 2>&1 &"
+            "< /dev/null > \$HOME/mcp-${e.name}.log 2>&1 &"
     }
 
     /** يطابق سطر supergateway بالمنفذ؛ الصيغة [ ] تمنع pkill من مطابقة أمره هو. */
@@ -260,7 +214,7 @@ object McpServerControl {
             context.startService(intent)
             "✅ أُرسل الأمر إلى Termux"
         }.getOrElse {
-            "❌ تعذّر إرسال الأمر إلى Termux [${it::class.java.simpleName}]: ${it.message ?: "خطأ"}. تأكد من allow-external-apps=true في ~/.termux/termux.properties ثم أغلق Termux وافتحه"
+            "❌ تعذّر إرسال الأمر: ${it.message ?: "خطأ"}. تأكد من allow-external-apps=true في Termux"
         }
     }
 }

@@ -6,7 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** دليل MCP المدمج المقلّص: معرّفات فريدة، روابط بعيدة صالحة، وحل المعرّف عند الإضافة. */
+/** دليل MCP المدمج: معرّفات فريدة، روابط بعيدة صالحة، وحل المعرّف عند الإضافة. */
 class McpCatalogTest {
 
     @Test
@@ -24,10 +24,11 @@ class McpCatalogTest {
     }
 
     @Test
-    fun catalogHasOnlyEssentialRemoteServers() {
-        val ids = McpCatalog.ALL.map { it.id }.toSet()
-        assertEquals(setOf("github", "context7"), ids)
-        assertTrue("لا خوادم محلية في الكتالوج الافتراضي", McpCatalog.LOCAL.isEmpty())
+    fun localTargetsAreCommandsNotUrls() {
+        for (entry in McpCatalog.ALL.filter { !it.remote }) {
+            assertFalse("الخادم المحلي ${entry.id} لا يجوز أن يكون رابطاً", entry.target.startsWith("http"))
+            assertTrue("الخادم المحلي ${entry.id} يجب أن يكون أمراً قابلاً للتنفيذ", entry.target.isNotBlank())
+        }
     }
 
     @Test
@@ -36,21 +37,6 @@ class McpCatalogTest {
         assertTrue(github != null)
         assertEquals("https://api.githubcopilot.com/mcp", github!!.target)
         assertTrue("github يتطلب توكناً", github.needsToken)
-    }
-
-    @Test
-    fun context7IsTokenFree() {
-        val ctx = McpCatalog.byId("context7")
-        assertTrue(ctx != null)
-        assertEquals("https://mcp.context7.com/mcp", ctx!!.target)
-        assertFalse("context7 بلا توكن", ctx.needsToken)
-    }
-
-    @Test
-    fun removedServersAreNotInCatalog() {
-        for (id in listOf("filesystem", "memory", "fetch", "fetch-node", "sqlite", "exa", "gitmcp", "deepwiki")) {
-            assertNull("$id أُزيل من الكتالوج", McpCatalog.byId(id))
-        }
     }
 
     @Test
@@ -86,8 +72,57 @@ class McpCatalogTest {
     }
 
     @Test
-    fun resolveServerReturnsNullForUnknownRef() {
+    fun resolveServerReturnsNullForLocalEntries() {
         assertNull(McpCatalog.resolveServer("fs", "fs", "filesystem", "", true))
+    }
+
+    @Test
+    fun gitmcpEndpointIsFreeAndVerified() {
+        val gitmcp = McpCatalog.byId("gitmcp")
+        assertTrue(gitmcp != null)
+        assertEquals("https://gitmcp.io/docs", gitmcp!!.target)
+        assertFalse("gitmcp مجاني بلا توكن", gitmcp.needsToken)
+    }
+
+    @Test
+    fun huggingfaceEndpointIsPresent() {
+        val hf = McpCatalog.byId("huggingface")
+        assertTrue(hf != null)
+        assertEquals("https://huggingface.co/mcp", hf!!.target)
+        assertFalse(hf.needsToken)
+    }
+
+    @Test
+    fun cloudflareDocsEndpointIsPresent() {
+        val cf = McpCatalog.byId("cloudflare")
+        assertTrue(cf != null)
+        assertEquals("https://docs.mcp.cloudflare.com/mcp", cf!!.target)
+        assertFalse(cf.needsToken)
+    }
+
+    @Test
+    fun exaRequiresToken() {
+        val exa = McpCatalog.byId("exa")
+        assertTrue(exa != null)
+        assertEquals("https://mcp.exa.ai/mcp", exa!!.target)
+        assertTrue("exa يتطلب مفتاح API", exa.needsToken)
+    }
+
+        @Test
+    fun researchAndSecurityServersArePresentAndRequireTokens() {
+        val expected = mapOf(
+            "tavily" to "https://mcp.tavily.com/mcp/",
+            "brave" to "https://mcp.search.brave.com/mcp",
+            "semgrep" to "https://mcp.semgrep.dev/mcp",
+            "e2b" to "https://mcp.e2b.dev/mcp"
+        )
+        for ((id, endpoint) in expected) {
+            val entry = McpCatalog.byId(id)
+            assertTrue("الخادم $id موجود في الدليل", entry != null)
+            assertTrue("الخادم $id بعيد", entry!!.remote)
+            assertEquals(endpoint, entry.target)
+            assertTrue("الخادم $id يتطلب مفتاح API", entry.needsToken)
+        }
     }
 
     @Test
