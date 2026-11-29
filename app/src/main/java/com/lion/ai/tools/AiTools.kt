@@ -2017,22 +2017,27 @@ object AiTools {
                 }
                 if (id.isBlank()) throw IllegalArgumentException("معرّف الخادم مطلوب")
                 val urlRef = req(args, "url").trim()
-                val server = if (McpCatalog.isCatalogRef(urlRef)) {
-                    McpCatalog.resolveServer(id, name, urlRef, args.optString("token"), args.optBoolean("enabled", true))
-                        ?: throw IllegalArgumentException(
-                            "الخادم «$urlRef» من الدليل خادم محلي (أوامر npx): أضفه من قسم «خوادم MCP المحلية» في إعدادات المطوّر ليُشغّل عبر supergateway في Termux."
-                        )
+                val localEntry = McpCatalog.byId(urlRef)?.takeIf { McpCatalog.isCatalogRef(urlRef) && !it.remote }
+                if (localEntry != null) {
+                    McpServerControl.add(ctx.context, localEntry.id, localEntry.target)
                 } else {
-                    McpServer(
-                        id = id,
-                        name = name,
-                        url = urlRef,
-                        token = args.optString("token"),
-                        enabled = args.optBoolean("enabled", true)
-                    )
+                    val server = if (McpCatalog.isCatalogRef(urlRef)) {
+                        McpCatalog.resolveServer(id, name, urlRef, args.optString("token"), args.optBoolean("enabled", true))
+                            ?: throw IllegalArgumentException(
+                                "الخادم «$urlRef» من الدليل خادم محلي (أوامر npx): أضفه من قسم «خوادم MCP المحلية» في إعدادات المطوّر ليُشغّل عبر supergateway في Termux."
+                            )
+                    } else {
+                        McpServer(
+                            id = id,
+                            name = name,
+                            url = urlRef,
+                            token = args.optString("token"),
+                            enabled = args.optBoolean("enabled", true)
+                        )
+                    }
+                    McpClient.addServer(ctx.prefs, server)
+                    "✅ أُضيف خادم MCP ${server.id}. استخدم mcp_ping ثم mcp_list_tools."
                 }
-                McpClient.addServer(ctx.prefs, server)
-                "✅ أُضيف خادم MCP ${server.id}. استخدم mcp_ping ثم mcp_list_tools."
             }
             "mcp_remove_server" -> if (McpClient.removeServer(ctx.prefs, req(args, "id"))) "✅ حُذف خادم MCP." else "❌ غير موجود."
             "mcp_list_tools" -> {

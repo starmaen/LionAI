@@ -34,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.lion.ai.tools.LocalMcp
+import com.lion.ai.tools.McpCatalog
 import com.lion.ai.tools.McpServerControl
 
 private val LG_GOLD = Color(0xFFEDEDED)
@@ -124,6 +125,12 @@ fun LocalMcpSection() {
         }
         TextButton(enabled = !busy, onClick = { reload() }) { Text("🔄 تحديث", color = LG_GOLD, fontSize = 11.sp) }
 
+        McpCatalogPicker(
+            added = entries.map { it.name }.toSet(),
+            busy = busy,
+            onAdd = { id, command -> act { McpServerControl.add(context, id, command) } }
+        )
+
         Text("➕ إضافة خادم محلي جديد", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
         OutlinedTextField(
             value = newName,
@@ -152,5 +159,26 @@ fun LocalMcpSection() {
             },
             colors = ButtonDefaults.buttonColors(containerColor = LG_GOLD)
         ) { Text("إضافة وتشغيل", color = Color(0xFF0D0D0D)) }
+    }
+}
+
+/** خوادم جاهزة من الدليل المدمج: ضغطة واحدة تضيف الخادم وتشغّله بدل كتابة الأمر يدوياً. */
+@Composable
+private fun McpCatalogPicker(added: Set<String>, busy: Boolean, onAdd: (String, String) -> Unit) {
+    val available = McpCatalog.LOCAL.filter { it.id !in added }
+    if (available.isEmpty()) return
+    Text("📚 خوادم جاهزة (ضغطة واحدة)", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+    available.forEach { e ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(e.name, color = Color.White, fontSize = 12.sp)
+                Text(e.description, color = LG_MUTED, fontSize = 10.sp, maxLines = 3)
+            }
+            Button(
+                enabled = !busy,
+                onClick = { onAdd(e.id, e.target) },
+                colors = ButtonDefaults.buttonColors(containerColor = LG_GOLD)
+            ) { Text("إضافة", color = Color(0xFF0D0D0D), fontSize = 11.sp) }
+        }
     }
 }

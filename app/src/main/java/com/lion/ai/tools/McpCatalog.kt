@@ -71,7 +71,7 @@ object McpCatalog {
     )
 
     /** خوادم محلية مرجعية (npx) تعمل عبر supergateway في Termux. */
-    private val LOCAL = listOf(
+    val LOCAL = listOf(
         McpCatalogEntry(
             "filesystem", "Filesystem — ملفات مساحة العمل", remote = false,
             target = "npx -y @modelcontextprotocol/server-filesystem \$HOME/LionAI",
@@ -89,6 +89,12 @@ object McpCatalog {
             target = "uvx mcp-server-fetch",
             needsToken = false,
             description = "الخادم الرسمي mcp-server-fetch: يجلب أي رابط ويحوّله إلى Markdown مع max_length وstart_index لقراءة الصفحات الطويلة على دفعات. يحتاج uv في Termux (pkg install uv)؛ إن لم يتوفر فاستخدم fetch-node."
+        ),
+        McpCatalogEntry(
+            "sqlite", "SQLite — قاعدة بيانات محلية", remote = false,
+            target = "npx -y mcp-sqlite \$HOME/LionAI/data.db",
+            needsToken = false,
+            description = "قاعدة SQLite حقيقية في ~/LionAI/data.db: إنشاء جداول واستعلام SQL وإدراج وتحليل بيانات، لتخزين نتائج الوكيل وتحليل ملفات البيانات. جُرّب بمصافحة MCP فعلية."
         ),
         McpCatalogEntry(
             "fetch-node", "Fetch (Node) — جلب الويب بلا Python", remote = false,
