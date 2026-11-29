@@ -39,7 +39,7 @@ object McpServerControl {
     fun list(context: Context): List<LocalMcp> {
         val raw = SecurePrefs.get(context).getString(KEY, null)
         if (raw == null) {
-            val seeded = listOf(LocalMcp(DEFAULT_NAME, FIRST_PORT, DEFAULT_COMMAND, true))
+            val seeded = emptyList<LocalMcp>()
             save(context, seeded)
             return seeded
         }
