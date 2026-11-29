@@ -56,7 +56,9 @@ fun LocalMcpSection() {
         scope.launch {
             val snapshot = withContext(Dispatchers.IO) {
                 val list = McpServerControl.list(context)
-                list to list.filter { McpServerControl.isRunning(it) }.map { it.name }.toSet()
+                val alive = list.filter { McpServerControl.isRunning(it) }
+                McpServerControl.syncRegistered(context, alive)
+                list to alive.map { it.name }.toSet()
             }
             entries = snapshot.first
             running = snapshot.second
