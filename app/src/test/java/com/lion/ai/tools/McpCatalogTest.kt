@@ -44,6 +44,22 @@ class McpCatalogTest {
     }
 
     @Test
+    fun sqliteServerIsLocalNpxCommand() {
+        val sqlite = McpCatalog.byId("sqlite")
+        assertTrue(sqlite != null && !sqlite.remote)
+        assertTrue(sqlite!!.target.startsWith("npx -y mcp-sqlite "))
+        assertFalse(sqlite.needsToken)
+        assertTrue(McpCatalog.LOCAL.any { it.id == "sqlite" })
+    }
+
+    @Test
+    fun localCatalogIsExposedForUiPicker() {
+        val ids = McpCatalog.LOCAL.map { it.id }
+        assertTrue(ids.containsAll(listOf("filesystem", "memory", "fetch", "fetch-node", "sqlite")))
+        assertTrue(McpCatalog.LOCAL.none { it.remote })
+    }
+
+    @Test
     fun githubEndpointIsOfficial() {
         val github = McpCatalog.byId("github")
         assertTrue(github != null)
