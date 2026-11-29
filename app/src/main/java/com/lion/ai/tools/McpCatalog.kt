@@ -91,6 +91,12 @@ object McpCatalog {
             description = "الخادم الرسمي mcp-server-fetch: يجلب أي رابط ويحوّله إلى Markdown مع max_length وstart_index لقراءة الصفحات الطويلة على دفعات. يحتاج uv في Termux (pkg install uv)؛ إن لم يتوفر فاستخدم fetch-node."
         ),
         McpCatalogEntry(
+            "git", "Git — إدارة المستودعات المحلية", remote = false,
+            target = "npx -y @cyanheads/git-mcp-server",
+            needsToken = false,
+            description = "عمليات Git كاملة على مستودعات Termux: status وdiff وlog وbranch وcommit وmerge وstash وtag وgit_set_working_dir، بلا حاجة لكتابة أوامر shell. يتطلب git في Termux (pkg install git). جُرّب بمصافحة MCP فعلية."
+        ),
+        McpCatalogEntry(
             "fetch-node", "Fetch (Node) — جلب الويب بلا Python", remote = false,
             target = "npx -y mcp-fetch-server",
             needsToken = false,

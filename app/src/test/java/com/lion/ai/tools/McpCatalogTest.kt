@@ -44,6 +44,15 @@ class McpCatalogTest {
     }
 
     @Test
+    fun gitServerIsLocalNpxCommand() {
+        val git = McpCatalog.byId("git")
+        assertTrue(git != null && !git.remote)
+        assertEquals("npx -y @cyanheads/git-mcp-server", git!!.target)
+        assertFalse(git.needsToken)
+        assertTrue(McpCatalog.isCatalogRef("git"))
+    }
+
+    @Test
     fun githubEndpointIsOfficial() {
         val github = McpCatalog.byId("github")
         assertTrue(github != null)
