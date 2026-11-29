@@ -190,12 +190,26 @@ object McpServerControl {
         }
     }.getOrDefault(false)
 
+    /**
+     * سبب الفشل الموثّق في السجل: "sh: supergateway: not found" لأن عدة npx متزامنة تكتب في كاش واحد.
+     * الحل: تثبيت supergateway عالمياً مرة واحدة (بقفل بسيط) وتشغيله مباشرة، مع فحص مسبق للأمر
+     * (uvx مثلاً) وتسجيل السبب في ~/mcp-NAME.log.
+     */
     private fun startCommand(e: LocalMcp): String {
         val quoted = e.command.replace("\"", "\\\"")
         val log = "\$HOME/mcp-${e.name}.log"
+        val bin = e.command.trim().substringBefore(' ').filter { it.isLetterOrDigit() || it in "._-" }
+        val checkBin = "command -v $bin >/dev/null 2>&1 || " +
+            "{ echo \"[lion] ERROR: الأمر $bin غير موجود في Termux\" >> $log; exit 1; }; "
+        val ensureGateway = "if ! command -v supergateway >/dev/null 2>&1; then " +
+            "n=0; while ! mkdir \$HOME/.lion-npm-lock 2>/dev/null && [ \$n -lt 60 ]; do sleep 2; n=\$((n+1)); done; " +
+            "command -v supergateway >/dev/null 2>&1 || npm i -g supergateway >> $log 2>&1; " +
+            "rmdir \$HOME/.lion-npm-lock 2>/dev/null; fi; " +
+            "command -v supergateway >/dev/null 2>&1 || " +
+            "{ echo \"[lion] ERROR: تعذّر تثبيت supergateway\" >> $log; exit 1; }; "
         return "mkdir -p \$HOME/LionAI; echo \"[lion] start ${e.name} \$(date)\" > $log; " +
-            "(termux-wake-lock 2>/dev/null || true); " +
-            "nohup npx -y supergateway --stdio \"$quoted\" " +
+            "(termux-wake-lock 2>/dev/null || true); " + checkBin + ensureGateway +
+            "nohup supergateway --stdio \"$quoted\" " +
             "--outputTransport streamableHttp --port ${e.port} --host 127.0.0.1 " +
             "< /dev/null >> $log 2>&1 &"
     }
