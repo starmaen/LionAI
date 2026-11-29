@@ -96,8 +96,8 @@ object McpServerControl {
     }
 
     /** تشغيل خادم معيّن وانتظار استجابته (حتى 90 ثانية: أول تشغيل يحمّل الحزم). */
-    fun start(context: Context, entry: LocalMcp): String {
-        setAutostart(context, entry.name, true)
+    fun start(context: Context, entry: LocalMcp, markAuto: Boolean = true): String {
+        if (markAuto) setAutostart(context, entry.name, true)
         if (isRunning(entry)) {
             register(context, entry)
             return "✅ ${entry.name} يعمل: ${entry.endpoint}"
@@ -148,7 +148,23 @@ object McpServerControl {
             requestPermission()
             return
         }
-        Thread { auto.forEach { start(context, it) } }.apply { isDaemon = true }.start()
+        // بالتوازي: خادم فاشل (مثل fetch بلا uv) ينتظر 90 ثانية ولا يجوز أن يؤخّر الباقي.
+        Thread {
+            auto.forEach { e ->
+                Thread { start(context, e, markAuto = false) }.apply { isDaemon = true }.start()
+                Thread.sleep(500)
+            }
+        }.apply { isDaemon = true }.start()
+    }
+
+    /** يسجّل في قائمة الوكيل كل خادم يعمل فعلاً ولم يُسجَّل بعد، دون إعادة ضبط جلسة الخادم المسجَّل. */
+    fun syncRegistered(context: Context, running: Collection<LocalMcp>) {
+        runCatching {
+            val existing = McpClient.servers(SecurePrefs.get(context))
+            running.forEach { e ->
+                if (existing.none { it.id == e.name && it.url == e.endpoint }) register(context, e)
+            }
+        }
     }
 
     private fun setAutostart(context: Context, name: String, value: Boolean) {
