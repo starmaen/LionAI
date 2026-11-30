@@ -85,7 +85,6 @@ fun RemoteMcpSection() {
         Modifier.fillMaxWidth().background(Color(0xFF1A1A1A), RoundedCornerShape(14.dp)).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text("🌐 خوادم MCP البعيدة", color = RG_GOLD, fontWeight = FontWeight.Bold)
         Text(
             "تعمل على خوادم خارجية فلا تستهلك ذاكرة الهاتف. أضف الخادم، ضع التوكن إن لزم، ثم افحصه.",
             color = RG_MUTED, fontSize = 11.sp
