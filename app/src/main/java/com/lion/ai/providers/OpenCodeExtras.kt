@@ -149,88 +149,97 @@ fun OpenCodeExtrasCard() {
             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEDEDED))
         ) { Text("إضافة منصة", color = Color(0xFF0D0D0D)) }
 
-        // 2) خوادم MCP
+        // 2) خوادم MCP (قسم منسدل واحد: بعيدة / محلية / OpenCode)
         Spacer(Modifier.height(6.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("خوادم MCP", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.weight(1f))
-            TextButton(
-                enabled = !busy,
-                onClick = {
-                    scope.launch {
-                        busy = true
-                        status = "⏳ فحص حالة الخوادم (قد يشغّل OpenCode إن كان متوقفاً)…"
-                        val result = withContext(Dispatchers.IO) { runCatching { OpenCodeLocal.mcpStatus() } }
-                        result.onSuccess { mcpStatuses = it; status = if (it.isEmpty()) "لا توجد خوادم MCP مسجّلة في OpenCode." else "" }
-                        result.onFailure { status = "❌ ${it.message ?: it.javaClass.simpleName}" }
-                        busy = false
-                    }
-                }
-            ) { Text("فحص الحالة", color = XGOLD, fontSize = 11.sp) }
-        }
-        Text(
-            "أدوات إضافية لـ OpenCode. أمر محلي مثل: npx -y @modelcontextprotocol/server-filesystem /workspace — أو رابط https لخادم بعيد.",
-            color = XMUTED, fontSize = 11.sp
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Button(
-                enabled = !busy,
-                onClick = { applyConfig { OpenCodeConfig.normalizeMcp(it) } },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A2A))
-            ) { Text("🛠 إصلاح المسارات والمهلة", color = XGOLD, fontSize = 11.sp) }
-            Button(
-                enabled = !busy,
-                onClick = {
-                    scope.launch {
-                        busy = true
-                        status = "⏳ اختبار أوامر MCP المحلية داخل البيئة (حتى 40ث لكل خادم)…"
-                        status = withContext(Dispatchers.IO) {
-                            runCatching {
-                                val specs = OpenCodeConfig.localMcpSpecs(OpenCodeConfig.normalizeMcp(config))
-                                if (specs.isEmpty()) "لا توجد خوادم محلية للاختبار."
-                                else specs.joinToString("\n\n") { OpenCodeLocal.probeLocalMcp(context, it) }
-                            }.getOrElse { "❌ ${it.message ?: it.javaClass.simpleName}" }
-                        }
-                        busy = false
-                    }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A2A))
-            ) { Text("اختبار الأوامر", color = XGOLD, fontSize = 11.sp) }
-        }
-        LocalMcpSection()
-        OpenCodeConfig.mcpList(config).forEach { m ->
+        CollapsibleSection("🧩 خوادم MCP", "بعيدة (خارج الهاتف) · محلية (Termux) · OpenCode", initiallyExpanded = false) {
+            CollapsibleSection("🌐 البعيدة — إضافة وحذف وفحص وتوكن", "تعمل على خوادم خارجية ولا تستهلك ذاكرة الهاتف", initiallyExpanded = true, nested = true) {
+                RemoteMcpSection()
+            }
+            CollapsibleSection("📱 المحلية (Termux)", "تشغيل وإيقاف وإضافة خادم محلي", nested = true) {
+                LocalMcpSection()
+            }
+            CollapsibleSection("⚙️ خوادم OpenCode", "قائمة خوادم OpenCode وفحصها وإضافة جديد", nested = true) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(m.name + " · " + (if (m.type == "remote") "بعيد" else "محلي"), color = Color.White, fontSize = 12.sp)
-                    Text(m.target, color = XMUTED, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 2)
-                    mcpStatuses[m.name]?.let { st ->
-                        Text(st, color = if (st.startsWith("✅")) Color(0xFFEDEDED) else if (st.startsWith("❌")) Color(0xFFEDEDED) else XMUTED, fontSize = 11.sp)
+                Text("خوادم OpenCode", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        scope.launch {
+                            busy = true
+                            status = "⏳ فحص حالة الخوادم (قد يشغّل OpenCode إن كان متوقفاً)…"
+                            val result = withContext(Dispatchers.IO) { runCatching { OpenCodeLocal.mcpStatus() } }
+                            result.onSuccess { mcpStatuses = it; status = if (it.isEmpty()) "لا توجد خوادم MCP مسجّلة في OpenCode." else "" }
+                            result.onFailure { status = "❌ ${it.message ?: it.javaClass.simpleName}" }
+                            busy = false
+                        }
                     }
-                }
-                TextButton(onClick = { mcpDetail = OpenCodeConfig.describeMcp(config, m.name) }) {
-                    Text("الإعداد", color = XGOLD, fontSize = 11.sp)
-                }
-                TextButton(enabled = !busy, onClick = { applyConfig { OpenCodeConfig.removeMcp(it, m.name) } }) {
-                    Text("حذف", color = Color(0xFFEDEDED), fontSize = 11.sp)
+                ) { Text("فحص الحالة", color = XGOLD, fontSize = 11.sp) }
+            }
+            Text(
+                "أدوات إضافية لـ OpenCode. أمر محلي مثل: npx -y @modelcontextprotocol/server-filesystem /workspace — أو رابط https لخادم بعيد.",
+                color = XMUTED, fontSize = 11.sp
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Button(
+                    enabled = !busy,
+                    onClick = { applyConfig { OpenCodeConfig.normalizeMcp(it) } },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A2A))
+                ) { Text("🛠 إصلاح المسارات والمهلة", color = XGOLD, fontSize = 11.sp) }
+                Button(
+                    enabled = !busy,
+                    onClick = {
+                        scope.launch {
+                            busy = true
+                            status = "⏳ اختبار أوامر MCP المحلية داخل البيئة (حتى 40ث لكل خادم)…"
+                            status = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    val specs = OpenCodeConfig.localMcpSpecs(OpenCodeConfig.normalizeMcp(config))
+                                    if (specs.isEmpty()) "لا توجد خوادم محلية للاختبار."
+                                    else specs.joinToString("\n\n") { OpenCodeLocal.probeLocalMcp(context, it) }
+                                }.getOrElse { "❌ ${it.message ?: it.javaClass.simpleName}" }
+                            }
+                            busy = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A2A))
+                ) { Text("اختبار الأوامر", color = XGOLD, fontSize = 11.sp) }
+            }
+            OpenCodeConfig.mcpList(config).forEach { m ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(m.name + " · " + (if (m.type == "remote") "بعيد" else "محلي"), color = Color.White, fontSize = 12.sp)
+                        Text(m.target, color = XMUTED, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 2)
+                        mcpStatuses[m.name]?.let { st ->
+                            Text(st, color = if (st.startsWith("✅")) Color(0xFFEDEDED) else if (st.startsWith("❌")) Color(0xFFEDEDED) else XMUTED, fontSize = 11.sp)
+                        }
+                    }
+                    TextButton(onClick = { mcpDetail = OpenCodeConfig.describeMcp(config, m.name) }) {
+                        Text("الإعداد", color = XGOLD, fontSize = 11.sp)
+                    }
+                    TextButton(enabled = !busy, onClick = { applyConfig { OpenCodeConfig.removeMcp(it, m.name) } }) {
+                        Text("حذف", color = Color(0xFFEDEDED), fontSize = 11.sp)
+                    }
                 }
             }
+            OutlinedTextField(mcpName, { mcpName = it.trim() }, singleLine = true, label = { Text("اسم الخادم (إنجليزي صغير)") }, colors = colors, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(mcpTarget, { mcpTarget = it }, singleLine = true, label = { Text("الأمر أو الرابط") }, colors = colors, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(
+                mcpExtras, { mcpExtras = it }, colors = colors, maxLines = 4,
+                label = { Text("اختياري: للرابط ترويسة (Authorization: Bearer xxx) — للأمر متغير (KEY=قيمة)، سطر لكل واحد") },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 70.dp)
+            )
+            Button(
+                enabled = !busy && mcpName.isNotBlank() && mcpTarget.isNotBlank(),
+                onClick = {
+                    val n = mcpName; val t = mcpTarget; val x = mcpExtras
+                    applyConfig { OpenCodeConfig.addMcp(it, n, t, x) }
+                    scope.launch(Dispatchers.IO) { McpServerControl.onMcpAdded(context, n, t) }
+                    mcpName = ""; mcpTarget = ""; mcpExtras = ""
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEDEDED))
+            ) { Text("إضافة MCP", color = Color(0xFF0D0D0D)) }
+            }
         }
-        OutlinedTextField(mcpName, { mcpName = it.trim() }, singleLine = true, label = { Text("اسم الخادم (إنجليزي صغير)") }, colors = colors, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(mcpTarget, { mcpTarget = it }, singleLine = true, label = { Text("الأمر أو الرابط") }, colors = colors, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(
-            mcpExtras, { mcpExtras = it }, colors = colors, maxLines = 4,
-            label = { Text("اختياري: للرابط ترويسة (Authorization: Bearer xxx) — للأمر متغير (KEY=قيمة)، سطر لكل واحد") },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 70.dp)
-        )
-        Button(
-            enabled = !busy && mcpName.isNotBlank() && mcpTarget.isNotBlank(),
-            onClick = {
-                val n = mcpName; val t = mcpTarget; val x = mcpExtras
-                applyConfig { OpenCodeConfig.addMcp(it, n, t, x) }
-                scope.launch(Dispatchers.IO) { McpServerControl.onMcpAdded(context, n, t) }
-                mcpName = ""; mcpTarget = ""; mcpExtras = ""
-            },
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEDEDED))
-        ) { Text("إضافة MCP", color = Color(0xFF0D0D0D)) }
 
         // 3) قواعد المشروع
         Spacer(Modifier.height(6.dp))

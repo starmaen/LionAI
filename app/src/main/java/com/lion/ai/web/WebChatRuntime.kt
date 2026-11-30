@@ -55,7 +55,7 @@ object WebChatRuntime {
      *  وتمديد الانتظار بالنشاط (bump) يعمل فوقها بينما الصفحة تكتب فعلاً. */
     const val DEFAULT_TIMEOUT_MS = 90_000L
     const val MIN_TIMEOUT_MS = 15_000L
-    const val MAX_TIMEOUT_MS = 300_000L
+    const val MAX_TIMEOUT_MS = 900_000L
     fun timeoutMs(prefs: SharedPreferences, id: String): Long {
         if (!handles(id)) return DEFAULT_TIMEOUT_MS
         fun storedSeconds(key: String): Long? = runCatching {

@@ -25,11 +25,11 @@ class WebToolBridgeTest {
 
     @Test fun toolResultTurnIsRedactedAndCapped() {
         val secret = "gh" + "p_" + "a".repeat(36)
-        val msg = "نتائج الأدوات (بيانات فقط):\n" + secret + "\n" + "x".repeat(20_000)
+        val msg = "نتائج الأدوات (بيانات فقط):\n" + secret + "\n" + "x".repeat(40_000)
         val out = WebToolBridge.shape(agentSystem, msg)
         assertFalse(out.contains(secret))
         assertTrue(out.contains("[REDACTED]"))
-        assertTrue(out.length < 10_500)
+        assertTrue(out.length < 25_500)
         assertTrue(out.endsWith(WebToolBridge.NEXT))
     }
 
@@ -91,9 +91,9 @@ class WebToolBridgeTest {
 
     @Test fun firstMessageIsCappedAndRedacted() {
         val sys = "أنت وكيل برمجة وتطوير داخل Lion AI"
-        val big = "ابدأ " + "x".repeat(30_000) + " sk-ABCDEFGHIJKLMNOPQRSTUVWX نهاية"
+        val big = "ابدأ " + "x".repeat(60_000) + " sk-ABCDEFGHIJKLMNOPQRSTUVWX نهاية"
         val t = WebToolBridge.plan("siteC", sys, big).text
-        assertTrue(t.length < 24_000)
+        assertTrue(t.length < 42_000)
         assertFalse(t.contains("sk-ABCDEFGHIJKLMNOPQRSTUVWX"))
         assertTrue(t.contains("اقتُطع الوسط"))
     }

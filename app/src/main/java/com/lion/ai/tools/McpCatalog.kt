@@ -91,6 +91,18 @@ object McpCatalog {
             target = "https://mcp.e2b.dev/mcp",
             needsToken = true,
             description = "تشغيل واختبار الكود داخل بيئة Linux سحابية معزولة؛ يتطلب مفتاح E2B API."
+        ),
+        McpCatalogEntry(
+            "jina", "Jina — قراءة الصفحات والبحث", remote = true,
+            target = "https://mcp.jina.ai/v1",
+            needsToken = false,
+            description = "قراءة أي رابط كنص نظيف، بحث الويب، وبحث الصور؛ بديل بعيد عن fetch المحلي بلا استهلاك ذاكرة الهاتف. المفتاح اختياري (يرفع الحدود). لم يُتحقق منه بتشغيل فعلي: شغّل mcp_ping بعد الإضافة."
+        ),
+        McpCatalogEntry(
+            "socket", "Socket — فحص أمان الاعتماديات", remote = true,
+            target = "https://mcp.socket.dev/",
+            needsToken = false,
+            description = "تقييم أمان وجودة حزم npm/PyPI/Maven قبل إضافتها كاعتماديات. لم يُتحقق منه بتشغيل فعلي: شغّل mcp_ping بعد الإضافة."
         )
     )
 
@@ -121,6 +133,9 @@ object McpCatalog {
             description = "يجلب محتوى صفحات الويب كنص نظيف بدون متصفح؛ بديل خفيف لـ Puppeteer يعمل مباشرة على Termux بلا تثبيت إضافي."
         )
     )
+
+    /** الخوادم البعيدة للعرض في واجهة الإعدادات (إضافة/حذف/فحص/توكن). */
+    val REMOTE_ENTRIES: List<McpCatalogEntry> get() = REMOTE
 
     val ALL: List<McpCatalogEntry> = REMOTE + LOCAL
 

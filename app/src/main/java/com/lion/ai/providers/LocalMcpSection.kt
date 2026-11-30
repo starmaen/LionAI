@@ -86,7 +86,6 @@ fun LocalMcpSection() {
         Modifier.fillMaxWidth().background(Color(0xFF1A1A1A), RoundedCornerShape(14.dp)).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Text("🧩 خوادم MCP المحلية", color = LG_GOLD, fontWeight = FontWeight.Bold)
         Text(
             "كل خادم على منفذه الخاص، ويُشغَّل تلقائياً عند فتح التطبيق. الخادم المضاف هنا يبدأ فوراً.",
             color = LG_MUTED, fontSize = 11.sp
