@@ -3,7 +3,8 @@
 #   bash scripts/termux-build.sh check            # يفحص فقط ويطبع تقريراً
 #   bash scripts/termux-build.sh setup            # يثبّت/يضبط ما يمكن تلقائياً
 #   bash scripts/termux-build.sh build [مهمة]     # الافتراضي :app:assembleDebug
-# لا يلمس مفتاح التوقيع: بلا كلمات LION_* يُوقَّع الناتج بمفتاح debug (للتجارب فقط).
+#   bash scripts/termux-build.sh release          # APK إصدار بالتوقيع الرسمي (يفشل بوضوح إن غاب المفتاح)
+# build بلا مفتاح يُوقَّع بـ debug (للتجارب فقط). release لا يقبل هذا الاحتياط أبداً.
 set -u
 PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -110,7 +111,37 @@ build() {
   return "$rc"
 }
 
+release() {
+  jks="$ROOT/keystore/lionai-release.jks"
+  if [ ! -f "$jks" ]; then
+    echo "❌ مفتاح التوقيع غير موجود: $jks"
+    echo "   انسخ ملف المفتاح الذي تحتفظ به إلى هذا المسار بهذا الاسم، مثلاً:"
+    echo "   mkdir -p keystore && cp /sdcard/Download/lionai-release.jks keystore/"
+    return 1
+  fi
+  if [ -z "${LION_KEYSTORE_PASSWORD:-}" ]; then read -rsp "كلمة سر المخزن (لا تُحفظ ولا تُطبع): " LION_KEYSTORE_PASSWORD; echo; fi
+  if [ -z "${LION_KEY_PASSWORD:-}" ]; then read -rsp "كلمة سر المفتاح (Enter إن كانت نفسها): " LION_KEY_PASSWORD; echo; fi
+  [ -z "$LION_KEY_PASSWORD" ] && LION_KEY_PASSWORD="$LION_KEYSTORE_PASSWORD"
+  export LION_KEYSTORE_PASSWORD LION_KEY_PASSWORD
+  # تحقق مبكر: كلمة السر واسم المفتاح (lionai) قبل ساعة من البناء
+  if ! keytool -list -keystore "$jks" -storepass "$LION_KEYSTORE_PASSWORD" -alias lionai >/tmp/lion-keylist.txt 2>&1; then
+    echo "❌ لا يمكن فتح المفتاح: كلمة سر المخزن خاطئة أو الاسم المستعار ليس lionai."; tail -3 /tmp/lion-keylist.txt; return 1
+  fi
+  want=$(keytool -list -v -keystore "$jks" -storepass "$LION_KEYSTORE_PASSWORD" -alias lionai 2>/dev/null | grep -m1 "SHA256:" | awk '{print $2}' | tr -d ':' | tr 'A-Z' 'a-z')
+  echo "بصمة المفتاح الرسمي: ${want:-?}"
+  build ":app:assembleRelease" || return 1
+  apk=$(ls -1 "$ROOT"/app/build/outputs/apk/release/*.apk 2>/dev/null | head -1)
+  [ -n "$apk" ] || { echo "❌ لم يُنتَج APK للإصدار"; return 1; }
+  got=$(keytool -printcert -jarfile "$apk" 2>/dev/null | grep -m1 "SHA256:" | awk '{print $2}' | tr -d ':' | tr 'A-Z' 'a-z')
+  echo "بصمة توقيع الـAPK: ${got:-?}"
+  if [ -n "$want" ] && [ "$got" = "$want" ]; then
+    echo "✅ الـAPK موقّع بالمفتاح الرسمي نفسه: يتحدّث فوق النسخة المثبّتة. الملف: $apk"
+  else
+    echo "❌ توقيع الـAPK لا يطابق المفتاح الرسمي: لا تثبّته."; return 1
+  fi
+}
+
 case "${1:-check}" in
-  check) check;; setup) setup;; build) shift; build "$@";;
-  *) echo "الاستعمال: $0 check|setup|build [مهمة]"; exit 2;;
+  check) check;; setup) setup;; build) shift; build "$@";; release) release;;
+  *) echo "الاستعمال: $0 check|setup|build [مهمة]|release"; exit 2;;
 esac
