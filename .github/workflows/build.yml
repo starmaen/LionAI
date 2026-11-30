@@ -205,7 +205,12 @@ jobs:
         done
 
     - name: Build signed release APK
-      run: ./gradlew assembleRelease --stacktrace
+      run: |
+        set -o pipefail
+        ./gradlew assembleRelease --stacktrace 2>&1 | tee /tmp/release.log || {
+          grep -E "^e: |error:|What went wrong|Execution failed|Lint found|Missing class|ERROR:" -A4 /tmp/release.log | head -40 | while IFS= read -r l; do echo "::error::${l}"; done
+          exit 1
+        }
 
     - name: Verify proot libs are inside the APK
       run: |
