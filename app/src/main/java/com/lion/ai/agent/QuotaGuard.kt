@@ -40,9 +40,15 @@ object QuotaGuard {
         "نفدت حصت", "نفد رصيد", "رصيد غير كاف", "لا يوجد رصيد", "حصتك"
     )
     private val AUTH_WORDS = listOf("invalid api key", "incorrect api key", "unauthorized", "forbidden", "المفتاح غير صالح", "مفتاح غير صالح")
+    // LION-WEB-CUT-1: انشغال/تأخر جلسة الويب ليس فشل مزود دائماً: الصفحة قد تكون تولّد رداً طويلاً (كود)
+    // أو ترد في الخلفية. كان تصنيفها OTHER فيقتطع الوكيل المحادثة بملخص ويطلب «أكمل». الآن عابرة
+    // قابلة لإعادة المحاولة على الموقع نفسه (إعادة الإرسال آمنة: المضيف يكشف site_busy والمنتظر).
     private val TRANSIENT_WORDS = listOf(
         "timeout", "timed out", "مهلة", "overloaded", "unavailable", "connection",
-        "unable to resolve", "reset", "eof", "network", "الشبكة", "الاتصال"
+        "unable to resolve", "reset", "eof", "network", "الشبكة", "الاتصال",
+        "جلسة الويب مشغولة", "تأخر رد الصفحة", "انتهت مهلة الموقع", "انتهت مهلة الانتظار",
+        "لم يصل رد من الصفحة", "لم يصل جواب من جلسات الويب",
+        "الصفحة معلّقة", "الصفحة مخفية", "عارض الويب صامت", "لم يظهر حقل الدردشة"
     )
 
     fun classify(reply: String): Kind {

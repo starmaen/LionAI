@@ -78,4 +78,14 @@ class QuotaGuardTest {
         QuotaGuard.mark("p", QuotaGuard.Kind.QUOTA)
         assertTrue(QuotaGuard.remainingMs("p") <= 15L * 60 * 1000)
     }
+
+    // LION-WEB-CUT-1: انشغال/تأخر جلسة الويب عابر قابل لإعادة المحاولة — لا يقتطع المحادثة بملخص.
+    @Test fun webSessionBusyAndTimeoutAreTransient() {
+        assertEquals(QuotaGuard.Kind.TRANSIENT, QuotaGuard.classify("⚠️ تأخر رد الصفحة عن المهلة؛ الجلسة لم تُنهَ وقد تكون الرسالة أُرسلت."))
+        assertEquals(QuotaGuard.Kind.TRANSIENT, QuotaGuard.classify("⚠️ جلسة الويب مشغولة برسالة أخرى طويلة. أعد المحاولة بعد انتهائها."))
+        assertEquals(QuotaGuard.Kind.TRANSIENT, QuotaGuard.classify("⚠️ لم يصل جواب من جلسات الويب.\nSite: لم يصل رد من الصفحة"))
+        assertEquals(QuotaGuard.Kind.TRANSIENT, QuotaGuard.classify("⚠️ انتهت مهلة الموقع (poll)."))
+        assertEquals(QuotaGuard.Kind.TRANSIENT, QuotaGuard.classify("⚠️ عارض الويب صامت تماماً منذ 120 ثانية قبل الإرسال: الصفحة معلّقة أو مخفية."))
+        assertEquals(QuotaGuard.Kind.TRANSIENT, QuotaGuard.classify("⚠️ لم يظهر حقل الدردشة. أكمل التحقق يدوياً من «الجلسة»."))
+    }
 }
