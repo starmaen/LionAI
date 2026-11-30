@@ -25,7 +25,7 @@ internal object MergeIntent {
 
     private val IMPERATIVE = Regex("(?<![\\p{L}])[وف]?ادمج(?:ه|ها|هم|ما|وا)?(?![\\p{L}])")
     private val CHAINED_NOUN = Regex("(?:(?<![\\p{L}])ثم|(?<![\\p{L}])و|من\\s*ثم)\\s*(?:ال)?دمج(?![\\p{L}])")
-    private val PRESENT = Regex("(?<![\\p{L}])[وف]?[يت]دمج(?:ه|ها|هم)?(?![\\p{L}])|دمج(?:ه|ها)?\\s*تلقائي|auto[- ]?merge")
+    private val PRESENT = Regex("(?<![\\p{L}])[وف]?[يت]دمج(?:ه|ها|هم)?(?![\\p{L}])")
     private val EN_VERB = Regex("\\bmerge\\b(?!\\s+conflict)")
     private val NOUN = Regex("(?<![\\p{L}])(?:[وفبل]?(?:ال)?|لل)دمج(?![\\p{L}])")
 
