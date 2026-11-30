@@ -262,7 +262,7 @@ internal class AndroidWebSessionHost(
     /** أقصى عدد تمديدات 90ث فوق المهلة الأساسية؛ السقف المطلق hardLimit يبقى الحماية النهائية.
      *  LION-HEARTBEAT-1: كانت 4 تمديدات فقط فكانت مهمة برمجة طويلة في الصفحة (نموذج يكتب كوداً
      *  كبيراً بصمت) تُقطع بـ«لم يتم تأكيد اكتمال الجواب» رغم أن الصفحة تعمل فعلاً وترد على الاستطلاع. */
-    private val maxPollExtends = 10
+    private val maxPollExtends = 40
 
     private data class Pending(
         var request: WebSessionTransport.Request,
@@ -303,7 +303,7 @@ internal class AndroidWebSessionHost(
         /** منذ متى يولّد الموقع ردًا سابقًا (site_busy): صبر زمني طويل بدل عدّاد نبضات قصير. */
         var siteBusySince: Long = 0L,
         /** السقف المطلق للطلب مهما تجددت المهلة. */
-        val hardLimit: Long = System.currentTimeMillis() + 25 * 60_000L
+        val hardLimit: Long = System.currentTimeMillis() + WebSessionTransport.ABSOLUTE_CAP_MS
     )
 
     private fun scheduleTick(p: Pending, delayMs: Long) {
@@ -602,7 +602,7 @@ internal class AndroidWebSessionHost(
             p.restored = false
             val recap = p.request.recapFull
             val recapCapped = if (recap.length + rehydratedBase.length > 30_000)
-                recap.take(12_000) + "\n…[اقتُطع جزء من ملخص السياق]…\n" else recap
+                recap.take(30_000) + "\n…[اقتُطع جزء من ملخص السياق]…\n" else recap
             val fullPrompt = if (recapCapped.isBlank()) rehydratedBase else recapCapped + "\n\n" + rehydratedBase
             p.request = p.request.copy(prompt = fullPrompt)
             mirrorFor(p.adapter.id, p.chatId).markOwn(fullPrompt)
@@ -807,7 +807,7 @@ internal class AndroidWebSessionHost(
             // يرفضها حقل الموقع أو يُفعّل حدود المعدل بعد رسالتين.
             val shapedPrompt = if (reloaded) WebToolBridge.rehydrate(request.prompt) else request.prompt
             val recapCapped = if (recap.length + shapedPrompt.length > 30_000)
-                recap.take(12_000) + "\n…[اقتُطع جزء من ملخص السياق]…\n" else recap
+                recap.take(30_000) + "\n…[اقتُطع جزء من ملخص السياق]…\n" else recap
             val effective = if (recapCapped.isBlank()) request.copy(prompt = shapedPrompt)
                 else request.copy(prompt = recapCapped + "\n\n" + shapedPrompt)
             val p = Pending(effective, adapter, view, done, System.currentTimeMillis() + request.timeoutMs,
@@ -1053,7 +1053,7 @@ internal class AndroidWebSessionHost(
                             p.restoreChecked = true
                             // الصفحة المستعادة بلا أي رد ظاهر = فقدت المحادثة: نعيد السياق كاملاً بدل الاعتماد عليها.
                             if (result.optInt("turns", -1) == 0 && p.request.recapFull.isNotBlank()) {
-                                val full = p.request.recapFull.take(12_000) + "\n\n" + p.basePrompt
+                                val full = p.request.recapFull.take(30_000) + "\n\n" + p.basePrompt
                                 p.request = p.request.copy(prompt = full)
                                 mirrorFor(p.adapter.id, p.chatId).markOwn(full)
                                 status(p, "الصفحة بلا المحادثة السابقة؛ أعدتُ السياق كاملاً")

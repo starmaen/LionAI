@@ -18,13 +18,14 @@ internal object MergeIntent {
     private val PR_NAME = Regex("طلب\\s*(?:ال)?دمج|(?:pull|merge)\\s*requests?")
 
     private val NEGATED = Regex(
-        "(?<![\\p{L}])(?:لا|لن|ولا|فلا)\\s*(?:[تن]دمج|[تن]قم\\s*ب(?:ال)?دمج|داعي\\s*(?:ل|ب)?(?:ال)?دمج)(?:ه|ها|هم)?(?![\\p{L}])" +
+        "(?<![\\p{L}])(?:لا|لن|ولا|فلا)\\s*(?:[تني]دمج|[تن]قم\\s*ب(?:ال)?دمج|داعي\\s*(?:ل|ب)?(?:ال)?دمج)(?:ه|ها|هم)?(?![\\p{L}])" +
             "|(?<![\\p{L}])(?:بدون|دون|بلا|من\\s*غير)\\s*(?:ال)?دمج(?![\\p{L}])" +
             "|(?:do\\s*not|don'?t|never|without|no)\\s+merg(?:e|ing)\\b"
     )
 
     private val IMPERATIVE = Regex("(?<![\\p{L}])[وف]?ادمج(?:ه|ها|هم|ما|وا)?(?![\\p{L}])")
     private val CHAINED_NOUN = Regex("(?:(?<![\\p{L}])ثم|(?<![\\p{L}])و|من\\s*ثم)\\s*(?:ال)?دمج(?![\\p{L}])")
+    private val PRESENT = Regex("(?<![\\p{L}])[وف]?[يت]دمج(?:ه|ها|هم)?(?![\\p{L}])|دمج(?:ه|ها)?\\s*تلقائي|auto[- ]?merge")
     private val EN_VERB = Regex("\\bmerge\\b(?!\\s+conflict)")
     private val NOUN = Regex("(?<![\\p{L}])(?:[وفبل]?(?:ال)?|لل)دمج(?![\\p{L}])")
 
@@ -34,7 +35,7 @@ internal object MergeIntent {
     fun requested(request: String): Boolean {
         val t = clean(request)
         if (t.isBlank() || NEGATED.containsMatchIn(t)) return false
-        return IMPERATIVE.containsMatchIn(t) || CHAINED_NOUN.containsMatchIn(t) || EN_VERB.containsMatchIn(t)
+        return IMPERATIVE.containsMatchIn(t) || PRESENT.containsMatchIn(t) || CHAINED_NOUN.containsMatchIn(t) || EN_VERB.containsMatchIn(t)
     }
 
     /** المستخدم ذكر الدمج بما يجيزه (أمر صريح أو اسم الدمج) بلا نفي؛ «المدمج» لا يطابق. */

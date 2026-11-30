@@ -39,6 +39,8 @@ object WebSessionTransport {
     private val gate = java.util.concurrent.Semaphore(1, true)
     /** تمديد مهلة طلب جارٍ بينما الصفحة ما زالت تكتب/تولّد: المضيف يستدعيه فتنتظر الدردشة بدل أن تقطع. */
     private val extended = ConcurrentHashMap<String, Long>()
+    /** السقف المطلق لطلب ويب واحد: يُمدَّد ما دامت الصفحة حيّة، ويُقطع فقط عند السقف أو السكون. */
+    const val ABSOLUTE_CAP_MS = 60 * 60_000L
     fun extend(token: String, untilMs: Long) { extended.merge(token, untilMs) { a, b -> maxOf(a, b) } }
     fun attach(value: Host) { host = value }
     fun detach(value: Host) { if (host === value) host = null }
@@ -81,7 +83,7 @@ object WebSessionTransport {
         val current = host ?: return Reply("⚠️ افتح التطبيق لتشغيل جلسة الويب.", false)
         if (current.isUiThread()) return Reply("⚠️ لا يمكن انتظار الويب على خيط الواجهة.", false)
         val token = UUID.randomUUID().toString()
-        val timeout = timeoutMs.coerceIn(1000, 420_000)
+        val timeout = timeoutMs.coerceIn(1000, 900_000)
         val startedAt = System.currentTimeMillis()
         var acquired = false
         try {
@@ -110,7 +112,7 @@ object WebSessionTransport {
                 if (active.get() == token && result.compareAndSet(null, reply)) latch.countDown()
             }
             // انتظار «بحسب النشاط»: المهلة تتجدد (extend) ما دامت الصفحة تكتب، وتنتهي فقط عند السكون أو السقف المطلق.
-            val absoluteCap = System.currentTimeMillis() + 25 * 60_000L
+            val absoluteCap = System.currentTimeMillis() + ABSOLUTE_CAP_MS
             var limit = System.currentTimeMillis() + timeout.toLong() + 1000L
             var finished = false
             while (true) {
