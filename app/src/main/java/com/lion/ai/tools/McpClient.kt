@@ -74,6 +74,7 @@ object McpClient {
         sessions.remove(id)
         initialized.remove(id)
         negotiated.remove(id)
+        McpToolIndex.clear(id)
     }
 
     private fun saveServers(prefs: SharedPreferences, list: List<McpServer>) {
@@ -140,6 +141,15 @@ object McpClient {
             else result.optString("nextCursor", "").takeIf { it.isNotBlank() }
             pages++
         } while (cursor != null && pages < MAX_TOOL_PAGES)
+        McpToolIndex.update(server.id, all)
+        // ملخّص الوسائط يُدمج في الوصف ليراه المزوّد في mcp_list_tools ولا يخمّن الوسائط.
+        for (i in 0 until all.length()) {
+            val item = all.optJSONObject(i) ?: continue
+            val summary = McpToolIndex.paramSummary(item)
+            if (summary.isNotBlank()) {
+                runCatching { item.put("description", "args($summary) — " + item.optString("description", "")) }
+            }
+        }
         return all
     }
 
