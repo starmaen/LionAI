@@ -75,12 +75,6 @@ object McpCatalog {
             description = "بحث ويب حديث مع استخراج نظيف للنتائج؛ يتطلب مفتاح Tavily API."
         ),
         McpCatalogEntry(
-            "brave", "Brave Search — البحث العام", remote = true,
-            target = "https://mcp.search.brave.com/mcp",
-            needsToken = true,
-            description = "بحث عام سريع وموثوق عبر فهرس Brave؛ يتطلب مفتاح Brave Search API."
-        ),
-        McpCatalogEntry(
             "semgrep", "Semgrep — تدقيق أمني للكود", remote = true,
             target = "https://mcp.semgrep.dev/mcp",
             needsToken = true,
@@ -120,7 +114,7 @@ object McpCatalog {
             "emem", "emem — ذاكرة مشتركة موقّعة", remote = true,
             target = "https://emem.dev/mcp",
             needsToken = false,
-            description = "ذاكرة مشتركة قابلة للتحقق بين الوكلاء؛ كل ملاحظة حقيقة موقعة. النسخة الكاملة (120 أداة) عبر /mcp/full."
+            description = "ذاكرة مشتركة قابلة للتحقق بين الوكلاء (OAuth اختياري ولا يلزم). تحذير: الذاكرة مشتركة وعامة، فلا تُكتب فيها أسرار أو بيانات خاصة. النسخة الكاملة (120 أداة) عبر /mcp/full."
         ),
         McpCatalogEntry(
             "datagouv", "data.gouv.fr — بيانات فرنسية مفتوحة", remote = true,

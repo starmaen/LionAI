@@ -44,6 +44,37 @@ class McpToolIndexTest {
         assertEquals(0, McpToolIndex.toolCount("t1"))
     }
 
+    @Test fun unionTypesAreDescribedInsteadOfAny() {
+        val tool = JSONObject(
+            """{"name":"ask_question","inputSchema":{"type":"object","properties":{
+            "repoName":{"anyOf":[{"type":"string"},{"type":"array"},{"type":"null"}]},
+            "mode":{"oneOf":[{"type":"string"},{"type":"number"}]},
+            "plain":{"description":"no type"}},
+            "required":["repoName"]}}"""
+        )
+        val summary = McpToolIndex.paramSummary(tool)
+        assertTrue(summary, summary.contains("repoName*:string|array"))
+        assertTrue(summary, summary.contains("mode:string|number"))
+        assertTrue(summary, summary.contains("plain:any"))
+    }
+
+    @Test fun missingRequiredArgsAreDetectedFromTheAdvertisedSchema() {
+        val tools = JSONArray(
+            """[{"name":"query-docs","inputSchema":{"type":"object","properties":{
+            "libraryId":{"type":"string"},"topic":{"type":"string"}},"required":["libraryId","topic"]}}]"""
+        )
+        McpToolIndex.update("t2", tools)
+        val partial = JSONObject().put("libraryId", "/x/y")
+        assertEquals(listOf("topic"), McpToolIndex.missingRequired("t2", "query-docs", partial))
+        val full = JSONObject().put("libraryId", "/x/y").put("topic", "routing")
+        assertTrue(McpToolIndex.missingRequired("t2", "query-docs", full).isEmpty())
+        // أداة/خادم مجهول: لا نمنع، والخادم نفسه يحكم.
+        assertTrue(McpToolIndex.missingRequired("t2", "unknown", JSONObject()).isEmpty())
+        assertTrue(McpToolIndex.missingRequired("nope", "query-docs", JSONObject()).isEmpty())
+        assertTrue(McpToolIndex.signatureOf("t2", "query-docs").startsWith("query-docs(libraryId*:string"))
+        McpToolIndex.clear("t2")
+    }
+
     @Test fun promptBlockIsEmptyWithoutServers() {
         assertEquals("", McpToolIndex.promptBlock(FakePrefs()))
     }
