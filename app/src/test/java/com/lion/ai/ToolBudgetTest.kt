@@ -40,6 +40,14 @@ class ToolBudgetTest {
     }
 
     @Test
+    fun leanSetKeepsMcpToolsSoCompressedProvidersSeeTheMcpBlock() {
+        val lean = ToolAgent.LEAN_TOOLS
+        listOf("mcp_call", "mcp_list_tools").forEach { assertTrue("$it missing", it in lean) }
+        val spec = AiTools.spec(setOf(ToolGroup.MCP, ToolGroup.META), FakePrefs(), lean)
+        assertTrue(spec.contains("mcp_call"))
+    }
+
+    @Test
     fun generalChatWithoutKeywordsStillHasMetaToolsOnDemand() {
         val prefs = FakePrefs()
         prefs.edit().putBoolean("agent_tools", true).putBoolean("tools_everywhere", true).apply()

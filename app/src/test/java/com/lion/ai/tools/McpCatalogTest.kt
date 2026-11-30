@@ -112,7 +112,6 @@ class McpCatalogTest {
     fun researchAndSecurityServersArePresentAndRequireTokens() {
         val expected = mapOf(
             "tavily" to "https://mcp.tavily.com/mcp/",
-            "brave" to "https://mcp.search.brave.com/mcp",
             "semgrep" to "https://mcp.semgrep.dev/mcp",
             "e2b" to "https://mcp.e2b.dev/mcp"
         )
@@ -123,6 +122,20 @@ class McpCatalogTest {
             assertEquals(endpoint, entry.target)
             assertTrue("الخادم $id يتطلب مفتاح API", entry.needsToken)
         }
+    }
+
+    @Test
+    fun braveHasNoUnofficialRemoteEntry() {
+        // خادم Brave الرسمي محلي (stdio + BRAVE_API_KEY) ولا رابط بعيد رسمي له.
+        assertTrue(McpCatalog.byId("brave") == null)
+    }
+
+    @Test
+    fun ememStaysAndWarnsAboutPublicSharedMemory() {
+        val emem = McpCatalog.byId("emem")
+        assertTrue(emem != null)
+        assertFalse(emem!!.needsToken)
+        assertTrue("يجب أن يحذّر الوصف من الذاكرة العامة", "عامة" in emem.description)
     }
 
     @Test

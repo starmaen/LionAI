@@ -15,7 +15,8 @@ object McpToolIndex {
         val name: String,
         val params: String,
         val description: String,
-        val readOnly: Boolean
+        val readOnly: Boolean,
+        val required: List<String> = emptyList()
     )
 
     private class Snapshot(val at: Long, val tools: List<Entry>)
@@ -50,7 +51,7 @@ object McpToolIndex {
                 destructive -> false
                 else -> READ_ONLY_NAME.matches(name)
             }
-            list.add(Entry(name, paramSummary(item), oneLine(item.optString("description"), 110), readOnly))
+            list.add(Entry(name, paramSummary(item), oneLine(item.optString("description"), 110), readOnly, requiredOf(item)))
         }
         snapshots[serverId] = Snapshot(System.currentTimeMillis(), list)
         failures.remove(serverId)
@@ -66,6 +67,26 @@ object McpToolIndex {
         snapshots[serverId.trim()]?.tools?.firstOrNull { it.name == tool.trim() }?.readOnly == true
 
     fun toolCount(serverId: String): Int = snapshots[serverId]?.tools?.size ?: 0
+
+    /** المفاتيح الإلزامية على المستوى الأعلى من inputSchema (فارغة إن لم تُعلن). */
+    internal fun requiredOf(tool: JSONObject): List<String> {
+        val arr = tool.optJSONObject("inputSchema")?.optJSONArray("required") ?: return emptyList()
+        return (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }
+    }
+
+    /**
+     * الوسائط الإلزامية الناقصة حسب ما أعلنه الخادم فعلاً. قائمة فارغة = لا نقص أو لا معرفة بالأداة
+     * (لا نمنع أداة مجهولة؛ الخادم نفسه يحكم). يوفّر جولة فاشلة كاملة على المزودات البطيئة.
+     */
+    fun missingRequired(serverId: String, tool: String, args: JSONObject): List<String> {
+        val entry = snapshots[serverId.trim()]?.tools?.firstOrNull { it.name == tool.trim() } ?: return emptyList()
+        return entry.required.filter { !args.has(it) || args.isNull(it) }
+    }
+
+    /** وصف مخطط أداة واحدة (للتصحيح الذاتي عند نقص الوسائط). */
+    fun signatureOf(serverId: String, tool: String): String =
+        snapshots[serverId.trim()]?.tools?.firstOrNull { it.name == tool.trim() }
+            ?.let { "${it.name}(${it.params})" }.orEmpty()
 
     /** «path*:string, depth:number» — الإلزامي أولاً ويحمل نجمة. */
     fun paramSummary(tool: JSONObject): String {
@@ -88,8 +109,19 @@ object McpToolIndex {
         return when (t) {
             is String -> t
             is JSONArray -> (0 until t.length()).map { t.optString(it) }.firstOrNull { it != "null" } ?: "any"
-            else -> if (prop?.has("enum") == true) "enum" else "any"
+            else -> unionType(prop)
         }
+    }
+
+    private fun unionType(prop: JSONObject?): String {
+        if (prop == null) return "any"
+        for (key in arrayOf("anyOf", "oneOf")) {
+            val arr = prop.optJSONArray(key) ?: continue
+            val types = (0 until arr.length()).map { typeOf(arr.optJSONObject(it)) }
+                .filter { it != "any" && it != "null" }.distinct()
+            if (types.isNotEmpty()) return types.joinToString("|")
+        }
+        return if (prop.has("enum")) "enum" else "any"
     }
 
     private fun oneLine(text: String, max: Int): String =

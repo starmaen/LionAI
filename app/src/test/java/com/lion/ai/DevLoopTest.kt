@@ -57,7 +57,7 @@ class DevLoopTest {
         val core = ToolAgent.coreGroups(input)
         setOf(
             ToolGroup.META, ToolGroup.FILES, ToolGroup.CODE, ToolGroup.GITHUB,
-            ToolGroup.SHELL, ToolGroup.QUALITY, ToolGroup.CONTROL, ToolGroup.MEMORY
+            ToolGroup.SHELL, ToolGroup.QUALITY, ToolGroup.CONTROL, ToolGroup.MEMORY, ToolGroup.MCP
         ).forEach { assertTrue("missing $it", core.contains(it)) }
     }
 

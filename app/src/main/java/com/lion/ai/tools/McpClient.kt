@@ -32,6 +32,7 @@ object McpClient {
     private val sessions = ConcurrentHashMap<String, String>()
     private val initialized = ConcurrentHashMap.newKeySet<String>()
     private val negotiated = ConcurrentHashMap<String, String>()
+    private val initLocks = ConcurrentHashMap<String, Any>()
 
     fun servers(prefs: SharedPreferences): List<McpServer> {
         val raw = prefs.getString(McpConfig.KEY, "") ?: return emptyList()
@@ -101,6 +102,15 @@ object McpClient {
         if (server.id in initialized) {
             return JSONObject().put("ok", true).put("cached", true)
         }
+        // فهرسة الخلفية واستدعاء الوكيل قد يتسابقان: بلا قفل تُنشأ جلستان وتُستبدل إحداهما بالأخرى.
+        val lock = initLocks.getOrPut(server.id) { Any() }
+        return synchronized(lock) {
+            if (server.id in initialized) JSONObject().put("ok", true).put("cached", true)
+            else doInitialize(server)
+        }
+    }
+
+    private fun doInitialize(server: McpServer): JSONObject {
         val response = rpc(
             server,
             "initialize",
