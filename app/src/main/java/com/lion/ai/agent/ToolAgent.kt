@@ -1055,15 +1055,27 @@ object ToolAgent {
         val reply = if (WebChatRuntime.handles(provider)) WebToolBridge.normalizeReply(rawReply) else rawReply
         if (nativeCalls.isEmpty() && LlmClient.isErrorReply(reply)) {
             val errKind = QuotaGuard.classify(reply)
-            // خطأ عابر أو حد قصير: ننتظر ونعيد الخطوة نفسها على المزود نفسه (مرتين كحد أقصى) قبل التبديل،
+            // LION-WEB-CUT-2: مزودات الويب تحتاج ميزانية أصبر: الصفحة قد تكون تولّد رداً طويلاً (كود) أو
+            // تعمل في الخلفية، وكان الاقتصار على محاولتين بثانيتين يُنهي المهمة بملخص ويطلب «أكمل».
+            // للويب: 5 محاولات بانتظار 30ث × المحاولة (سقف 90ث) — إعادة الإرسال آمنة لأن المضيف
+            // يكشف site_busy وينتظر انتهاء توليد الصفحة قبل كتابة رسالتنا.
+            val webProvider = WebChatRuntime.handles(provider)
+            val maxTransient = if (webProvider) 5 else 2
+            val reserveMs = if (webProvider) 95_000L else 45_000L
+            // خطأ عابر أو حد قصير: ننتظر ونعيد الخطوة نفسها على المزود نفسه قبل التبديل،
             // بلا إضافة أي خطوة جديدة إلى السجل، فلا يضيع السياق.
-            if (QuotaGuard.retryable(errKind) && transientRetries < 2 &&
-                System.currentTimeMillis() + 45_000 < deadline
+            if (QuotaGuard.retryable(errKind) && transientRetries < maxTransient &&
+                System.currentTimeMillis() + reserveMs < deadline
             ) {
                 transientRetries++
-                val wait = QuotaGuard.backoffMs(errKind, transientRetries)
-                session?.recordNote("خطأ مؤقت من المزود ($errKind)؛ إعادة المحاولة $transientRetries/2 بعد ${wait / 1000}ث")
-                publish("⏳ $label مشغول مؤقتاً — أعيد المحاولة بعد ${wait / 1000}ث ($transientRetries/2)")
+                val wait = if (webProvider) (30_000L * transientRetries).coerceAtMost(90_000L)
+                    else QuotaGuard.backoffMs(errKind, transientRetries)
+                session?.recordNote("خطأ مؤقت من المزود ($errKind)؛ إعادة المحاولة $transientRetries/$maxTransient بعد ${wait / 1000}ث")
+                if (webProvider) {
+                    publish("⏳ الصفحة ما زالت تعمل على الرد أو مشغولة — أنتظر ${wait / 1000}ث ثم أعيد الخطوة نفسها (${transientRetries}/$maxTransient)")
+                } else {
+                    publish("⏳ $label مشغول مؤقتاً — أعيد المحاولة بعد ${wait / 1000}ث ($transientRetries/2)")
+                }
                 kotlinx.coroutines.delay(wait)
                 return Turn.Next(current, retry = true)
             }
