@@ -1,0 +1,20 @@
+name: Local scripts syntax
+on:
+  pull_request:
+    branches: [ main ]
+    paths: [ 'scripts/*.sh', 'tools/*.sh', '.github/workflows/script-lint.yml' ]
+  workflow_dispatch:
+jobs:
+  bash-syntax:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - uses: actions/checkout@v4
+    - name: bash -n on local build scripts
+      run: |
+        status=0
+        for f in scripts/*.sh tools/*.sh; do
+          [ -f "$f" ] || continue
+          bash -n "$f" && echo "OK $f" || { echo "::error file=$f::syntax error"; status=1; }
+        done
+        exit $status

@@ -20,17 +20,21 @@ check() {
   [ "$(uname -m)" = "aarch64" ] && pass "المعمارية aarch64" || warn "المعمارية $(uname -m) (المتوقع aarch64)"
   # الذاكرة والمساحة
   mem=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 0)
-  [ "${mem:-0}" -ge 1800 ] && pass "ذاكرة متاحة ${mem}MB" || fail "ذاكرة متاحة ${mem}MB فقط (يلزم ≥1800MB: أغلق التطبيقات الأخرى)"
-  free=$(df -Pm "$HOME" | awk 'NR==2{print $4}')
-  [ "${free:-0}" -ge 6000 ] && pass "مساحة حرة ${free}MB" || fail "مساحة حرة ${free}MB (يلزم ≥6000MB لـ Gradle والـ SDK)"
+  if [ "${mem:-0}" -ge 1800 ]; then pass "ذاكرة متاحة ${mem}MB"
+  elif [ "${mem:-0}" -ge 1200 ]; then warn "ذاكرة متاحة ${mem}MB (أقل من 1800MB): قد يبطؤ البناء، أغلق التطبيقات الأخرى"
+  else fail "ذاكرة متاحة ${mem}MB فقط (يلزم ≥1200MB كحد أدنى: أغلق التطبيقات أو أعد تشغيل الهاتف)"; fi
+  free=$(df -P "$HOME" 2>/dev/null | awk 'NR==2{print int($4/1024)}')
+  if [ -z "$free" ]; then warn "تعذر قياس المساحة الحرة: تأكد يدوياً من وجود 6000MB على الأقل"
+  elif [ "$free" -ge 6000 ]; then pass "مساحة حرة ${free}MB"
+  else fail "مساحة حرة ${free}MB (يلزم ≥6000MB لـ Gradle والـ SDK)"; fi
   # JDK
   if command -v java >/dev/null 2>&1; then
     v=$(java -version 2>&1 | head -1)
     case "$v" in *'"17.'*|*'"21.'*) pass "JDK: $v";; *) fail "JDK غير مناسب: $v (المطلوب 17: pkg install openjdk-17)";; esac
   else fail "java غير مثبت: pkg install openjdk-17"; fi
   # أدوات أساسية
-  for t in git curl unzip aapt2; do
-    command -v "$t" >/dev/null 2>&1 && pass "$t موجود" || fail "$t مفقود: pkg install $([ "$t" = aapt2 ] && echo aapt2 || echo "$t")"
+  for t in git curl unzip aapt2 readelf ar python3; do
+    command -v "$t" >/dev/null 2>&1 && pass "$t موجود" || fail "$t مفقود: pkg install $(case "$t" in readelf|ar) echo binutils;; python3) echo python;; *) echo "$t";; esac)"
   done
   # aapt2 يجب أن يكون aarch64 (aapt2 من Maven للـ x86 لا يعمل على الهاتف)
   if command -v aapt2 >/dev/null 2>&1; then
@@ -61,7 +65,8 @@ check() {
 }
 
 setup() {
-  pkg install -y openjdk-17 git curl unzip aapt2 >/dev/null 2>&1 || pkg install -y openjdk-17 git curl unzip aapt2
+  pkg install -y git curl unzip aapt2 binutils python >/dev/null 2>&1 || pkg install -y git curl unzip aapt2 binutils python
+  java -version 2>&1 | head -1 | grep -qE '"(17|21)[.]' || pkg install -y openjdk-17
   mkdir -p "$HOME/.gradle" "$SDK"
   touch "$GP"
   setp(){ grep -q "^$1=" "$GP" && sed -i "s|^$1=.*|$1=$2|" "$GP" || echo "$1=$2" >> "$GP"; }
@@ -90,7 +95,12 @@ setup() {
 build() {
   task="${1:-:app:assembleDebug}"
   command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock
-  check || { echo "أصلح الإخفاقات أعلاه ثم أعد المحاولة."; return 1; }
+  pkill -f 'GradleDaemon|gradle-launcher' 2>/dev/null || true
+  if ! check; then
+    echo "🔧 تشغيل setup تلقائياً مرة واحدة ثم إعادة الفحص…"
+    ok=0; bad=0; setup
+    check || { echo "أصلح الإخفاقات أعلاه (الذاكرة والمساحة لا يصلحهما السكربت)."; return 1; }
+  fi
   cd "$ROOT" || return 1
   log="$HOME/lion-build.log"; : > "$log"
   start=$(date +%s)
