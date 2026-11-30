@@ -84,7 +84,7 @@ object McpCatalog {
             "semgrep", "Semgrep — تدقيق أمني للكود", remote = true,
             target = "https://mcp.semgrep.dev/mcp",
             needsToken = true,
-            description = "فحص SAST للثغرات وأسرار الكود؛ يتطلب مفتاح Semgrep API أو تسجيل دخولساب."
+            description = "فحص SAST للثغرات وأسرار الكود؛ يتطلب مفتاح Semgrep API أو تسجيل دخول."
         ),
         McpCatalogEntry(
             "e2b", "E2B — بيئة تنفيذ معزولة", remote = true,
@@ -155,12 +155,6 @@ object McpCatalog {
             target = "npx -y @modelcontextprotocol/server-sequential-thinking",
             needsToken = false,
             description = "أداة تفكير منظم متسلسل للمهام المعقدة: يفكّك المشكلة ويسمح بمراجعة الفرضيات."
-        ),
-        McpCatalogEntry(
-            "fetch", "Fetch — جلب صفحات الويب كنص", remote = false,
-            target = "npx -y @anthropic-ai/mcp-fetch",
-            needsToken = false,
-            description = "يجلب محتوى صفحات الويب كنص نظيف بدون متصفح؛ بديل خفيف لـ Puppeteer يعمل مباشرة على Termux بلا تثبيت إضافي."
         )
     )
 

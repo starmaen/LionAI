@@ -141,6 +141,7 @@ object McpServerControl {
 
     /** يُستدعى عند فتح التطبيق: يشغّل كل الخوادم المفعّلة للتشغيل التلقائي. */
     fun autoStart(context: Context, requestPermission: () -> Unit) {
+        runCatching { McpBootstrap.run(context) }
         if (!isTermuxInstalled(context)) return
         val auto = list(context).filter { it.autostart }
         if (auto.isEmpty()) return

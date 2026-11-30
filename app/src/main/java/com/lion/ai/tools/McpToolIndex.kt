@@ -1,0 +1,165 @@
+package com.lion.ai.tools
+
+import android.content.SharedPreferences
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * فهرس أدوات خوادم MCP: يحفظ ما أعلنه كل خادم فعلياً (tools/list) ليراه المزوّد داخل التعليمات
+ * بأسماء الأدوات ووسائطها الإلزامية، بدل أن يخمّن أو يضطر لاستدعاء mcp_list_tools أولاً.
+ * الجلب يتم في خيط خلفي ولا يحجب بناء التعليمات أبداً.
+ */
+object McpToolIndex {
+    data class Entry(
+        val name: String,
+        val params: String,
+        val description: String,
+        val readOnly: Boolean
+    )
+
+    private class Snapshot(val at: Long, val tools: List<Entry>)
+    private class Failure(val at: Long, val message: String)
+
+    private const val TTL_MS = 10 * 60 * 1000L
+    private const val RETRY_AFTER_FAIL_MS = 60 * 1000L
+    private const val MAX_TOOLS_PER_SERVER = 25
+    private const val MAX_BLOCK_CHARS = 3_500
+
+    private val snapshots = ConcurrentHashMap<String, Snapshot>()
+    private val failures = ConcurrentHashMap<String, Failure>()
+    private val inFlight = ConcurrentHashMap.newKeySet<String>()
+
+    /** أسماء تدل عادةً على قراءة فقط (تُستعمل فقط حين لا يصرّح الخادم بـ readOnlyHint). */
+    private val READ_ONLY_NAME = Regex(
+        "^(get|list|read|search|query|fetch|resolve|find|ask|describe|lookup)([-_].*)?$",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun update(serverId: String, tools: JSONArray) {
+        val list = ArrayList<Entry>(tools.length())
+        for (i in 0 until tools.length()) {
+            val item = tools.optJSONObject(i) ?: continue
+            val name = item.optString("name").trim()
+            if (name.isEmpty()) continue
+            val ann = item.optJSONObject("annotations")
+            val hint: Boolean? = if (ann != null && ann.has("readOnlyHint")) ann.optBoolean("readOnlyHint") else null
+            val destructive = ann?.optBoolean("destructiveHint", false) == true
+            val readOnly = when {
+                hint != null -> hint
+                destructive -> false
+                else -> READ_ONLY_NAME.matches(name)
+            }
+            list.add(Entry(name, paramSummary(item), oneLine(item.optString("description"), 110), readOnly))
+        }
+        snapshots[serverId] = Snapshot(System.currentTimeMillis(), list)
+        failures.remove(serverId)
+    }
+
+    fun clear(serverId: String) {
+        snapshots.remove(serverId)
+        failures.remove(serverId)
+    }
+
+    /** هل الأداة معلنة/معروفة كقراءة فقط؟ مجهول = false (يخضع لبوابة الكتابة). */
+    fun isReadOnly(serverId: String, tool: String): Boolean =
+        snapshots[serverId.trim()]?.tools?.firstOrNull { it.name == tool.trim() }?.readOnly == true
+
+    fun toolCount(serverId: String): Int = snapshots[serverId]?.tools?.size ?: 0
+
+    /** «path*:string, depth:number» — الإلزامي أولاً ويحمل نجمة. */
+    fun paramSummary(tool: JSONObject): String {
+        val schema = tool.optJSONObject("inputSchema") ?: return ""
+        val props = schema.optJSONObject("properties") ?: return ""
+        val required = HashSet<String>()
+        schema.optJSONArray("required")?.let { arr ->
+            for (i in 0 until arr.length()) required.add(arr.optString(i))
+        }
+        val keys = props.keys().asSequence().toList().sortedBy { if (it in required) 0 else 1 }
+        val parts = keys.take(8).map { key ->
+            key + (if (key in required) "*" else "") + ":" + typeOf(props.optJSONObject(key))
+        }.toMutableList()
+        if (keys.size > 8) parts.add("…+${keys.size - 8}")
+        return parts.joinToString(", ")
+    }
+
+    private fun typeOf(prop: JSONObject?): String {
+        val t = prop?.opt("type")
+        return when (t) {
+            is String -> t
+            is JSONArray -> (0 until t.length()).map { t.optString(it) }.firstOrNull { it != "null" } ?: "any"
+            else -> if (prop?.has("enum") == true) "enum" else "any"
+        }
+    }
+
+    private fun oneLine(text: String, max: Int): String =
+        text.replace(Regex("\\s+"), " ").trim().take(max)
+
+    /** كتلة تعليمات للمزوّد: خوادم MCP المفعّلة وأدواتها الحقيقية. فارغة إن لم يوجد خادم مفعّل. */
+    fun promptBlock(prefs: SharedPreferences): String {
+        val servers = runCatching { McpClient.servers(prefs) }.getOrDefault(emptyList()).filter { it.enabled }
+        if (servers.isEmpty()) return ""
+        refreshAsync(prefs)
+        val sb = StringBuilder()
+        sb.append("\n\n=== خوادم MCP المتصلة ===\n")
+        sb.append("أدوات حقيقية على خوادم خارجية/محلية؛ استدعِ الأداة بـ mcp_call بالصيغة ")
+        sb.append("{\"server\":\"<المعرّف>\",\"tool\":\"<الأداة>\",\"args\":{...}}. ")
+        sb.append("الحقل الذي يليه * إلزامي؛ لا تخمّن وسائط غير مذكورة (mcp_list_tools يعرض التفاصيل). ")
+        sb.append("استعملها للبحث والتوثيق وإثراء العمل بدل التخمين، ولا ترسل إليها أسراراً.\n")
+        for (server in servers) {
+            if (sb.length > MAX_BLOCK_CHARS) {
+                sb.append("… بقية الخوادم عبر mcp_servers\n")
+                break
+            }
+            val snap = snapshots[server.id]
+            val fail = failures[server.id]
+            when {
+                snap != null && snap.tools.isNotEmpty() -> {
+                    sb.append('[').append(server.id).append("] ").append(server.name).append('\n')
+                    snap.tools.take(MAX_TOOLS_PER_SERVER).forEach { e ->
+                        sb.append("- ").append(e.name).append('(').append(e.params).append(')')
+                        if (e.description.isNotBlank()) sb.append(" — ").append(e.description)
+                        if (!e.readOnly) sb.append(" [قد يعدّل]")
+                        sb.append('\n')
+                    }
+                    if (snap.tools.size > MAX_TOOLS_PER_SERVER) {
+                        sb.append("  … +").append(snap.tools.size - MAX_TOOLS_PER_SERVER)
+                            .append(" أداة أخرى (mcp_list_tools)\n")
+                    }
+                }
+                fail != null -> sb.append('[').append(server.id).append("] غير متاح الآن: ")
+                    .append(fail.message).append(" — لا تعتمد عليه.\n")
+                else -> sb.append('[').append(server.id).append("] ").append(server.name)
+                    .append(" — جارٍ جلب أدواته؛ استدعِ mcp_list_tools إن احتجته.\n")
+            }
+        }
+        return sb.toString()
+    }
+
+    /** يحدّث فهرس الخوادم المفعّلة في خيط خلفي (دون حجب)، مع تبريد بعد الفشل. */
+    fun refreshAsync(prefs: SharedPreferences, force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        val servers = runCatching { McpClient.servers(prefs) }.getOrDefault(emptyList()).filter { it.enabled }
+        for (server in servers) {
+            val snap = snapshots[server.id]
+            val fail = failures[server.id]
+            val fresh = snap != null && now - snap.at < TTL_MS
+            val coolingDown = fail != null && now - fail.at < RETRY_AFTER_FAIL_MS
+            if (!force && (fresh || coolingDown)) continue
+            if (!inFlight.add(server.id)) continue
+            val worker = Thread {
+                try {
+                    McpClient.listTools(prefs, server.id)
+                } catch (e: Exception) {
+                    val msg = e.message.orEmpty().ifBlank { e.javaClass.simpleName }
+                    failures[server.id] = Failure(System.currentTimeMillis(), oneLine(msg, 120))
+                } finally {
+                    inFlight.remove(server.id)
+                }
+            }
+            worker.isDaemon = true
+            worker.name = "mcp-index-" + server.id
+            worker.start()
+        }
+    }
+}

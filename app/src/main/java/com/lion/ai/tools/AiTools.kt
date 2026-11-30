@@ -615,9 +615,12 @@ object AiTools {
         if (memory.containsMatchIn(t)) groups.add(ToolGroup.MEMORY)
         val mcp = Regex("(mcp|model context protocol|خوادم mcp|خادم mcp)")
         if (mcp.containsMatchIn(t)) groups.add(ToolGroup.MCP)
-        if (ToolGroup.MCP !in groups && (wantsTools || devAction.containsMatchIn(t)) &&
-            McpClient.servers(prefs).isNotEmpty()
-        ) groups.add(ToolGroup.MCP)
+        val mcpWanted = wantsTools || devAction.containsMatchIn(t) ||
+            Regex("(بحث|ابحث|وثائق|توثيق|مكتبه|مكتبة|اعتماديات|docs|documentation|library|dependency|research|search)")
+                .containsMatchIn(t)
+        if (ToolGroup.MCP !in groups && mcpWanted && McpClient.servers(prefs).any { it.enabled }) {
+            groups.add(ToolGroup.MCP)
+        }
         if (groups.isNotEmpty() || wantsTools) groups.add(ToolGroup.META)
         return groups
     }
@@ -790,6 +793,9 @@ object AiTools {
                     .append(". استخدمها عند الحاجة إلى بيانات حقيقية بدل التخمين.\n")
             }
         }
+        if (ToolGroup.MCP in groups && (only == null || "mcp_call" in only)) {
+            builder.append(McpToolIndex.promptBlock(prefs))
+        }
         if (phase != null) {
             // العرض المرحلي: أدوات المرحلة الحالية أولاً بأدواتها كاملة، ثم بقية المراحل بترتيب دورة العمل.
             builder.append("المرحلة الحالية للمهمة: ").append(phase.label)
@@ -932,7 +938,12 @@ object AiTools {
         "github_delete_branch", "github_delete_branches"
     )
 
-    fun isMutation(call: ToolCall): Boolean = byName[call.name]?.write == true ||
+    /** أداة MCP معلنة قراءةً فقط (readOnlyHint أو اسم قراءة) لا تُعدّ كتابة: وإلا لما استفاد المزوّد من التوثيق والبحث. */
+    private fun isReadOnlyMcpCall(call: ToolCall): Boolean =
+        call.name == "mcp_call" &&
+            McpToolIndex.isReadOnly(call.args.optString("server"), call.args.optString("tool"))
+
+    fun isMutation(call: ToolCall): Boolean = (byName[call.name]?.write == true && !isReadOnlyMcpCall(call)) ||
         // LION-DB-SPLIT-1: حُذفت db_query من هنا — أصبحت قراءة خالصة في الموزّع نفسه،
         // والكتابة عبر db_execute (write=true) فتخضع للبوابات الاعتيادية بلا حالة خاصة.
         call.name in setOf("web_download", "file_present") ||
@@ -2033,7 +2044,14 @@ object AiTools {
                     )
                 }
                 McpClient.addServer(ctx.prefs, server)
-                "✅ أُضيف خادم MCP ${server.id}. استخدم mcp_ping ثم mcp_list_tools."
+                if (!server.enabled) "✅ أُضيف خادم MCP ${server.id} (معطّل)."
+                else runCatching { McpClient.ping(ctx.prefs, server.id) }.fold(
+                    onSuccess = { "✅ أُضيف خادم MCP ${server.id} وتحقّقتُ منه فعلياً: $it" },
+                    onFailure = {
+                        "⚠️ أُضيف خادم MCP ${server.id} لكن فحص الاتصال فشل: ${it.message.orEmpty().take(200)}. " +
+                            "راجع الرابط/التوكن ثم mcp_ping."
+                    }
+                )
             }
             "mcp_remove_server" -> if (McpClient.removeServer(ctx.prefs, req(args, "id"))) "✅ حُذف خادم MCP." else "❌ غير موجود."
             "mcp_list_tools" -> {
@@ -2051,7 +2069,7 @@ object AiTools {
                 }
             }
             "mcp_call" -> {
-                val toolArgs = when (val raw = args.opt("args")) {
+                val toolArgs = when (val raw = args.opt("args") ?: args.opt("arguments")) {
                     is JSONObject -> raw
                     is String -> runCatching { JSONObject(raw) }.getOrDefault(JSONObject())
                     else -> JSONObject()
