@@ -16,8 +16,9 @@ android {
     defaultConfig {
         applicationId = "com.lion.ai"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        minSdk = 26
+                minSdk = 26
         targetSdk = 35
+        multiDexEnabled = true
         // رقم إصدار متزايد دائماً (حتى في البناء المحلي) حتى يُقبل التحديث فوق أي نسخة سابقة
         // دون حذف التطبيق، فتبقى المفاتيح والمحادثات محفوظة.
         // نبدأ من 2,000,000,000 وهو أكبر من أي رقم إصدار قديم (كان ثواني Unix ≈ 1.79 مليار)،
