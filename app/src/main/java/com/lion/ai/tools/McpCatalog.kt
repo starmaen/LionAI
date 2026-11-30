@@ -96,13 +96,43 @@ object McpCatalog {
             "jina", "Jina — قراءة الصفحات والبحث", remote = true,
             target = "https://mcp.jina.ai/v1",
             needsToken = false,
-            description = "قراءة أي رابط كنص نظيف، بحث الويب، وبحث الصور؛ بديل بعيد عن fetch المحلي بلا استهلاك ذاكرة الهاتف. المفتاح اختياري (يرفع الحدود). لم يُتحقق منه بتشغيل فعلي: شغّل mcp_ping بعد الإضافة."
+            description = "قراءة أي رابط كنص نظيف، بحث الويب، وبحث الصور؛ بديل بعيد عن fetch المحلي بلا استهلاك ذاكرة الهاتف. المفتاح اختياري (يرفع الحدود)."
         ),
-        McpCatalogEntry(
+                McpCatalogEntry(
             "socket", "Socket — فحص أمان الاعتماديات", remote = true,
             target = "https://mcp.socket.dev/",
             needsToken = false,
-            description = "تقييم أمان وجودة حزم npm/PyPI/Maven قبل إضافتها كاعتماديات. لم يُتحقق منه بتشغيل فعلي: شغّل mcp_ping بعد الإضافة."
+            description = "تقييم أمان وجودة حزم npm/PyPI/Maven قبل إضافتها كاعتماديات."
+        ),
+        McpCatalogEntry(
+            "keenable", "Keenable — بحث ويب مع فلاتر", remote = true,
+            target = "https://api.keenable.ai/mcp",
+            needsToken = false,
+            description = "بحث ويب مع فلاتر (موقع، تاريخ) وجلب محتوى الصفحات وتحويلها إلى Markdown."
+        ),
+        McpCatalogEntry(
+            "parallel", "Parallel Search — بحث ويب سريع", remote = true,
+            target = "https://search.parallel.ai/mcp",
+            needsToken = false,
+            description = "بحث ويب سريع وجلب صفحات للقراءة والاقتباس."
+        ),
+        McpCatalogEntry(
+            "emem", "emem — ذاكرة مشتركة موقّعة", remote = true,
+            target = "https://emem.dev/mcp",
+            needsToken = false,
+            description = "ذاكرة مشتركة قابلة للتحقق بين الوكلاء؛ كل ملاحظة حقيقة موقعة. النسخة الكاملة (120 أداة) عبر /mcp/full."
+        ),
+        McpCatalogEntry(
+            "datagouv", "data.gouv.fr — بيانات فرنسية مفتوحة", remote = true,
+            target = "https://mcp.data.gouv.fr/mcp",
+            needsToken = false,
+            description = "البحث في مجموعات البيانات الفرنسية المفتوحة وتحليلها (قراءة فقط)."
+        ),
+        McpCatalogEntry(
+            "openagents", "OpenAgents Docs — وثائق وأسعار", remote = true,
+            target = "https://openagents.com/mcp/docs",
+            needsToken = false,
+            description = "وثائق OpenAgents وأسعار النماذج (قراءة فقط)."
         )
     )
 
