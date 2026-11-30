@@ -134,6 +134,9 @@ object McpCatalog {
         )
     )
 
+    /** الخوادم البعيدة للعرض في واجهة الإعدادات (إضافة/حذف/فحص/توكن). */
+    val REMOTE_ENTRIES: List<McpCatalogEntry> get() = REMOTE
+
     val ALL: List<McpCatalogEntry> = REMOTE + LOCAL
 
     fun byId(id: String): McpCatalogEntry? =

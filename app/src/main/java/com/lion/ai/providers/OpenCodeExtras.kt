@@ -196,6 +196,7 @@ fun OpenCodeExtrasCard() {
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A2A))
             ) { Text("اختبار الأوامر", color = XGOLD, fontSize = 11.sp) }
         }
+        RemoteMcpSection()
         LocalMcpSection()
         OpenCodeConfig.mcpList(config).forEach { m ->
             Row(verticalAlignment = Alignment.CenterVertically) {
