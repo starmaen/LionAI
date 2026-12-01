@@ -45,6 +45,18 @@ object McpCatalog {
             description = "توثيق Microsoft/Azure الرسمي مع مقالات كاملة."
         ),
         McpCatalogEntry(
+            "aws", "AWS Knowledge — توثيق AWS الرسمي", remote = true,
+            target = "https://knowledge-mcp.global.api.aws/mcp",
+            needsToken = false,
+            description = "توثيق AWS الرسمي ومراجع الـAPI وأفضل الممارسات (Well-Architected) وتوفّر الخدمات حسب المنطقة، مع قراءة الصفحات كاملة؛ خادم عام من AWS بلا مصادقة (قراءة فقط) وبحدود معدل."
+        ),
+        McpCatalogEntry(
+            "javadocs", "Javadocs — توثيق مكتبات Java وKotlin", remote = true,
+            target = "https://www.javadocs.dev/mcp",
+            needsToken = false,
+            description = "توثيق Javadoc لأي مكتبة في Maven Central (Java وKotlin وScala): آخر إصدار للقطعة، وقائمة الحزم والأصناف، وقراءة صفحات الرموز؛ مفيد لاعتماديات Android وGradle قبل تعديلها."
+        ),
+        McpCatalogEntry(
             "gitmcp", "GitMCP — توثيق أي مستودع", remote = true,
             target = "https://gitmcp.io/docs",
             needsToken = false,
