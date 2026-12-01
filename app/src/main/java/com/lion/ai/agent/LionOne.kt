@@ -139,7 +139,7 @@ internal object LionOne {
      * الافتراضي false: نموذج 1.5B على الهاتف أبطأ وأضعف من مزودات البوابة، فتُجرَّب البوابة
      * أولاً (إن كان لها مفتاح) ويبقى المحرّك المحلي احتياطاً عند انقطاع الشبكة أو فشل المزودات.
      */
-    @Volatile var offlineFirst: Boolean = false
+    @Volatile var offlineFirst: Boolean = true
 
     /**
      * هل تسبق مزوداتُك القوية (البوابة بمفتاح ثم «العقل» = مزوداتك المضبوطة) المحرّك المحلي؟
@@ -178,6 +178,11 @@ internal object LionOne {
 
     fun markGood(r: Route) { lastGood = r.key; badUntil.remove(r.key) }
     fun markBad(r: Route) { badUntil[r.key] = System.currentTimeMillis() + COOLDOWN_MS; if (lastGood == r.key) lastGood = null }
+
+    /** ردود فشل لا تبدأ برمز ⚠️ (403/مفتاح/صفحة HTML) يجب ألا تُعدّ نجاحاً. */
+    fun badReply(r: String): Boolean =
+        r.startsWith("المفتاح غير صالح") || r.startsWith("توكن Hugging Face") ||
+            r.contains("<html", ignoreCase = true) || r.contains("Error 403")
 
     internal fun resetHealth() { badUntil.clear(); lastGood = null }
 }
@@ -220,7 +225,7 @@ internal fun LlmClient.callLionOne(
                 maxTokens = LLM_OPENAI_MAX_TOKENS, image = image, systemPrompt = system,
                 temperature = task.temp
             )
-            if (!isErrorReply(reply)) {
+            if (!isErrorReply(reply) && !LionOne.badReply(reply)) {
                 LionOne.markGood(route)
                 runCatching { LionOne.experience().recordRoute(route.key, true, System.currentTimeMillis() - startedAt) }
                 recordSuccess(LionOne.ID, "lion-1 · ${route.label}")
@@ -301,7 +306,7 @@ internal fun LlmClient.callLionBrain(
         } catch (e: Exception) {
             "⚠️ ${e.message.orEmpty()}"
         }
-        if (!isErrorReply(reply)) {
+        if (!isErrorReply(reply) && !LionOne.badReply(reply)) {
             QuotaGuard.clear(route.provider)
             runCatching { LionOne.experience().recordRoute("brain:" + route.provider, true, System.currentTimeMillis() - startedAt) }
             recordSuccess(LionOne.ID, "lion-1 · ${route.provider}")
