@@ -25,6 +25,8 @@ import java.util.concurrent.ConcurrentHashMap
  *  - قراءة فقط: لا تُستدعى إلا أدوات معلنة readOnly (أو أسماء بحث صريحة)، ولا كتابة إطلاقاً.
  *  - كشف تلقائي: كل خادم MCP مفعّل (معرفاً كان أو مضافاً يدوياً) يُفحص أدواته فعلياً،
  *    وأي أداة بحث للقراءة فقط فيه تنضم للتأريض دون أي تهيئة يدوية.
+ *  - خوادم التوثيق المتخصصة (Microsoft/Cloudflare/AWS/Javadocs) لا يصلها السؤال إلا إذا ذكر مجالها،
+ *    وتُستثنى من الكشف التلقائي العام حتى لا يُرسل لها نص أسئلة لا علاقة لها بها.
  *  - يُرسل نص السؤال فقط إلى الخوادم؛ لا مرفقات ولا سجل محادثة. يُوقَف بمفتاح mcp_grounding،
  *    وبإيقاف «البحث بالويب» (لأن الاستدعاء يمر عبره).
  *  - مهلة كلية 9 ثوانٍ، وتبريد دقيقتين للخادم الذي يفشل اتصاله، فلا يبطّئ الأسئلة اللاحقة.
@@ -67,18 +69,29 @@ object McpGrounding {
         prefsRef = prefs
     }
 
-    /** خوادم توثيق تُستدعى فقط حين يذكر السؤال مجالها. */
+    /** خوادم توثيق تُستدعى فقط حين يذكر السؤال مجالها (ولا تدخل الكشف التلقائي العام). */
     private val DOC_SERVERS: Map<String, Regex> = mapOf(
         "mslearn" to Regex("(microsoft|azure|\\.net|dotnet|c#|windows|powershell|visual studio)"),
-        "cloudflare" to Regex("(cloudflare|wrangler|workers|\\br2\\b|durable object)")
+        "cloudflare" to Regex("(cloudflare|wrangler|workers|\\br2\\b|durable object)"),
+        // «lambda» وحدها مستبعدة عمداً: شائعة جداً في أسئلة Kotlin ولا تعني AWS.
+        "aws" to Regex(
+            "(\\baws\\b|amazon|\\bs3\\b|\\bec2\\b|dynamodb|cloudfront|cloudformation|bedrock|\\biam\\b|" +
+                "\\bsqs\\b|\\bsns\\b|\\bcdk\\b|amplify|route ?53|sagemaker|\\beks\\b|\\becs\\b)"
+        ),
+        "javadocs" to Regex("(java|kotlin|maven|javadoc|jvm|scala|gradle|android)")
     )
+
+    /** بوابة مجال خادم توثيق متخصص، أو null إن لم يكن مقيّداً بمجال. */
+    internal fun docGate(id: String): Regex? = DOC_SERVERS[id]
 
     /** خوادم بحث ويب عامة: يُستخدم أول مفعّل منها فقط حتى لا تتضاعف الطلبات. */
     private val SEARCH_SERVERS = listOf("exa", "tavily", "parallel", "keenable", "jina")
 
     private val ORIGINS = mapOf(
         "mslearn" to "https://learn.microsoft.com",
-        "cloudflare" to "https://developers.cloudflare.com"
+        "cloudflare" to "https://developers.cloudflare.com",
+        "aws" to "https://docs.aws.amazon.com",
+        "javadocs" to "https://www.javadocs.dev"
     )
 
     private val SEARCH_NAME = Regex("(search|query|ask)", RegexOption.IGNORE_CASE)
@@ -198,6 +211,7 @@ object McpGrounding {
      * المفعّلة غير المغطاة بفتحات أعلى: المرشحون المثبتون (أداة بحث معروفة من سابق) قبل المستكشَفين
      * الجدد، وسقف MAX_SEARCH_TASKS للسؤال. المستكشَف الجديد يُفحص عبر tools/list الفعلي (يغذي الفهرس)،
      * وإن لم يملك أدوات بحث فتُسجَّل نتيجة سلبية مؤقتة فلا يُستكشَف في كل سؤال.
+     * خوادم التوثيق المقيّدة بمجال (DOC_SERVERS) مستثناة هنا: تُستدعى فقط ببوابة مجالها.
      */
     private fun startSearchTasks(
         prefs: SharedPreferences,
@@ -217,7 +231,7 @@ object McpGrounding {
             covered.add(known.id)
         }
         val now = System.currentTimeMillis()
-        val eligible = servers.filter { it.id !in covered && !needsTokenBlank(it) }
+        val eligible = servers.filter { it.id !in covered && it.id !in DOC_SERVERS && !needsTokenBlank(it) }
         val discovered = eligible.filter { server ->
             val cached = searchToolCache[server.id]
             cached != null && now - cached.first < TOOLS_TTL_MS && cached.second != null
@@ -282,6 +296,15 @@ object McpGrounding {
         return out
     }
 
+    /**
+     * أسماء وسائط البحث الشائعة عند الخوادم (مطبَّعة): query/q/question/topic/keywords،
+     * وsearch_phrase عند AWS Knowledge. كلها تأخذ نص السؤال نفسه.
+     */
+    internal fun searchValues(q: String): Map<String, String> = mapOf(
+        "query" to q, "q" to q, "searchquery" to q, "searchphrase" to q,
+        "question" to q, "topic" to q, "keywords" to q
+    )
+
     private fun context7(prefs: SharedPreferences, server: McpServer, q: String, lib: String): WebSource? {
         val tools = tools(prefs, server)
         val resolve = findTool(tools, Regex("resolve.*library", RegexOption.IGNORE_CASE)) ?: return null
@@ -315,13 +338,7 @@ object McpGrounding {
     private fun searchServer(prefs: SharedPreferences, server: McpServer, q: String): WebSource? {
         val tools = tools(prefs, server)
         for (tool in searchTools(server.id, tools)) {
-            val args = buildArgs(
-                tool,
-                mapOf(
-                    "query" to q, "q" to q, "searchquery" to q,
-                    "question" to q, "topic" to q, "keywords" to q
-                )
-            ) ?: continue
+            val args = buildArgs(tool, searchValues(q)) ?: continue
             val name = tool.optString("name")
             val text = McpClient.callTool(prefs, server.id, name, args)
             val source = toSource("${server.name} — $name", originOf(server), text, q)
