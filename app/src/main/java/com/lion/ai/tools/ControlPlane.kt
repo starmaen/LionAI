@@ -466,7 +466,7 @@ object ControlPlane {
             }
                         if (ext in SOURCE_EXT) {
                 // نبحث عن العناصر النائبة في الكود الحقيقي فقط: نص داخل سلسلة أو تعليق ليس كوداً ناقصاً.
-                val code = stripLiterals(content)
+                val code = content
                 PLACEHOLDER.find(code)?.let { match ->
                     val line = code.take(match.range.first).count { it == '\n' } + 1
                     issues.add(
