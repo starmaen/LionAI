@@ -228,7 +228,7 @@ internal fun LlmClient.callLionOne(
             } else {
                 runCatching { LionOne.experience().recordRoute(route.key, false, System.currentTimeMillis() - startedAt) }
                 LionOne.markBad(route)
-                errors += "${route.label}: ${reply.take(80)}"
+                errors += "${route.label}: " + (if (reply.contains("<html", ignoreCase = true)) "المزود الخارجي رفض الطلب (صفحة ويب بدل رد)، تحقق من مفتاحه أو جرّب مزوداً آخر" else reply.take(80))
                 null
             }
         } catch (e: Exception) {
@@ -309,7 +309,7 @@ internal fun LlmClient.callLionBrain(
         }
         QuotaGuard.mark(route.provider, QuotaGuard.classify(reply))
         runCatching { LionOne.experience().recordRoute("brain:" + route.provider, false, System.currentTimeMillis() - startedAt) }
-        errors += "${route.provider}: ${reply.take(80)}"
+        errors += "${route.provider}: " + (if (reply.contains("<html", ignoreCase = true)) "المزود الخارجي رفض الطلب (صفحة ويب بدل رد)، تحقق من مفتاحه أو جرّب مزوداً آخر" else reply.take(80))
     }
     return null
 }
