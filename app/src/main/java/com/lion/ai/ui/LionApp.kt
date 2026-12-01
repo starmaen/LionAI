@@ -1387,7 +1387,10 @@ fun LionApp() {
             val baseLlmPrompt = if (sources.isEmpty()) {
                 prompt
             } else {
-                prompt + "\n\n" + WebGrounding.contextBlock(sources)
+                // تقسيم الأدوار: مهام التطوير/الكود تنفيذية بالأدوات والمصادر مرجع لها،
+                // والأسئلة المعرفية تُجاب من المصادر مباشرة.
+                val devMode = kind == TaskKind.DEV || kind == TaskKind.CODE
+                prompt + "\n\n" + WebGrounding.contextBlock(sources, devMode = devMode)
             }
             val withDrive = if (driveContext.isNullOrBlank()) baseLlmPrompt else
                 baseLlmPrompt + "\n\n=== بيانات Google Drive من الرابط في رسالة المستخدم ===\n" + driveContext
@@ -1888,7 +1891,8 @@ fun LionApp() {
                             val synthesisMessage = buildString {
                                 append("السؤال:\n").append(prompt)
                                 if (sources.isNotEmpty()) {
-                                    append("\n\n").append(WebGrounding.contextBlock(sources))
+                                    append("\n\n")
+                                    append(WebGrounding.contextBlock(sources, devMode = true))
                                 }
                                 append("\n\nالإجابة أ:\n").append(reply)
                                 append("\n\nالإجابة ب:\n").append(secondReply)

@@ -1,6 +1,7 @@
 package com.lion.ai.tools
 
 import android.content.SharedPreferences
+import android.util.Log
 import com.lion.ai.web.WebSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -29,6 +30,7 @@ import java.util.concurrent.ConcurrentHashMap
 object McpGrounding {
     const val PREF_ENABLED = "mcp_grounding"
 
+    private const val TAG = "McpGrounding"
     private const val TOTAL_TIMEOUT_MS = 9_000L
     private const val COOLDOWN_MS = 2 * 60 * 1000L
     private const val TOOLS_TTL_MS = 10 * 60 * 1000L
@@ -41,6 +43,13 @@ object McpGrounding {
     private var prefsRef: SharedPreferences? = null
     private val cooldown = ConcurrentHashMap<String, Long>()
     private val toolsCache = ConcurrentHashMap<String, Pair<Long, JSONArray>>()
+
+    /** سطر حالة آخر تأريض (يُعرض في «مدير الأدوات»): مصادر وزمن، أو آخر فشل. */
+    @Volatile
+    private var lastStatus: String? = null
+
+    /** آخر نتيجة تأريض MCP كنص جاهز للعرض، أو null إن لم يُستخدم بعد. */
+    fun statusLine(): String? = lastStatus
 
     /** يُستدعى من McpBootstrap عند فتح التطبيق ليعرف التأريض مكان إعدادات الخوادم. */
     fun attach(prefs: SharedPreferences) {
@@ -149,6 +158,7 @@ object McpGrounding {
         if (tasks.isEmpty()) return emptyList()
 
         val deadline = System.currentTimeMillis() + TOTAL_TIMEOUT_MS
+        val startedAt = System.currentTimeMillis()
         val out = mutableListOf<WebSource>()
         for (task in tasks) {
             val left = (deadline - System.currentTimeMillis()).coerceAtLeast(1L)
@@ -160,7 +170,19 @@ object McpGrounding {
                 task.deferred.cancel()
             }
         }
-        return out.take(MAX_SOURCES)
+        val picked = out.take(MAX_SOURCES)
+        val elapsedMs = System.currentTimeMillis() - startedAt
+        lastStatus = if (picked.isEmpty()) {
+            "بلا نتائج — ${elapsedMs}ms"
+        } else {
+            picked.joinToString(" · ") { it.title.substringBefore(" — ") } + " — ${elapsedMs}ms"
+        }
+        Log.i(
+            TAG,
+            "sources=${picked.size}/${tasks.size} elapsedMs=$elapsedMs " +
+                "servers=${tasks.joinToString(",") { it.serverId }}"
+        )
+        return picked
     }
 
     /** أخطاء الاتصال/المهلة تُبرَّد؛ أما رفض الخادم لطلب بعينه (لا نتائج) فلا يعطّل الخادم. */
@@ -176,6 +198,9 @@ object McpGrounding {
         if (cached != null && now - cached.first < TOOLS_TTL_MS) return cached.second
         val fresh = McpClient.listTools(prefs, server.id)
         toolsCache[server.id] = now to fresh
+        // إصلاح الاعتماد البارد: الجلب هنا يغذّي فهرس الأدوات نفسه، فتعمل بوابة القراءة فقط
+        // وحتى الإحماء الخلفي يفشل، ويُلغى جلب tools/list المزدوج بين الفهرس والتأريض.
+        McpToolIndex.update(server.id, fresh)
         return fresh
     }
 
@@ -253,7 +278,7 @@ object McpGrounding {
         if (clean.length < 40) return null
         val excerpt = LocalRag.select(clean, q, EXCERPT_CHARS).trim()
         if (excerpt.isBlank()) return null
-        return WebSource(title.take(120), url, excerpt)
+        return WebSource(title.take(120), url, excerpt, origin = "mcp")
     }
 
     /**
