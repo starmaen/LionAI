@@ -8,6 +8,7 @@ import com.lion.ai.data.SecurePrefs
  * 1) مرة واحدة فقط يضيف خوادم بعيدة مجانية بلا توكن حتى يجد المزوّد أدوات MCP جاهزة من أول تشغيل؛
  *    إن حذفها المستخدم لا تعود (العلم محفوظ).
  * 2) يسخّن فهرس الأدوات في الخلفية.
+ * 3) يربط McpGrounding بإعدادات الخوادم ليُدخل نتائجها تلقائياً ضمن مصادر كل رد.
  */
 object McpBootstrap {
     private const val FLAG = "mcp_defaults_seeded_v1"
@@ -15,6 +16,7 @@ object McpBootstrap {
 
     fun run(context: Context) {
         val prefs = SecurePrefs.get(context)
+        McpGrounding.attach(prefs)
         if (!prefs.getBoolean(FLAG, false)) {
             val existing = McpClient.servers(prefs).map { it.id }.toSet()
             for (id in DEFAULT_IDS) {

@@ -17,6 +17,7 @@ import com.lion.ai.agent.TaskKind
 import com.lion.ai.agent.TextNorm
 import com.lion.ai.agent.UserIntent
 import com.lion.ai.tools.LocalRag
+import com.lion.ai.tools.McpGrounding
 
 /** مصدر ويب مختصر يُعرض أسفل الرد ويُرسل إلى النموذج كسياق. */
 data class WebSource(
@@ -30,6 +31,9 @@ data class WebSource(
  * ومستودعات GitHub، وأسئلة Stack Overflow، وXDA عند الحاجة، ثم يحقنها
  * في الطلب مع تعليمات إلزامية للمصادر. يعمل مع أي مزود لأن السياق يُضاف
  * إلى الطلب قبل إرساله.
+ *
+ * خوادم MCP المفعّلة (Context7 وDeepWiki وبحث الويب والتوثيق) تُضاف تلقائياً كمصادر
+ * عبر McpGrounding، فتستفيد منها كل المزودات دون أن تستدعيها بنفسها.
  */
 object WebGrounding {
     private const val USER_AGENT =
@@ -66,7 +70,8 @@ object WebGrounding {
         "xda-developers.com", "developer.android.com", "kotlinlang.org", "developer.mozilla.org",
         "docs.microsoft.com", "learn.microsoft.com", "apple.com", "python.org", "docs.python.org",
         "nodejs.org", "react.dev", "jetbrains.com", "arxiv.org", "nature.com", "who.int", "un.org",
-        "nasa.gov", "reuters.com", "bbc.com", "aljazeera.com", "aljazeera.net"
+        "nasa.gov", "reuters.com", "bbc.com", "aljazeera.com", "aljazeera.net",
+        "context7.com", "deepwiki.com", "developers.cloudflare.com"
     )
 
     internal fun enabled(prefs: SharedPreferences): Boolean =
@@ -164,6 +169,10 @@ object WebGrounding {
         } else {
             null
         }
+        // خوادم MCP (Context7/DeepWiki/بحث): مصادر إضافية تلقائية لكل المزودات، بمهلة وتبريد داخليين.
+        val mcp = async<List<WebSource>>(Dispatchers.IO) {
+            runCatching { McpGrounding.sources(q, technical) }.getOrDefault(emptyList())
+        }
 
         val all = buildList {
             addAll(wikipedia.await())
@@ -171,6 +180,7 @@ object WebGrounding {
             github?.await()?.let { addAll(it) }
             stack?.await()?.let { addAll(it) }
             xda?.await()?.let { addAll(it) }
+            addAll(mcp.await())
         }
         if (all.isEmpty()) {
             runCatching { searchDuckDuckGo(q) }.getOrDefault(emptyList())
@@ -196,6 +206,8 @@ object WebGrounding {
         val lower = url.substringBefore('#').lowercase(Locale.ROOT)
         if (lower.endsWith(".pdf") || lower.endsWith(".zip") || lower.endsWith(".gz")) return false
         val host = hostOf(lower)
+        // مصادر MCP نصها جاهز أصلاً (ليست صفحات تُجلب)، فلا قراءة كاملة لها.
+        if (host.endsWith("context7.com") || host.endsWith("deepwiki.com")) return false
         return TRUSTED_DOMAINS.any { host == it || host.endsWith(".$it") }
     }
 
@@ -413,6 +425,8 @@ object WebGrounding {
         if (host.endsWith("wikipedia.org")) value += 2
         if (host == "github.com" || host == "stackoverflow.com") value += 2
         if (host.endsWith("xda-developers.com")) value += 2
+        // توثيق MCP محدّث وبنص كامل مقتطع للسؤال: يُقدَّم على مقتطفات البحث العامة.
+        if (host.endsWith("context7.com") || host.endsWith("deepwiki.com")) value += 3
         if (source.snippet.length >= 60) value += 1
         return value
     }
