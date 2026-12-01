@@ -452,8 +452,9 @@ internal fun MessageContent(
                     // فقرات الشرح (لماذا أسأل/نطاق الموافقة/لو رفضت…) تبقى نصاً غير قابل للتحديد؛
                     // القرار عبر زرّي «موافق/رفض» الثابتين في AskCard بدل تحويلها إلى خيارات ◉/○.
                     AskCard(AnswerGuard.sanitizeForDisplay(seg.text.trim()), askEnabled, onAskReply)
-                } else {
-                    MdText(if (isUser) seg.text else Glyphs.modernize(AnswerGuard.sanitizeForDisplay(seg.text)), color)
+                                } else {
+                    val displayText = if (isUser) seg.text else Glyphs.modernize(AnswerGuard.sanitizeForDisplay(seg.text))
+                    if (isUser) MdText(displayText, color) else AssistantTextWithReport(displayText, color)
                 }
                 is Seg.Code -> CodeCard(seg.lang, seg.code, context)
                 is Seg.FileRef -> FileCard(seg.path, context)
@@ -464,3 +465,32 @@ internal fun MessageContent(
         }
     }
 }
+
+private val STATUS_REPORT_HEADING = Regex("(?m)^\\*\\*(?:ملخص العمل|تقرير مرحلي)\\*\\*")
+
+@Composable
+private fun AssistantTextWithReport(text: String, color: Color) {
+    val heading = STATUS_REPORT_HEADING.find(text)
+    if (heading == null) {
+        MdText(text, color)
+        return
+    }
+    val before = text.substring(0, heading.range.first).trim()
+    if (before.isNotEmpty()) MdText(before, color)
+    StatusReportCard(text.substring(heading.range.first).trim(), color)
+}
+
+@Composable
+private fun StatusReportCard(text: String, color: Color) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = Color(0xFF1B1D20),
+        border = BorderStroke(1.dp, Color(0xFF34383D)),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            MdText(text, color)
+        }
+    }
+}
+
