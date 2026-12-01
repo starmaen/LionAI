@@ -1,9 +1,11 @@
 package com.lion.ai.tools
 
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class McpGroundingTest {
@@ -60,5 +62,43 @@ class McpGroundingTest {
     @Test fun normKeyStripsSeparatorsAndCase() {
         assertEquals("context7compatiblelibraryid", McpGrounding.normKey("context7CompatibleLibraryID"))
         assertEquals("reponame", McpGrounding.normKey("repo_name"))
+    }
+
+    private fun toolJson(name: String, readOnlyHint: Boolean?): JSONObject {
+        val annotations = if (readOnlyHint == null) "" else ""","annotations":{"readOnlyHint":$readOnlyHint}"""
+        return JSONObject(
+            """{"name":"$name"$annotations,"inputSchema":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}}"""
+        )
+    }
+
+    @Test fun searchToolsPicksReadOnlySearchToolAndSkipsOthers() {
+        val tools = JSONArray().put(toolJson("web_search", true)).put(toolJson("create_item", false))
+        McpToolIndex.update("srv", tools)
+        val picks = McpGrounding.searchTools("srv", tools)
+        assertEquals(listOf("web_search"), picks.map { it.optString("name") })
+    }
+
+    @Test fun searchToolsFallsBackToNameWhenServerDeclaresNoHints() {
+        val tools = JSONArray().put(toolJson("query_docs", null))
+        McpToolIndex.update("srv2", tools)
+        val picks = McpGrounding.searchTools("srv2", tools)
+        assertEquals(listOf("query_docs"), picks.map { it.optString("name") })
+    }
+
+    @Test fun searchToolsRejectsNonReadOnlyToolWithSearchInName() {
+        val tools = JSONArray().put(toolJson("query_update_all", false))
+        McpToolIndex.update("srv3", tools)
+        assertTrue(McpGrounding.searchTools("srv3", tools).isEmpty())
+    }
+
+    @Test fun searchToolsKeepsAllValidCandidatesForFallbackArgs() {
+        val tools = JSONArray().put(toolJson("search", true)).put(toolJson("search_query", true))
+        McpToolIndex.update("srv4", tools)
+        val picks = McpGrounding.searchTools("srv4", tools)
+        assertEquals(2, picks.size)
+    }
+
+    @Test fun searchToolsEmptyForEmptyList() {
+        assertTrue(McpGrounding.searchTools("srv5", JSONArray()).isEmpty())
     }
 }
