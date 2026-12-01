@@ -22,7 +22,8 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * الضمانات:
  *  - قراءة فقط: لا تُستدعى إلا أدوات معلنة readOnly (أو أسماء بحث صريحة)، ولا كتابة إطلاقاً.
- *  - يُرسل نص السؤال فقط إلى الخوادم؛ لا مرفقات ولا سجل محادثة. يُوقَف بمفتاح mcp_grounding.
+ *  - يُرسل نص السؤال فقط إلى الخوادم؛ لا مرفقات ولا سجل محادثة. يُوقَف بمفتاح mcp_grounding،
+ *    وبإيقاف «البحث بالويب» (لأن الاستدعاء يمر عبره).
  *  - مهلة كلية 9 ثوانٍ، وتبريد دقيقتين للخادم الذي يفشل اتصاله، فلا يبطّئ الأسئلة اللاحقة.
  */
 object McpGrounding {
@@ -98,7 +99,7 @@ object McpGrounding {
         "tcp/ip", "http/https", "ui/ux", "ci/cd", "try/catch", "get/set", "front/back"
     )
 
-    private class Job(val serverId: String, val deferred: Deferred<WebSource?>)
+    private class Task(val serverId: String, val deferred: Deferred<WebSource?>)
 
     /**
      * مصادر MCP للسؤال (حتى 3). قائمة فارغة إن لم يوجد خادم مناسب أو فشل/تأخر كل شيء.
@@ -114,10 +115,10 @@ object McpGrounding {
             .filter { it.enabled && now - (cooldown[it.id] ?: 0L) > COOLDOWN_MS }
         if (servers.isEmpty()) return emptyList()
         val byId = servers.associateBy { it.id }
-        val jobs = mutableListOf<Job>()
+        val tasks = mutableListOf<Task>()
 
         fun start(id: String, block: () -> WebSource?) {
-            jobs += Job(
+            tasks += Task(
                 id,
                 scope.async {
                     runCatching(block).getOrElse { e ->
@@ -128,13 +129,13 @@ object McpGrounding {
             )
         }
 
-        val context7 = byId["context7"]
-        if (technical && context7 != null) {
-            libraryName(q)?.let { lib -> start("context7") { context7(prefs, context7, q, lib) } }
+        val context7Server = byId["context7"]
+        if (technical && context7Server != null) {
+            libraryName(q)?.let { lib -> start("context7") { context7(prefs, context7Server, q, lib) } }
         }
-        val deepwiki = byId["deepwiki"]
-        if (deepwiki != null) {
-            repoRef(q)?.let { repo -> start("deepwiki") { deepwiki(prefs, deepwiki, q, repo) } }
+        val deepwikiServer = byId["deepwiki"]
+        if (deepwikiServer != null) {
+            repoRef(q)?.let { repo -> start("deepwiki") { deepwiki(prefs, deepwikiServer, q, repo) } }
         }
         val lower = q.lowercase(Locale.ROOT)
         for ((id, gate) in DOC_SERVERS) {
@@ -145,18 +146,18 @@ object McpGrounding {
             !(McpCatalog.byId(server.id)?.needsToken == true && server.token.isBlank())
         }
         if (general != null) start(general.id) { searchServer(prefs, general, q) }
-        if (jobs.isEmpty()) return emptyList()
+        if (tasks.isEmpty()) return emptyList()
 
         val deadline = System.currentTimeMillis() + TOTAL_TIMEOUT_MS
         val out = mutableListOf<WebSource>()
-        for (job in jobs) {
+        for (task in tasks) {
             val left = (deadline - System.currentTimeMillis()).coerceAtLeast(1L)
-            val value = withTimeoutOrNull(left) { job.deferred.await() }
+            val value = withTimeoutOrNull(left) { task.deferred.await() }
             if (value != null) {
                 out += value
-            } else if (!job.deferred.isCompleted) {
-                cooldown[job.serverId] = System.currentTimeMillis()
-                job.deferred.cancel()
+            } else if (!task.deferred.isCompleted) {
+                cooldown[task.serverId] = System.currentTimeMillis()
+                task.deferred.cancel()
             }
         }
         return out.take(MAX_SOURCES)
@@ -286,12 +287,18 @@ object McpGrounding {
 
     /** اسم مكتبة معروفة (أو حزمة بصيغة next.js / react-native) داخل السؤال، وإلا null. */
     internal fun libraryName(text: String): String? {
-        val tokens = WORD.findAll(text).map { it.value.trimEnd('.', '-', '_') }.filter { it.length >= 3 }.toList()
+        val tokens = WORD.findAll(text)
+            .map { it.value.trimEnd('.', '-', '_') }
+            .filter { it.length >= 3 }
+            .toList()
         tokens.firstOrNull { it.lowercase(Locale.ROOT) in KNOWN_LIBS }?.let {
             val lower = it.lowercase(Locale.ROOT)
             return ALIASES[lower] ?: it
         }
-        return tokens.firstOrNull { PACKAGE_LIKE.matches(it) && !FILE_EXT.containsMatchIn(it) }
+        // أرقام الإصدارات وعناوين IP (3.12 / 1.2.3) ليست مكتبات: يلزم حرف واحد على الأقل.
+        return tokens.firstOrNull {
+            PACKAGE_LIKE.matches(it) && it.any { c -> c.isLetter() } && !FILE_EXT.containsMatchIn(it)
+        }
     }
 
     /** مستودع GitHub مذكور صراحة (رابط أو owner/repo) لسؤال DeepWiki. */
