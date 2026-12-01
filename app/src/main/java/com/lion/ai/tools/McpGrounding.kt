@@ -23,6 +23,8 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * الضمانات:
  *  - قراءة فقط: لا تُستدعى إلا أدوات معلنة readOnly (أو أسماء بحث صريحة)، ولا كتابة إطلاقاً.
+ *  - كشف تلقائي: كل خادم MCP مفعّل (معرفاً كان أو مضافاً يدوياً) يُفحص أدواته فعلياً،
+ *    وأي أداة بحث للقراءة فقط فيه تنضم للتأريض دون أي تهيئة يدوية.
  *  - يُرسل نص السؤال فقط إلى الخوادم؛ لا مرفقات ولا سجل محادثة. يُوقَف بمفتاح mcp_grounding،
  *    وبإيقاف «البحث بالويب» (لأن الاستدعاء يمر عبره).
  *  - مهلة كلية 9 ثوانٍ، وتبريد دقيقتين للخادم الذي يفشل اتصاله، فلا يبطّئ الأسئلة اللاحقة.
@@ -36,6 +38,8 @@ object McpGrounding {
     private const val TOOLS_TTL_MS = 10 * 60 * 1000L
     private const val EXCERPT_CHARS = 1_400
     private const val MAX_SOURCES = 3
+    /** سقف مهام البحث العام للسؤال: خادم البحث المعروف + نتائج الكشف التلقائي عن خوادم مضافة يدوياً. */
+    private const val MAX_SEARCH_TASKS = 2
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -43,6 +47,13 @@ object McpGrounding {
     private var prefsRef: SharedPreferences? = null
     private val cooldown = ConcurrentHashMap<String, Long>()
     private val toolsCache = ConcurrentHashMap<String, Pair<Long, JSONArray>>()
+
+    /**
+     * كشف تلقائي: أدوات البحث المكتشفة لكل خادم (زمن الفحص + اسم الأداة، أو null إن لا أدوات بحث).
+     * يغني عن الربط بمعرّفات معروفة: أي خادم يضاف يدوياً بمعرّف أي يُفحص مرة واحدة عبر tools/list
+     * الفعلي، ويصبح مرشحاً دائماً للتأريض إن وجدت فيه أداة بحث للقراءة فقط.
+     */
+    private val searchToolCache = ConcurrentHashMap<String, Pair<Long, String?>>()
 
     /** سطر حالة آخر تأريض (يُعرض في «مدير الأدوات»): مصادر وزمن، أو آخر فشل. */
     @Volatile
@@ -151,10 +162,7 @@ object McpGrounding {
             val server = byId[id] ?: continue
             if (gate.containsMatchIn(lower)) start(id) { searchServer(prefs, server, q) }
         }
-        val general = SEARCH_SERVERS.mapNotNull { byId[it] }.firstOrNull { server ->
-            !(McpCatalog.byId(server.id)?.needsToken == true && server.token.isBlank())
-        }
-        if (general != null) start(general.id) { searchServer(prefs, general, q) }
+        startSearchTasks(prefs, servers, byId, q, tasks.map { it.serverId }.toSet(), ::start)
         if (tasks.isEmpty()) return emptyList()
 
         val deadline = System.currentTimeMillis() + TOTAL_TIMEOUT_MS
@@ -185,6 +193,47 @@ object McpGrounding {
         return picked
     }
 
+    /**
+     * مهام البحث العام: خادم بحث معروف أولاً (سلوك مستقر)، ثم كشف تلقائي على بقية الخوادم
+     * المفعّلة غير المغطاة بفتحات أعلى: المرشحون المثبتون (أداة بحث معروفة من سابق) قبل المستكشَفين
+     * الجدد، وسقف MAX_SEARCH_TASKS للسؤال. المستكشَف الجديد يُفحص عبر tools/list الفعلي (يغذي الفهرس)،
+     * وإن لم يملك أدوات بحث فتُسجَّل نتيجة سلبية مؤقتة فلا يُستكشَف في كل سؤال.
+     */
+    private fun startSearchTasks(
+        prefs: SharedPreferences,
+        servers: List<McpServer>,
+        byId: Map<String, McpServer>,
+        q: String,
+        alreadyStarted: Set<String>,
+        start: (String, () -> WebSource?) -> Unit
+    ) {
+        val covered = HashSet(alreadyStarted)
+        val needsTokenBlank: (McpServer) -> Boolean = { server ->
+            McpCatalog.byId(server.id)?.needsToken == true && server.token.isBlank()
+        }
+        val known = SEARCH_SERVERS.mapNotNull { byId[it] }.firstOrNull { !needsTokenBlank(it) }
+        if (known != null) {
+            start(known.id) { searchServer(prefs, known, q) }
+            covered.add(known.id)
+        }
+        val now = System.currentTimeMillis()
+        val eligible = servers.filter { it.id !in covered && !needsTokenBlank(it) }
+        val discovered = eligible.filter { server ->
+            val cached = searchToolCache[server.id]
+            cached != null && now - cached.first < TOOLS_TTL_MS && cached.second != null
+        }
+        val probes = eligible.filter { server ->
+            val cached = searchToolCache[server.id]
+            cached == null || now - cached.first >= TOOLS_TTL_MS
+        }
+        var searchTasks = if (known != null) 1 else 0
+        for (server in discovered + probes) {
+            if (searchTasks >= MAX_SEARCH_TASKS) break
+            start(server.id) { searchServer(prefs, server, q) }
+            searchTasks++
+        }
+    }
+
     /** أخطاء الاتصال/المهلة تُبرَّد؛ أما رفض الخادم لطلب بعينه (لا نتائج) فلا يعطّل الخادم. */
     private fun shouldCooldown(e: Throwable): Boolean {
         if (e !is McpException) return true
@@ -213,16 +262,31 @@ object McpGrounding {
     }
 
     /** قراءة فقط: معلنة readOnly في الفهرس، أو اسم بحث صريح. لا استدعاء لأي أداة قد تعدّل. */
-    private fun allowed(server: McpServer, tool: JSONObject): Boolean {
+    private fun allowed(serverId: String, tool: JSONObject): Boolean {
         val name = tool.optString("name")
-        return McpToolIndex.isReadOnly(server.id, name) || SEARCH_SAFE.containsMatchIn(name)
+        return McpToolIndex.isReadOnly(serverId, name) || SEARCH_SAFE.containsMatchIn(name)
+    }
+
+    /**
+     * أدوات البحث الصالحة في خادم ما: اسم يوحي بالبحث/السؤال ومسموحة ببوابة القراءة فقط.
+     * تستخدم في المسار المعروف وخادم الكشف التلقائي على حد سواء.
+     */
+    internal fun searchTools(serverId: String, tools: JSONArray): List<JSONObject> {
+        val out = mutableListOf<JSONObject>()
+        for (i in 0 until tools.length()) {
+            val tool = tools.optJSONObject(i) ?: continue
+            if (!SEARCH_NAME.containsMatchIn(tool.optString("name"))) continue
+            if (!allowed(serverId, tool)) continue
+            out += tool
+        }
+        return out
     }
 
     private fun context7(prefs: SharedPreferences, server: McpServer, q: String, lib: String): WebSource? {
         val tools = tools(prefs, server)
         val resolve = findTool(tools, Regex("resolve.*library", RegexOption.IGNORE_CASE)) ?: return null
         val docs = findTool(tools, Regex("(library[-_]docs|query[-_]docs)", RegexOption.IGNORE_CASE)) ?: return null
-        if (!allowed(server, resolve) || !allowed(server, docs)) return null
+        if (!allowed(server.id, resolve) || !allowed(server.id, docs)) return null
         val resolveArgs = buildArgs(resolve, mapOf("libraryname" to lib, "query" to q)) ?: return null
         val resolved = McpClient.callTool(prefs, server.id, resolve.optString("name"), resolveArgs)
         val id = parseLibraryId(resolved) ?: return null
@@ -242,7 +306,7 @@ object McpGrounding {
     private fun deepwiki(prefs: SharedPreferences, server: McpServer, q: String, repo: String): WebSource? {
         val tools = tools(prefs, server)
         val ask = findTool(tools, Regex("ask[-_]question", RegexOption.IGNORE_CASE)) ?: return null
-        if (!allowed(server, ask)) return null
+        if (!allowed(server.id, ask)) return null
         val args = buildArgs(ask, mapOf("reponame" to repo, "question" to q, "query" to q)) ?: return null
         val text = McpClient.callTool(prefs, server.id, ask.optString("name"), args)
         return toSource("DeepWiki — $repo", "https://deepwiki.com/$repo", text, q)
@@ -250,10 +314,7 @@ object McpGrounding {
 
     private fun searchServer(prefs: SharedPreferences, server: McpServer, q: String): WebSource? {
         val tools = tools(prefs, server)
-        for (i in 0 until tools.length()) {
-            val tool = tools.optJSONObject(i) ?: continue
-            val name = tool.optString("name")
-            if (!SEARCH_NAME.containsMatchIn(name) || !allowed(server, tool)) continue
+        for (tool in searchTools(server.id, tools)) {
             val args = buildArgs(
                 tool,
                 mapOf(
@@ -261,9 +322,14 @@ object McpGrounding {
                     "question" to q, "topic" to q, "keywords" to q
                 )
             ) ?: continue
+            val name = tool.optString("name")
             val text = McpClient.callTool(prefs, server.id, name, args)
-            return toSource("${server.name} — $name", originOf(server), text, q)
+            val source = toSource("${server.name} — $name", originOf(server), text, q)
+            searchToolCache[server.id] = System.currentTimeMillis() to name
+            return source
         }
+        // نتيجة سلبية مؤقتة: لا أدوات بحث هنا، فلا نُعاد فحص هذا الخادم في كل سؤال.
+        searchToolCache[server.id] = System.currentTimeMillis() to null
         return null
     }
 
