@@ -61,6 +61,7 @@ import com.lion.ai.providers.ModelCatalog
 import com.lion.ai.providers.PROVIDERS
 import com.lion.ai.providers.ProviderGroup
 import com.lion.ai.providers.listModels
+import com.lion.ai.tools.McpGrounding
 import com.lion.ai.providers.providerInfo
 import com.lion.ai.tools.AiTools
 import com.lion.ai.tools.CodeAnalyzer
@@ -656,6 +657,7 @@ private fun ToolManagerTab(
     var fbBucket by remember { mutableStateOf(prefs.getString("firebase_bucket", "").orEmpty()) }
     var backend by remember { mutableStateOf(prefs.getString("local_proxy_backend", "").orEmpty()) }
     var toolsEverywhere by remember { mutableStateOf(prefs.getBoolean("tools_everywhere", true)) }
+    var mcpGrounding by remember { mutableStateOf(prefs.getBoolean(McpGrounding.PREF_ENABLED, true)) }
     var toolReport by remember { mutableStateOf("") }
     var providerReport by remember { mutableStateOf("") }
     var working by remember { mutableStateOf(false) }
@@ -686,6 +688,25 @@ private fun ToolManagerTab(
             Spacer(Modifier.width(8.dp))
             Text("السماح بالكتابة والحذف والدفع", color = Color.White)
         }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Switch(checked = mcpGrounding, onCheckedChange = {
+                mcpGrounding = it
+                prefs.edit().putBoolean(McpGrounding.PREF_ENABLED, it).apply()
+            }, colors = SwitchDefaults.colors())
+            Spacer(Modifier.width(8.dp))
+            Text("تأريض MCP التلقائي (Context7/DeepWiki/بحث)", color = Color.White)
+        }
+        Text(
+            "يجلب توثيق المكتبات والمستودعات تلقائياً كمرجع معتمد للمزود. يُرسل نص السؤال فقط " +
+                "إلى الخوادم المفعّلة، ويُوقَف أيضاً بإيقاف «بحث الويب» أو تعطيل الخادم نفسه.",
+            color = T_MUTED,
+            fontSize = 11.sp
+        )
+        Text(
+            "آخر تأريض MCP: " + (McpGrounding.statusLine() ?: "لم يُستخدم بعد"),
+            color = T_MUTED,
+            fontSize = 11.sp
+        )
         Spacer(Modifier.height(10.dp))
         HorizontalDivider(color = Color(0xFF2A2A2A))
         Spacer(Modifier.height(10.dp))

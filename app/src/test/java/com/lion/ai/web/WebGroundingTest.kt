@@ -81,4 +81,76 @@ class WebGroundingTest {
     fun emptyContextIsEmpty() {
         assertEquals("", WebGrounding.contextBlock(emptyList()))
     }
+
+    private fun mcpSource(title: String, snippet: String) =
+        WebSource(title, "https://context7.com/x/y", snippet, origin = "mcp")
+
+    private fun webSource(title: String, snippet: String) =
+        WebSource(title, "https://example.com/a", snippet)
+
+    @Test
+    fun orderMcpFirstIsStableAndPrioritizesMcp() {
+        val ordered = WebGrounding.orderMcpFirst(
+            listOf(
+                webSource("ويب1", "نص"),
+                mcpSource("Context7 — /square/retrofit", "توثيق"),
+                webSource("ويب2", "نص"),
+                mcpSource("DeepWiki — square/okhttp", "توثيق")
+            )
+        )
+        assertEquals(listOf("Context7 — /square/retrofit", "DeepWiki — square/okhttp", "ويب1", "ويب2"),
+            ordered.map { it.title })
+    }
+
+    @Test
+    fun budgetUnchangedWhenUnderLimit() {
+        val sources = listOf(mcpSource("mcp", "م".repeat(300)), webSource("web", "و".repeat(300)))
+        val out = WebGrounding.applySourceBudget(sources, maxChars = 7_000)
+        assertEquals(sources, out)
+    }
+
+    @Test
+    fun budgetTrimsWebFirstAndKeepsMcpLonger() {
+        val sources = listOf(
+            mcpSource("mcp", "م".repeat(2_000)),
+            webSource("web1", "و".repeat(5_000)),
+            webSource("web2", "ز".repeat(5_000))
+        )
+        val out = WebGrounding.applySourceBudget(sources, maxChars = 7_000)
+        val total = out.sumOf { it.snippet.length }
+        assertTrue("المجموع يجب أن يلتزم بالسقف: $total", total <= 7_100)
+        val mcpSnippet = out.first { it.title == "mcp" }.snippet.length
+        val webSnippet = out.first { it.title == "web1" }.snippet.length
+        assertTrue("مصدر MCP يجب أن يحتفظ بنص أطول من مقتطف الويب", mcpSnippet > webSnippet)
+        assertEquals(3, out.size)
+    }
+
+    @Test
+    fun mcpDirectiveOnlyForMcpSources() {
+        assertEquals("", WebGrounding.mcpDirective(listOf(webSource("ويب", "نص")), devMode = false))
+        val directive = WebGrounding.mcpDirective(
+            listOf(mcpSource("Context7 — /square/retrofit", "توثيق")), devMode = false
+        )
+        assertTrue(directive.contains("mcp_call"))
+        assertTrue(directive.contains("مرجع معتمد"))
+        assertTrue(directive.contains("[1] Context7 — /square/retrofit"))
+        val devDirective = WebGrounding.mcpDirective(
+            listOf(mcpSource("Context7", "توثيق")), devMode = true
+        )
+        assertTrue(devDirective.contains("تنفيذية"))
+    }
+
+    @Test
+    fun contextBlockAddsDirectiveForMcpSources() {
+        val block = WebGrounding.contextBlock(
+            listOf(mcpSource("Context7 — /square/retrofit", "توثيق retrofit")),
+            devMode = true
+        )
+        assertTrue(block.contains("مصادر مرقمة"))
+        assertTrue(block.contains("مرجع معتمد"))
+        assertTrue(block.contains("تنفيذية"))
+        val webOnly = WebGrounding.contextBlock(listOf(webSource("ويب", "نص")))
+        assertTrue(webOnly.contains("مقتطفات ويب مرقمة"))
+        assertFalse(webOnly.contains("مرجع معتمد"))
+    }
 }
