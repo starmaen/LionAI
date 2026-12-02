@@ -25,7 +25,7 @@ import java.util.concurrent.ConcurrentHashMap
  *  - قراءة فقط: لا تُستدعى إلا أدوات معلنة readOnly (أو أسماء بحث صريحة)، ولا كتابة إطلاقاً.
  *  - كشف تلقائي: كل خادم MCP مفعّل (معرفاً كان أو مضافاً يدوياً) يُفحص أدواته فعلياً،
  *    وأي أداة بحث للقراءة فقط فيه تنضم للتأريض دون أي تهيئة يدوية.
- *  - خوادم التوثيق المتخصصة (Microsoft/Cloudflare/AWS/Javadocs) لا يصلها السؤال إلا إذا ذكر مجالها،
+ *  - خوادم التوثيق المتخصصة (Microsoft/Cloudflare/AWS/Javadocs/Svelte/TanStack) لا يصلها السؤال إلا إذا ذكر مجالها،
  *    وتُستثنى من الكشف التلقائي العام حتى لا يُرسل لها نص أسئلة لا علاقة لها بها.
  *  - يُرسل نص السؤال فقط إلى الخوادم؛ لا مرفقات ولا سجل محادثة. يُوقَف بمفتاح mcp_grounding،
  *    وبإيقاف «البحث بالويب» (لأن الاستدعاء يمر عبره).
@@ -78,7 +78,9 @@ object McpGrounding {
             "(\\baws\\b|amazon|\\bs3\\b|\\bec2\\b|dynamodb|cloudfront|cloudformation|bedrock|\\biam\\b|" +
                 "\\bsqs\\b|\\bsns\\b|\\bcdk\\b|amplify|route ?53|sagemaker|\\beks\\b|\\becs\\b)"
         ),
-        "javadocs" to Regex("(java|kotlin|maven|javadoc|jvm|scala|gradle|android)")
+        "javadocs" to Regex("(java|kotlin|maven|javadoc|jvm|scala|gradle|android)"),
+        "svelte" to Regex("(svelte|sveltekit)"),
+        "tanstack" to Regex("(tanstack|react[- ]?query|usequery|react[- ]?router|tanstack[- ]?table|tanstack[- ]?form|queryclient)")
     )
 
     /** بوابة مجال خادم توثيق متخصص، أو null إن لم يكن مقيّداً بمجال. */
@@ -91,7 +93,9 @@ object McpGrounding {
         "mslearn" to "https://learn.microsoft.com",
         "cloudflare" to "https://developers.cloudflare.com",
         "aws" to "https://docs.aws.amazon.com",
-        "javadocs" to "https://www.javadocs.dev"
+        "javadocs" to "https://www.javadocs.dev",
+        "svelte" to "https://svelte.dev",
+        "tanstack" to "https://tanstack.com"
     )
 
     private val SEARCH_NAME = Regex("(search|query|ask)", RegexOption.IGNORE_CASE)
