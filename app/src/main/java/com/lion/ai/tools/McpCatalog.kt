@@ -156,11 +156,11 @@ object McpCatalog {
             needsToken = false,
             description = "ذاكرة كيانات وعلاقات (رسم معرفي) يحفظ فيها الوكيل ما يتعلّمه بين الجلسات."
         ),
-                McpCatalogEntry(
+        McpCatalogEntry(
             "sequential-thinking", "Sequential Thinking — تخطيط خطوة بخطوة", remote = false,
             target = "npx -y @modelcontextprotocol/server-sequential-thinking",
             needsToken = false,
-                        description = "أداة تفكير منظم متسلسل للمهام المعقدة: يفكّك المشكلة ويسمح بمراجعة الفرضيات."
+            description = "أداة تفكير منظم متسلسل للمهام المعقدة: يفكّك المشكلة ويسمح بمراجعة الفرضيات."
         ),
         McpCatalogEntry(
             "fetch", "Fetch — جلب صفحات الويب", remote = false,
