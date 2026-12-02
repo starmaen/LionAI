@@ -141,9 +141,14 @@ data class Message(
     val browserUrl: String? = null,
     val pending: PendingAction? = null,
     val via: String? = null,
-    val sources: List<WebSource> = emptyList(),
+        val sources: List<WebSource> = emptyList(),
     /** نص رد المزود الذي يرد عليه المستخدم هذا السؤال، للحفاظ على سياق المحادثة ونفس المزود. */
-    val replyTo: String? = null
+    val replyTo: String? = null,
+    /**
+     * خلاصة النظام (تقرير الوكيل المرحلي) منفصلة عن نص رد المزود: تُحفظ في حقلها الخاص
+     * فلا تختلط برد المزود ولا تُرسل إليه في السياق.
+     */
+    val systemNote: String = ""
 )
 
 data class Contact(val name: String, val number: String, val normalized: String? = null)
