@@ -31,6 +31,12 @@ internal object MergeIntent {
 
     private fun clean(request: String): String = norm(request).replace(PR_NAME, " ")
 
+    /** المستخدم نهى عن الدمج صراحةً (نفي بلا أمر): لا تُعرض بطاقة الدمج ولا يُطلب منه. */
+    fun forbidden(request: String): Boolean {
+        val t = clean(request)
+        return t.isNotBlank() && NEGATED.containsMatchIn(t)
+    }
+
     /** أمر دمج صريح (فعل أمر أو «ثم الدمج» أو merge) بلا نفي. */
     fun requested(request: String): Boolean {
         val t = clean(request)

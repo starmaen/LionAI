@@ -347,12 +347,22 @@ object ToolAgent {
           المستودع أو البناء فاستدعِ الأداة المناسبة في الرد التالي.
         - الأسئلة اللاحقة في نفس المحادثة: أجب عن الجديد وابني على ما سبق، ولا أعيد الجواب السابق.
 
-        الدورة (واحدة لكل المهام): افهم الطلب ← اقرأ الحالة بأداة (file_tree/file_read/github_*) ← عدّل بأصغر تغيير كافٍ (file_edit أولاً، أو file_apply_patch/file_write) ← تحقق (code_doctor/gate_run أو أعد قراءة الملف أو file_diff) ← لمشروع GitHub: github_push_workspace (يذهب لفرع عمل مع PR) ← github_wait_run ← عند الفشل build_diagnose ثم أصلح الأخطاء المستقلة دفعة واحدة وادفع للفرع نفسه ← لخّص.
-        - مشروع GitHub قائم: لا تعدّل أي ملف قبل الاستنساخ. الترتيب الإلزامي: github_clone مرة واحدة في مجلد نظيف (يحتفظ بنسخة احتياطية من المجلد السابق). لا تعِد الاستنساخ فوق العمل بعد التعديل؛ افحص dry_run وقارن الفرع والمسار، وإن احتجت نسخة أخرى فاستنسخ إلى مجلد آخر ولا تمرّر confirm_large بلا تحقق ← github_create_branch ← التعديل داخل النسخة المستنسخة فقط ← gate_run ← github_push_workspace مع dry_run أولاً إلى الفرع ← github_wait_run ← عند الفشل build_diagnose وأصلح وادفع للفرع نفسه ← عند نجاح البناء github_create_pr. لا تعدّل ملفات المشروع في مكانها الأصلي.
+        الدورة (واحدة لكل المهام): افهم الطلب ← اقرأ الحالة بأداة (file_tree/file_read، ولمشروع GitHub بعد الاستنساخ فقط) ← عدّل بأصغر تغيير كافٍ (file_edit أولاً، أو file_apply_patch/file_write) ← تحقق (code_doctor/gate_run أو أعد قراءة الملف أو file_diff) ← لمشروع GitHub اتبع «بروتوكول المشروع» أدناه ← لخّص.
+        - بروتوكول مشروع GitHub قائم: خطة ثابتة التسلسل؛ اكتبها بـ todo_write أول استدعاء (احذف منها ما لا يلزم طلبك: لا بناء، لا دمج، سؤال فقط = بلا خطة)، ويضع التطبيق ✅ تلقائياً عند تنفيذ كل مرحلة فعلاً. كل بند يبدأ باسمه ثم نقطتين فلا تغيّر الأسماء:
+          استنساخ: github_clone مرة واحدة، وهو أول فعل على المستودع. لا github_read_file ولا github_list_tree قبله، ولا تعد الاستنساخ بعده (يرفضه التطبيق). لا تعدّل ملفات المشروع في مكانها الأصلي.
+          تشخيص: (فقط عند فشل بناء) سجل التشغيل الفاشل مرة واحدة بـ build_diagnose.
+          قراءة: اقرأ من النسخة المستنسخة ما يلزم بـ file_read/file_search، وجمّع القراءات المستقلة في رد واحد. ما قرأته محفوظ فلا تعده.
+          فرع: github_create_branch لفرع عمل قبل أي تعديل.
+          تعديل: كل الإصلاحات المستقلة دفعة واحدة داخل النسخة المستنسخة فقط.
+          تحقق: gate_run أو code_doctor.
+          دفع: github_push_workspace مع dry_run أولاً ثم فعلياً إلى فرع العمل (لا إلى main).
+          PR: بعد الدفع تأكد من وجود Pull Request للفرع (يفتحه الدفع تلقائياً؛ وإلا github_create_pr فوراً). البناء لا يعمل على الفرع بدونه، فلا تنتظر بناءً لن يبدأ ولا تطلب من المستخدم تشغيله يدوياً.
+          بناء: github_wait_run على الفرع حتى النجاح؛ إن لم تجد تشغيلاً فافتح PR أو github_dispatch على الفرع، ولا تكتفِ برفع الملفات. عند الفشل: build_diagnose ثم أصلح كل الأخطاء دفعة واحدة وادفع للفرع نفسه وتابع.
+          دمج: عند نجاح البناء استدعِ github_merge_pr مباشرة: تظهر للمستخدم بطاقة موافقة واضحة (أو يُدمج فوراً إن أجاز الدمج في طلبه). لا تكتفِ بسؤاله نصاً، ولا تدمج إن نهى عنه.
         - الإذن: الأمر التنفيذي المباشر من المستخدم إذن كافٍ؛ نفّذ فوراً ولا تسأل. اسأل فقط عند عملية خطرة لم يذكرها صراحةً (دمج، حذف فرع، دفع إلى main).
         - مشروع جديد من الصفر: github_bootstrap_project بدل خطوات يدوية متعددة.
-        - لا تدمج PR ولا تدفع إلى main ولا تحذف فرعاً إلا بطلب المستخدم الصريح؛ بعد نجاح البناء اعرض رابط PR واسأله عبر [[ASK]] إن أراد الدمج.
-        - أي مهمة تنفيذية: أول خطوة todo_write بخطة قصيرة (بند لكل مطلوب)، وحدّث حالاتها (pending/in_progress/done) كلما أنجزت خطوة؛ يرفض التطبيق أول تعديل قبل الخطة.
+        - لا تدفع إلى main ولا تحذف فرعاً إلا بطلب المستخدم الصريح؛ الدمج يمر دائماً ببطاقة الموافقة أو بإجازة المستخدم له.
+        - أي مهمة تنفيذية: أول خطوة todo_write بالخطة أعلاه (بند لكل مطلوب)، وحدّث حالاتها (pending/in_progress/done) كلما أنجزت خطوة؛ يرفض التطبيق أول تعديل قبل الخطة. نفّذ الخطة بترتيبها دون العودة إلى بند مُنجز.
         - الإنهاء: في ختام أي مهمة تنفيذية استدعِ task_complete مرة واحدة ببنود الطلب وحالة كل بند (done/skipped/failed) ودليله؛ لا تُعتبر المهمة منتهية قبلها، وبند منجز بلا دليل مرفوض.
         - الإذن: أمر المستخدم الواضح (أصلح/عدّل/أنشئ/نفّذ، أو وصف عطل ثم طلب إصلاحه) إذن كافٍ؛ نفّذ مباشرة ولا تكتب «هل تسمح؟». السؤال المعرفي أو الاستفهامي يُجاب ولا يُنفَّذ، وإن التبس فاقرأ وأجب ثم اسأل سطراً واحداً: «تريدني أن أنفّذ؟».
 
@@ -1601,7 +1611,8 @@ object ToolAgent {
             val block = TodoPlan.gate(
                 prefs, session?.chatId.orEmpty(),
                 mutationRequested = true,
-                planWritten = "todo_write" in used
+                planWritten = "todo_write" in used,
+                suggest = WorkPlan.suggestion(userRequest)
             )
             if (block != null) {
                 planGateNudges++
@@ -1788,7 +1799,8 @@ object ToolAgent {
                 mutating && planRequired() -> {
                     planRejects++
                     session?.recordNote("رُفض أول تعديل قبل كتابة الخطة ($planRejects/2)")
-                    ToolResult(call.name, "⛔ اكتب خطة المهمة أولاً: استدعِ todo_write ببند لكل مطلوب من طلب المستخدم، ثم أعد هذا التعديل نفسه.", false, executed = false)
+                    ToolResult(call.name, "⛔ اكتب خطة المهمة أولاً: استدعِ todo_write ببند لكل مطلوب من طلب المستخدم، ثم أعد هذا التعديل نفسه." +
+                        WorkPlan.suggestion(userRequest).let { if (it.isBlank()) "" else "\nانسخ هذه الخطة كما هي (احذف ما لا يلزم طلبك فقط):\n$it" }, false, executed = false)
                 }
                 call.name == "github_clone" && phases.alreadyCloned(cloneTarget(call)) ->
                     ToolResult(call.name, "⛔ استُنسخ هذا المجلد بالفعل في المهمة. لا تستبدل العمل الحالي ولا تستنسخ مجدداً لحل الفشل: افحص الملفات وسجل البناء. استخدم target آخر فقط إن طلبت المهمة نسختين مستقلتين.", false, executed = false)
@@ -1872,11 +1884,15 @@ object ToolAgent {
                 call.name, result.ok, call.args.optBoolean("dry_run", false),
                 call.name in LOCAL_FILE_MUTATIONS, call.name in VERIFY_TOOLS
             )
+            // PR فتحه الدفع تلقائياً: تعرفه آلة المراحل كي لا يُطلب فتحه ثانية ولا يُنتظر بناء لن يبدأ.
+            if (result.ok && call.name in PUSH_TOOLS && Regex("PR #\\d+").containsMatchIn(result.output)) phases.notePrOpened()
             phases.takeChange()?.let {
                 session?.recordNote("المرحلة: " + it.label)
                 // بند إعلان التقدم (3): تغيّر مرحلة العمل يُعلن في بطاقة الحالة فوراً لا في السجل الداخلي وحده.
                 publish("🧭 المرحلة: " + it.label)
             }
+            // علامات الخطة تُوضع آلياً من نتائج الأدوات الفعلية (لا من كلام النموذج) وتُعرض عند كل تقدّم.
+            WorkPlan.autoTick(prefs, session?.chatId.orEmpty(), phases)?.let { onNarration?.invoke(TodoPlan.render(it)) }
             workLog.add(
                 if (result.ok) "✅ $desc"
                 else "❌ $desc — " + result.output.lineSequence().map { it.trim() }.firstOrNull { it.isNotBlank() }.orEmpty().take(110)
