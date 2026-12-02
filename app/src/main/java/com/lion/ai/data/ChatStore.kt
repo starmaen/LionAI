@@ -22,6 +22,7 @@ object ChatStore {
             message.anghamiUrl?.let { item.put("angh", it) }
             message.browserUrl?.let { item.put("browser", it) }
             message.via?.let { item.put("via", it) }
+            if (message.systemNote.isNotBlank()) item.put("sys", message.systemNote)
             if (message.sources.isNotEmpty()) {
                 val sources = JSONArray()
                 message.sources.forEach { source ->
@@ -70,6 +71,7 @@ object ChatStore {
                     anghamiUrl = item.optString("angh", "").takeIf { it.isNotBlank() },
                     browserUrl = item.optString("browser", "").takeIf { it.isNotBlank() },
                     via = item.optString("via", "").takeIf { it.isNotBlank() },
+                    systemNote = item.optString("sys", ""),
                     sources = sources
                 )
             }

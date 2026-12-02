@@ -5,10 +5,15 @@ package com.lion.ai.agent
  * يُعاد التشغيل من النقطة نفسها (الخطة والإيصالات محفوظة). منطق نقي بلا Android فيُختبر بوحدة اختبار.
  * لا تتابع عند: سؤال معلّق، إيقاف/مقاطعة من المستخدم، انقطاع شبكة، غياب الإذن، سقف مضبوط يدوياً،
  * أو تعطّل بلا تقدّم (فشلت كل أدوات الدورة — المتابعة لن تصلح شيئاً).
- * سقف الدورات المتتالية 12: المهمة الطويلة تكمل نفسها بلا تدخل المستخدم في كل دقيقة.
+ *
+ * تغيّران لحل توقف المزود وانتظار «تابع» من المستخدم:
+ * 1) السقف 12 ← 60 دورة متتالية: المهمة الطويلة تكمل نفسها بلا تدخل المستخدم، والمهلة الزمنية القصوى
+ *    للحلقة نفسها (3 ساعات) تبقى هي الحارس الفعلي بلا سقف مصطنع يسبقها.
+ * 2) فشل المزود نفسه (stalled: حصة/معدل/بروتوكول) يُتابع تلقائياً حتى لو لم تُنفَّذ أداة في هذه الجولة —
+ *    كان هذا المسار يوقف المهمة بصمت لأن شرط «أدوات مستعملة» يفشل وهو المزود هو من تعطّل لا العمل.
  */
 internal object AutoResume {
-    const val MAX_CONSECUTIVE = 12
+    const val MAX_CONSECUTIVE = 60
 
     private val NO_AUTO = Regex(
         "بسبب الشبكة|انقطاع الشبكة|انقطاع الاتصال|أستمع لملاحظتك|لا يوجد إذن|الكتابة معطّلة|سقف الخطوات المحدد|3 ساعات|دون نجاح أي أداة جديدة"
@@ -22,7 +27,9 @@ internal object AutoResume {
         usedTools: Boolean,
         stopRequested: Boolean,
         replyText: String,
-        doneSoFar: Int
-    ): Boolean = agentRan && !standalone && !complete && !asked && usedTools && !stopRequested &&
+        doneSoFar: Int,
+        /** فشل المزود نفسه (ليس فشل العمل): يُتابع تلقائياً رغم غياب أدوات منفَّذة في هذه الجولة. */
+        stalled: Boolean = false
+    ): Boolean = agentRan && !standalone && !complete && !asked && (usedTools || stalled) && !stopRequested &&
         doneSoFar < MAX_CONSECUTIVE && !NO_AUTO.containsMatchIn(replyText)
 }
