@@ -41,6 +41,9 @@ object OpenCodeLocal {
             FileTools.root(context)
         )
         server = process
+        // خادم جديد = جلسات جديدة: كل خرائط الجلسات القديمة أصبحت ميتة (كذلك عند موت العملية من النظام)،
+        // والاحتفاظ بها كان يجعل كل رسالة تالية تفشل بخطأ HTTP غامض فيقطع المزود وهو يعمل.
+        sessions.clear()
         thread(name = "opencode-local-log", isDaemon = true) {
             runCatching {
                 process.inputStream.bufferedReader().useLines { lines ->
@@ -70,7 +73,7 @@ object OpenCodeLocal {
 
     /** يربط مزوداً بمفتاح API عبر خادم OpenCode المحلي (PUT /auth/{id}) ثم يزامن النماذج مع المنتقي. */
     fun setAuth(provider: String, key: String): String {
-        val id = provider.trim().lowercase().filter { it.isLetterOrDigit() || it in "-_." }
+        val id = provider.trim().lowercase().filter { it.isLetterOrDigit() || it in "-_" }
         require(id.isNotBlank()) { "معرّف المزود غير صالح" }
         require(key.isNotBlank()) { "المفتاح فارغ" }
         start()
@@ -156,12 +159,6 @@ object OpenCodeLocal {
         start()
         val (providerId, modelId) = splitModel(model)
         val key = chatId.ifBlank { "default" }
-        var sessionId = sessions[key]
-        if (sessionId == null) {
-            val created = request("/session", "POST", JSONObject().put("title", "Lion AI — $key")).second
-            sessionId = created.optString("id").ifBlank { throw IllegalStateException("لم ينشئ OpenCode جلسة") }
-            sessions[key] = sessionId
-        }
         val parts = JSONArray()
         val includeHistory = history.takeLast(6).joinToString("\n") { "${it.role}: ${it.content}" }
         parts.put(JSONObject().put("type", "text").put("text", if (includeHistory.isBlank()) message else "$includeHistory\nuser: $message"))
@@ -172,7 +169,7 @@ object OpenCodeLocal {
             .put("model", JSONObject().put("providerID", providerId).put("modelID", modelId))
             .put("system", systemPrompt)
             .put("parts", parts)
-        val response = request("/session/$sessionId/message", "POST", body).second
+        val response = postMessage(key, body)
         val texts = mutableListOf<String>()
         val tools = mutableListOf<String>()
         val responseParts = response.optJSONArray("parts")
@@ -191,6 +188,31 @@ object OpenCodeLocal {
         response.optJSONObject("info")?.optJSONObject("error")?.let { return describeProviderError(it, model) }
         if (tools.isNotEmpty()) return "نفّذ OpenCode أدواته:\n" + tools.joinToString("\n")
         return "⚠️ لم يُرجع OpenCode نصًا. قد ينتظر إذنًا أو يكون النموذج غير متصل؛ افتح Terminal وراجع opencode auth login والسجل."
+    }
+
+    /** ينشئ جلسة جديدة ويحفظها في الخريطة. */
+    private fun newSession(key: String): String {
+        val created = request("/session", "POST", JSONObject().put("title", "Lion AI — $key")).second
+        val id = created.optString("id").ifBlank { throw IllegalStateException("لم ينشئ OpenCode جلسة") }
+        sessions[key] = id
+        return id
+    }
+
+    /**
+     * إرسال الرسالة للجلسة مع شفاء تلقائي من الجلسة الميتة: خادم أعيد تشغيله أو ماتت عمليته
+     * يجعل الجلسة المحفوظة غير موجودة (HTTP 404) — كان هذا يقطع المزود وهو يعمل بخطأ غامض
+n     * «OpenCode HTTP 404» لا يعرف المستخدم سببه. الآن تُحذف الجلسة الميتة وتُنشأ بديلة وتُعاد المحاولة مرة واحدة.
+     */
+    private fun postMessage(key: String, body: JSONObject): JSONObject {
+        var sessionId = sessions[key] ?: newSession(key)
+        return try {
+            request("/session/$sessionId/message", "POST", body).second
+        } catch (e: IllegalStateException) {
+            if (!e.message.orEmpty().contains("OpenCode HTTP 404")) throw e
+            sessions.remove(key)
+            sessionId = newSession(key)
+            request("/session/$sessionId/message", "POST", body).second
+        }
     }
 
     internal fun describeProviderError(error: JSONObject, model: String): String {

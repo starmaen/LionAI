@@ -25,8 +25,8 @@ class AutoResumeTest {
         assertFalse(go(tools = false))
     }
 
-    @Test fun stopsAfterThreeConsecutiveResumes() {
-        assertTrue(go(done = 2))
+    @Test fun stopsAfterTwelveConsecutiveResumes() {
+        assertTrue(go(done = AutoResume.MAX_CONSECUTIVE - 1))
         assertFalse(go(done = AutoResume.MAX_CONSECUTIVE))
     }
 
@@ -35,5 +35,6 @@ class AutoResumeTest {
         assertFalse(go(reply = "⛔ الكتابة معطّلة من الإعدادات"))
         assertFalse(go(reply = "وصلت المهمة إلى سقف الخطوات المحدد في الإعدادات"))
         assertFalse(go(reply = "توقفت عند نقطة آمنة. أستمع لملاحظتك الآن"))
+        assertFalse(go(reply = "توقفت المهمة لأن الدورة الأخيرة استنفدت خطواتها دون نجاح أي أداة جديدة"))
     }
 }
