@@ -28,15 +28,41 @@ fetch_deb() {
     fi
 }
 
-fetch_deb proot \
-    "pool/main/p/proot/proot_5.1.107.104_aarch64.deb" \
-    "deecd14c8f2e05f2235d9edddc211ba288033091e10dbc06c0619a5af6f064db"
-fetch_deb libtalloc \
-    "pool/main/libt/libtalloc/libtalloc_2.5.0_aarch64.deb" \
-    "556591f43bb773ad8777e1a29522640866a55f95dab71914418b94a8c58ad5a7"
-fetch_deb libandroid-shmem \
-    "pool/main/liba/libandroid-shmem/libandroid-shmem_0.7_aarch64.deb" \
-    "0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6"
+# الإصدار والـ SHA256 يُقرآن من فهرس Termux الرسمي (Packages) بدل تثبيتهما يدوياً:
+# Termux يحذف الإصدارات القديمة عند كل تحديث فكان الرابط المثبّت يعطي 404 ويكسر البناء.
+# التحقق باقٍ: كل ملف يُفحص بـ SHA256 المذكور في الفهرس قبل فك الضغط.
+INDEX="$TMP/Packages"
+echo "📋 تنزيل فهرس الحزم"
+curl -fsSL --retry 3 -o "$INDEX" "$BASE/dists/stable/main/binary-aarch64/Packages"
+
+resolve_pkg() {
+    awk -v pkg="$1" 'BEGIN { RS = ""; FS = "\n" }
+    {
+        name = ""; fn = ""; sha = ""
+        for (i = 1; i <= NF; i++) {
+            if ($i ~ /^Package: /)  name = substr($i, 10)
+            else if ($i ~ /^Filename: /) fn = substr($i, 11)
+            else if ($i ~ /^SHA256: /)   sha = substr($i, 9)
+        }
+        if (name == pkg) { print fn " " sha; exit }
+    }' "$INDEX"
+}
+
+fetch_pkg() {
+    local pkg="$1" info fn sha
+    info="$(resolve_pkg "$pkg")"
+    read -r fn sha <<<"$info"
+    if [[ -z "${fn:-}" || -z "${sha:-}" ]]; then
+        echo "❌ الحزمة $pkg غير موجودة في فهرس Termux" >&2
+        exit 1
+    fi
+    echo "📦 $pkg -> $fn"
+    fetch_deb "$pkg" "$fn" "$sha"
+}
+
+fetch_pkg proot
+fetch_pkg libtalloc
+fetch_pkg libandroid-shmem
 
 PREFIX="data/data/com.termux/files/usr"
 PROOT_BIN="$TMP/proot/$PREFIX/bin/proot"
