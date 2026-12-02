@@ -96,12 +96,13 @@ internal object WorkPlan {
         // لا تعليم إلا عند تقدّم فعلي في بند من الخطة الثابتة؛ خطط المزود الحرّة تبقى بيده.
         if (!newlyDone) return null
         val firstOpen = out.indexOfFirst { it.status != "done" }
-        out = out.mapIndexed { i, it ->
+        // ملاحظة detekt: ExplicitItLambdaParameter يمنع تسمية معامل lambda بـ it، لذا الاسم item.
+        out = out.mapIndexed { i, item ->
             when {
-                it.status == "done" -> it
-                i == firstOpen -> it.copy(status = "in_progress")
-                it.status == "in_progress" -> it.copy(status = "pending")
-                else -> it
+                item.status == "done" -> item
+                i == firstOpen -> item.copy(status = "in_progress")
+                item.status == "in_progress" -> item.copy(status = "pending")
+                else -> item
             }
         }
         return out
