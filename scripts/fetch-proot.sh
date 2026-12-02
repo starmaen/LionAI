@@ -8,10 +8,39 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$DEST"
 
+INDEX_URL="$BASE/dists/stable/main/binary-aarch64/Packages"
+INDEX="$TMP/Packages"
+
+# Termux يحذف الإصدارات القديمة من pool عند صدور إصدار جديد (HTTP 404 → curl exit 22).
+# نجرّب الرابط المثبّت أولاً، وإن فشل نقرأ الإصدار الحالي وبصمته من فهرس المستودع.
+lookup_current() {
+    local pkg="$1"
+    if [[ ! -s "$INDEX" ]]; then
+        curl -fsSL --retry 3 -o "$INDEX" "$INDEX_URL"
+    fi
+    awk -v pkg="$pkg" 'BEGIN{RS="";FS="\n"}
+        { name=""; file=""; sha="";
+          for (i=1;i<=NF;i++) {
+            if ($i ~ /^Package: /) name=substr($i,10);
+            if ($i ~ /^Filename: /) file=substr($i,11);
+            if ($i ~ /^SHA256: /) sha=substr($i,9);
+          }
+          if (name==pkg) { print file " " sha; exit }
+        }' "$INDEX"
+}
+
 fetch_deb() {
     local name="$1" url="$2" sha="$3"
     echo "⬇️  $name"
-    curl -fsSL --retry 3 -o "$TMP/$name.deb" "$BASE/$url"
+    if ! curl -fsSL --retry 3 -o "$TMP/$name.deb" "$BASE/$url"; then
+        echo "⚠️  الإصدار المثبّت من $name غير متاح — أقرأ الإصدار الحالي من فهرس Termux"
+        local found
+        found="$(lookup_current "$name")"
+        [[ -n "$found" ]] || { echo "❌ $name غير موجود في الفهرس" >&2; exit 1; }
+        url="${found% *}"; sha="${found#* }"
+        echo "↪️  $url"
+        curl -fsSL --retry 3 -o "$TMP/$name.deb" "$BASE/$url"
+    fi
     echo "$sha  $TMP/$name.deb" | sha256sum -c -
     mkdir -p "$TMP/$name"
     cd "$TMP/$name"
