@@ -474,10 +474,36 @@ private fun AssistantTextWithReport(text: String, color: Color) {
     if (heading == null) {
         MdText(text, color)
         return
+        }
+    val before = text.substring(0, heading.range.first).trimEnd().removeSuffix("---").trimEnd()
+    if (before.isNotEmpty()) {
+        MdText(before, color)
+        Spacer(Modifier.height(18.dp))
+        SystemReportSeparator()
+        Spacer(Modifier.height(12.dp))
     }
-    val before = text.substring(0, heading.range.first).trim()
-    if (before.isNotEmpty()) MdText(before, color)
     StatusReportCard(text.substring(heading.range.first).trim(), color)
+}
+
+@Composable
+private fun SystemReportSeparator() {
+    Column(
+        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        horizontalAlignment = Alignment.End
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(Color(0xFF3A4046))
+        )
+        Text(
+            text = "📋 تقرير النظام — منفصل عن رد الوكيل",
+            color = Color(0xFF8A9199),
+            fontSize = 11.sp,
+            modifier = Modifier.padding(top = 6.dp)
+        )
+    }
 }
 
 @Composable

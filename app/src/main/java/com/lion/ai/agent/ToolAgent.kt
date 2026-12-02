@@ -730,7 +730,7 @@ object ToolAgent {
                 neutral -> "غير مكتملة، وتُستأنف من النقطة نفسها"
                 else -> "غير مكتملة: $why"
             }
-            val sb = StringBuilder("\n\n**ملخص العمل**\n")
+                        val sb = StringBuilder("\n\n---\n\n**ملخص العمل**\n")
             sb.append("- طلبك: ").append(userRequest.replace('\n', ' ').take(90)).append('\n')
             sb.append("- الحالة: ").append(if (complete) "✅ " else "❌ ").append(status).append('\n')
             if (complete) {
