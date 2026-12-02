@@ -776,7 +776,7 @@ object AiTools {
                 .append("حلقة التطوير: clone أو اقرأ الملفات، عدّل، راجع file_diff، ارفع عبر github_push_workspace ")
                 .append("(استخدم dry_run أولاً عند الشك)، ثم github_wait_run لقراءة فشل CI، ثم أصلح وأعد الرفع. ")
                 .append("الدفع إلى الفرع الافتراضي ممنوع ميكانيكياً: أي كتابة تذهب تلقائياً إلى فرع عمل ويُفتح PR. ")
-                .append("بعد الدفع: github_wait_run ← عند النجاح أبلغ المستخدم برابط PR (github_merge_pr بطلبه الصريح فقط؛ يرفضه التطبيق قبل نجاح البناء) ← عند الفشل build_diagnose وأصلح وادفع إلى الفرع نفسه.\n")
+                .append("بعد الدفع: تأكد من وجود PR للفرع (البناء لا يعمل بدونه) ← github_wait_run ← عند النجاح github_merge_pr مباشرة لتظهر بطاقة موافقة للمستخدم (يرفضه التطبيق قبل نجاح البناء) ← عند الفشل build_diagnose وأصلح وادفع إلى الفرع نفسه.\n")
         }
         if (ToolGroup.COMMS in groups) {
             builder.append("الاتصالات: WhatsApp Business Cloud API لإرسال القوالب/الرسائل الرسمية، ")

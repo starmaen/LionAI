@@ -63,11 +63,12 @@ internal object TodoPlan {
      *
      * @return نص التوجيه إن لزم المنع، أو null إن كان التنفيذ مسموحاً.
      */
-    fun gate(prefs: SharedPreferences, chatId: String, mutationRequested: Boolean, planWritten: Boolean): String? {
+    fun gate(prefs: SharedPreferences, chatId: String, mutationRequested: Boolean, planWritten: Boolean, suggest: String = ""): String? {
         if (!mutationRequested || planWritten || chatId.isBlank()) return null
         if (load(prefs, chatId).isNotEmpty()) return null
         return "⛔ لا تعديل قبل خطة مكتوبة. استدعِ todo_write أولاً بخطوات المهمة " +
             "(بند لكل مطلوب، وحالة أول بند in_progress)، ثم أعد المحاولة. " +
-            "الخطة شرط مسبق لأول أداة تعديل في المهمة، لا اختيار."
+            "الخطة شرط مسبق لأول أداة تعديل في المهمة، لا اختيار." +
+            (if (suggest.isBlank()) "" else "\nانسخ هذه الخطة كما هي (احذف ما لا يلزم طلبك فقط):\n$suggest")
     }
 }

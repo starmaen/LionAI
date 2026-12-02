@@ -37,6 +37,9 @@ internal class PhaseTracker {
     private var buildBroken = false
     private val cloneTargets = mutableSetOf<String>()
 
+    /** PR فُتح تلقائياً أثناء الدفع (BranchFlow.afterWrite): يمنع طلب create_pr ثانية ويُبقي الخطوة التالية صحيحة. */
+    fun notePrOpened() { prOpened = true }
+
     fun rememberClone(target: String) { if (target.isNotBlank()) cloneTargets.add(target) }
     fun alreadyCloned(target: String): Boolean = target.isNotBlank() && target in cloneTargets
 
@@ -95,11 +98,17 @@ internal class PhaseTracker {
     fun directive(): String = when (phase) {
         Phase.EDITING -> "المرحلة: تعديل. التالي: تحقّق (code_doctor أو gate_run) قبل الدفع."
         Phase.VERIFIED -> "المرحلة: تحقق ناجح. التالي: github_push_workspace (dry_run أولاً) إلى فرع العمل."
-        Phase.PUSHED -> if (ciMissing) "لم تُعثر عملية بناء: أنشئ PR أو شغّل workflow_dispatch ثم انتظر نتيجتها؛ غياب التشغيل ليس دليلاً على غياب CI."
-            else "المرحلة: دفع. التالي: github_wait_run لمتابعة البناء، ولا تعلن الاكتمال قبل نتيجته."
+        Phase.PUSHED -> when {
+            !prOpened -> "المرحلة: دفع. التالي: افتح PR للفرع الآن (github_create_pr)؛ البناء لا يعمل على الفرع بدونه، ثم github_wait_run. لا تطلب من المستخدم تشغيل البناء يدوياً."
+            ciMissing -> "لم تُعثر عملية بناء: شغّل github_dispatch على الفرع ثم انتظر نتيجتها؛ غياب التشغيل ليس دليلاً على غياب CI."
+            else -> "المرحلة: دفع. التالي: github_wait_run لمتابعة البناء على الفرع، ولا تعلن الاكتمال قبل نتيجته."
+        }
         Phase.BUILD_FAILED -> "المرحلة: إصلاح البناء. التالي: build_diagnose على السجل، صحّح الأخطاء دفعة واحدة، ادفع للفرع نفسه، ثم github_wait_run."
-        Phase.BUILD_OK -> if (prOpened) "المرحلة: بناء ناجح. التالي: github_merge_pr إن كان الدمج مطلوباً، وإلا لخّص النتيجة."
-            else "المرحلة: بناء ناجح. التالي: github_create_pr ثم الدمج إن كان مطلوباً، وإلا لخّص النتيجة."
+        Phase.BUILD_OK -> {
+            val pre = if (prOpened) "" else "github_create_pr أولاً، ثم "
+            "المرحلة: بناء ناجح. التالي: " + pre + "github_merge_pr مباشرة: تظهر للمستخدم بطاقة موافقة واضحة " +
+                "(أو يُدمج فوراً إن أجاز الدمج). لا تكتفِ بسؤاله نصاً، وتجاوزه إن نهى المستخدم عن الدمج."
+        }
         else -> ""
     }
 
@@ -116,11 +125,14 @@ internal class PhaseTracker {
         val pushed = used.any { it.removePrefix("github_") in PUSH }
         val prDone = prOpened || "github_create_pr" in used
         val step = when {
-            pushed && !prDone && PR_REQUEST.containsMatchIn(request) ->
-                "لم تكتمل المهمة: طلب المستخدم فتح PR ولم تستدعِ github_create_pr بعد. استدعِه الآن من فرع العمل إلى الفرع الافتراضي، ثم تابع البناء بـ github_wait_run."
+            pushed && !prDone && (PR_REQUEST.containsMatchIn(request) || ciMissing) ->
+                "لم تكتمل المهمة: لا يوجد PR للفرع، والبناء لا يعمل على الفرع بدونه. استدعِ github_create_pr الآن من فرع العمل إلى الفرع الافتراضي، ثم تابع البناء بـ github_wait_run."
             phase == Phase.BUILD_OK && prDone && "github_merge_pr" !in used && MergeIntent.requested(request) ->
                 "لم تكتمل المهمة: نجح البناء وطلب المستخدم الدمج صراحةً ولم تستدعِ github_merge_pr بعد. استدعِه الآن للـ PR نفسه " +
                     "(ستظهر بطاقة موافقة)، ثم أكمل ما بقي من خطواته (مثل حذف الفرع) وأعطِ الملخص النهائي."
+            phase == Phase.BUILD_OK && prDone && "github_merge_pr" !in used && !MergeIntent.forbidden(request) ->
+                "نجح البناء على فرع العمل. استدعِ github_merge_pr للـ PR الآن لتظهر للمستخدم بطاقة موافقة على الدمج " +
+                    "(لا يُدمج شيء دون موافقته)، بدل الاكتفاء بسؤاله نصاً، ثم أعطِ الملخص مع رابط PR."
             else -> null
         }
         if (step != null) stepNudges++
