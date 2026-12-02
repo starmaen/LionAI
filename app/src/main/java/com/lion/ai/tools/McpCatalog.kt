@@ -160,7 +160,31 @@ object McpCatalog {
             "sequential-thinking", "Sequential Thinking — تخطيط خطوة بخطوة", remote = false,
             target = "npx -y @modelcontextprotocol/server-sequential-thinking",
             needsToken = false,
-            description = "أداة تفكير منظم متسلسل للمهام المعقدة: يفكّك المشكلة ويسمح بمراجعة الفرضيات."
+                        description = "أداة تفكير منظم متسلسل للمهام المعقدة: يفكّك المشكلة ويسمح بمراجعة الفرضيات."
+        ),
+        McpCatalogEntry(
+            "fetch", "Fetch — جلب صفحات الويب", remote = false,
+            target = "uvx mcp-server-fetch",
+            needsToken = false,
+            description = "جلب أي رابط وتحويل محتواه إلى Markdown نظيف (خادم مرجعي رسمي من MCP يعمل بـ uvx/Python)."
+        ),
+        McpCatalogEntry(
+            "git", "Git — قراءة المستودعات", remote = false,
+            target = "uvx mcp-server-git --repository \$HOME/LionAI",
+            needsToken = false,
+            description = "قراءة مستودع Git والبحث في تاريخه وعرض الفروق والملفات (خادم مرجعي رسمي من MCP يعمل بـ uvx/Python)."
+        ),
+        McpCatalogEntry(
+            "time", "Time — الوقت والمناطق الزمنية", remote = false,
+            target = "uvx mcp-server-time",
+            needsToken = false,
+            description = "الوقت الحالي وتحويل التواريخ بين المناطق الزمنية (خادم مرجعي رسمي من MCP يعمل بـ uvx/Python)."
+        ),
+        McpCatalogEntry(
+            "brave", "Brave Search — بحث الويب", remote = false,
+            target = "BRAVE_API_KEY=<ضع-مفتاحك-هنا> npx -y @brave/brave-search-mcp-server --transport stdio",
+            needsToken = false,
+            description = "بحث Brave الرسمي: ويب وأخبار وصور. لا يوفّر رابطاً بعيداً عاماً، فيعمل محلياً عبر npx ويحتاج مفتاح BRAVE_API_KEY مجانياً من brave.com/search/api — استبدل <ضع-مفتاحك-هنا> بمفتاحك قبل التشغيل."
         )
     )
 

@@ -124,10 +124,23 @@ class McpCatalogTest {
         }
     }
 
-    @Test
-    fun braveHasNoUnofficialRemoteEntry() {
+        @Test
+    fun braveIsLocalOnlyBecauseItHasNoPublicRemoteEndpoint() {
         // خادم Brave الرسمي محلي (stdio + BRAVE_API_KEY) ولا رابط بعيد رسمي له.
-        assertTrue(McpCatalog.byId("brave") == null)
+        val brave = McpCatalog.byId("brave")
+        assertTrue("brave موجود كخادم محلي", brave != null)
+        assertFalse("brave ليس خادماً بعيداً", brave!!.remote)
+        assertTrue("brave يحتاج متغيّر BRAVE_API_KEY", "BRAVE_API_KEY" in brave.target)
+    }
+
+    @Test
+    fun officialReferenceFetchGitTimeArePresentAsLocalCommands() {
+        for (id in listOf("fetch", "git", "time")) {
+            val entry = McpCatalog.byId(id)
+            assertTrue("الخادم $id موجود في الدليل", entry != null)
+            assertFalse("الخادم $id محلي لا بعيد", entry!!.remote)
+            assertTrue("أمر $id يجب أن يبدأ بـ uvx mcp-server-$id", entry.target.startsWith("uvx mcp-server-$id"))
+        }
     }
 
     @Test
