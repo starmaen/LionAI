@@ -11,8 +11,13 @@ import com.lion.ai.data.SecurePrefs
  * 3) يربط McpGrounding بإعدادات الخوادم ليُدخل نتائجها تلقائياً ضمن مصادر كل رد.
  */
 object McpBootstrap {
-    private const val FLAG = "mcp_defaults_seeded_v1"
-    private val DEFAULT_IDS = listOf("context7", "deepwiki", "gitmcp")
+    // v2: أُضيفت خوادم التوثيق البعيدة الجديدة (بلا توكن) ليكتمل ربط المزوّد بها من أول تشغيل؛
+    // رفع رقم العلم يعيد البذر لمن سبق له فتح التطبيق دون إعادة إضافة ما حذفه سابقاً.
+    private const val FLAG = "mcp_defaults_seeded_v2"
+    private val DEFAULT_IDS = listOf(
+        "context7", "deepwiki", "gitmcp",
+        "mslearn", "aws", "javadocs", "cloudflare", "svelte", "tanstack"
+    )
 
     fun run(context: Context) {
         val prefs = SecurePrefs.get(context)
