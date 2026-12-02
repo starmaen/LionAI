@@ -273,9 +273,35 @@ fun Bubble(
         ) {
             Column(modifier = Modifier.padding(if (message.isUser) 12.dp else 4.dp)) {
                 val links = if (!message.isUser) extractLinks(message.text) else emptyList()
-                if (message.text.isNotBlank()) {
+                                if (message.text.isNotBlank()) {
                     MessageContent(message.text, message.isUser, context, askEnabled, onAskReply)
                 }
+
+                // خلاصة النظام تُعرض مستقلة عن رد المزود: لا تُدمج في نصه ولا تقطعه،
+                // وتبقى للقراءة فقط (لا تُنسخ مع الرد ولا تُرسل للنموذج).
+                if (!message.isUser && message.systemNote.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF161616), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                    ) {
+                        Text(
+                            "خلاصة النظام",
+                            color = Color(0xFF7A7A7A),
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            message.systemNote,
+                            color = Color(0xFFB0B0B0),
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+
 
                 if (message.replyTo?.isNotBlank() == true) {
                     Spacer(Modifier.height(4.dp))
