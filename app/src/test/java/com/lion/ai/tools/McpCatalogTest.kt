@@ -124,7 +124,7 @@ class McpCatalogTest {
         }
     }
 
-        @Test
+    @Test
     fun braveIsLocalOnlyBecauseItHasNoPublicRemoteEndpoint() {
         // خادم Brave الرسمي محلي (stdio + BRAVE_API_KEY) ولا رابط بعيد رسمي له.
         val brave = McpCatalog.byId("brave")
