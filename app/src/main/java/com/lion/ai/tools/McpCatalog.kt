@@ -139,6 +139,30 @@ object McpCatalog {
             target = "https://openagents.com/mcp/docs",
             needsToken = false,
             description = "وثائق OpenAgents وأسعار النماذج (قراءة فقط)."
+        ),
+        McpCatalogEntry(
+            "svelte", "Svelte Docs — توثيق Svelte وSvelteKit الرسمي", remote = true,
+            target = "https://mcp.svelte.dev/mcp",
+            needsToken = false,
+            description = "خادم Svelte الرسمي: توثيق Svelte وSvelteKit، التحقق من صحة الكود، والترقية بين الإصدارات (تحقّق منه بتشغيل فعلي)."
+        ),
+        McpCatalogEntry(
+            "tanstack", "TanStack Docs — توثيق TanStack", remote = true,
+            target = "https://mcp.tanstack.com/mcp",
+            needsToken = false,
+            description = "توثيق TanStack الرسمي: React Query وRouter وTable وForm بأمثلة محدّثة من المصدر."
+        ),
+        McpCatalogEntry(
+            "stripe", "Stripe — أدوات حساب Stripe", remote = true,
+            target = "https://mcp.stripe.com",
+            needsToken = true,
+            description = "أدوات Stripe الرسمية: المنتجات والأسعار والفواتير والعملاء وتقارير الدفع. يتطلب مفتاح Stripe السري (sk_...) كتوكن."
+        ),
+        McpCatalogEntry(
+            "mapbox", "Mapbox — الخرائط والمواقع", remote = true,
+            target = "https://mcp.mapbox.com/mcp",
+            needsToken = true,
+            description = "أدوات Mapbox الرسمية: الترميز الجغرافي، البحث عن المواقع، الملاحة، ومصفوفة المسافات. يتطلب توكن Mapbox كتوكن."
         )
     )
 
