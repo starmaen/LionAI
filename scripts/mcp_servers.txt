@@ -1,0 +1,38 @@
+# قائمة خوادم MCP للفحص الحقيقي.
+# الصيغة:  المعرّف | النوع (http/stdio) | العنوان أو الأمر | [اسم متغير بيئة التوكن]
+# الخوادم التي تتطلب توكن: اضبط المتغير المذكور في بيئتك قبل التشغيل، وإلا ستُعلَّم
+# «تتطلب TOKEN غير المضبوط» بدل أن تُحتسب فاشلة بلا سبب.
+
+# ── بعيدة بلا توكن (يجب أن تعمل من أول تشغيل في التطبيق) ──
+context7|http|https://mcp.context7.com/mcp
+deepwiki|http|https://mcp.deepwiki.com/mcp
+mslearn|http|https://learn.microsoft.com/api/mcp
+aws|http|https://knowledge-mcp.global.api.aws/mcp
+javadocs|http|https://www.javadocs.dev/mcp
+gitmcp|http|https://gitmcp.io/docs
+huggingface|http|https://huggingface.co/mcp
+cloudflare|http|https://docs.mcp.cloudflare.com/mcp
+jina|http|https://mcp.jina.ai/v1
+socket|http|https://mcp.socket.dev/
+keenable|http|https://api.keenable.ai/mcp
+parallel|http|https://search.parallel.ai/mcp
+emem|http|https://emem.dev/mcp
+datagouv|http|https://mcp.data.gouv.fr/mcp
+openagents|http|https://openagents.com/mcp/docs
+svelte|http|https://mcp.svelte.dev/mcp
+tanstack|http|https://mcp.tanstack.com/mcp
+
+# ── بعيدة تتطلب توكن (اضبط متغير البيئة) ──
+github|http|https://api.githubcopilot.com/mcp|GITHUB_MCP_TOKEN
+exa|http|https://mcp.exa.ai/mcp|EXA_API_KEY
+tavily|http|https://mcp.tavily.com/mcp/|TAVILY_API_KEY
+semgrep|http|https://mcp.semgrep.dev/mcp|SEMGREP_APP_TOKEN
+e2b|http|https://mcp.e2b.dev/mcp|E2B_API_KEY
+stripe|http|https://mcp.stripe.com|STRIPE_API_KEY
+mapbox|http|https://mcp.mapbox.com/mcp|MAPBOX_TOKEN
+
+# ── محلية عبر stdio (تحتاج npx/uvx على جهازك؛ وإلا تُتخطّى بصراحة) ──
+filesystem|stdio|npx -y @modelcontextprotocol/server-filesystem /tmp/liontest
+memory|stdio|npx -y @modelcontextprotocol/server-memory
+sequential-thinking|stdio|npx -y @modelcontextprotocol/server-sequential-thinking
+time|stdio|uvx mcp-server-time
