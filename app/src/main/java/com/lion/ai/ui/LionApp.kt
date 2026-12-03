@@ -1306,6 +1306,8 @@ fun LionApp() {
         }
         var agentComplete = true
         var agentAsked = false
+        var agentReport = ""
+        var agentStalled = false
         scope.launch {
             val self = currentCoroutineContext()[Job]
             if (self != null) {
@@ -1676,6 +1678,8 @@ fun LionApp() {
                     reply = r
                     used = route
                     toolNames = agentResult?.tools.orEmpty()
+                    agentReport = agentResult?.systemReport.orEmpty()
+                    agentStalled = agentResult?.stalled == true
                     // الوكيل أجاب لكن الرد النهائي نفسه نص خطأ: يُعرض للمستخدم دون تسجيل نجاح للمزود
                     // (كان يُسجّل المزود الفاشل سليماً ويُثبَّت لكل المهام التالية).
                     if (!LlmClient.isErrorReply(r)) {
@@ -1989,7 +1993,9 @@ fun LionApp() {
                 anghamiUrl,
                 browserUrl,
                 via = via,
-                sources = if (used != null && chatMode != ChatMode.CODE) sources else emptyList()
+                sources = if (used != null && chatMode != ChatMode.CODE) sources else emptyList(),
+                // خلاصة النظام في حقلها الخاص: رد المزود يظهر كاملاً ومستقلاً، والخلاصة بطاقة منفصلة تحته.
+                systemNote = agentReport.removePrefix("**ملخص العمل**").trim()
             )
             val replaced = replaceIndex != null && replaceInChat(chatId, replaceIndex, newMessage)
             if (!replaced) appendToChat(chatId, newMessage)
@@ -2012,7 +2018,8 @@ fun LionApp() {
             if (queuedAfterRun == null && chatId == currentChat && used != null && AutoResume.shouldContinue(
                     agentRan = agentRequested, standalone = standalone, complete = agentComplete, asked = agentAsked || session.pendingQuestion != null,
                     usedTools = toolNames.isNotEmpty(), stopRequested = AgentInterrupt.isPending(chatId),
-                    replyText = reply, doneSoFar = autoResumes[chatId] ?: 0
+                    replyText = reply + "\n" + agentReport, doneSoFar = autoResumes[chatId] ?: 0,
+                    stalled = agentStalled
                 )
             ) {
                 autoResumes[chatId] = (autoResumes[chatId] ?: 0) + 1

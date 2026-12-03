@@ -295,7 +295,7 @@ fun Bubble(
                         )
                         Spacer(Modifier.height(3.dp))
                         Text(
-                            message.systemNote,
+                            com.lion.ai.core.AnswerGuard.sanitizeForDisplay(message.systemNote),
                             color = Color(0xFFB0B0B0),
                             fontSize = 11.sp
                         )

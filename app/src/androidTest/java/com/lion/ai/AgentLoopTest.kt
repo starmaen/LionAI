@@ -66,9 +66,9 @@ class AgentLoopTest {
         assertEquals(3, prompts.size)
         assertTrue(prompts[2].contains("مراجع لم أجد") && prompts[2].contains("Ghost.kt:3"))
         assertTrue(r.complete)
-        assertTrue(r.answer.contains("لا أدلة كافية") || r.answer.contains("فلا أدلة كافية"))
-        assertTrue(r.answer.contains("ارتكاز الأدلة 1"))
-        assertTrue(r.answer.contains("- الزمن:"))
+        assertTrue((r.answer + r.systemReport).contains("لا أدلة كافية") || (r.answer + r.systemReport).contains("فلا أدلة كافية"))
+        assertTrue((r.answer + r.systemReport).contains("ارتكاز الأدلة 1"))
+        assertTrue((r.answer + r.systemReport).contains("- الزمن:"))
     }
 
     /** ملاحظة المستخدم أثناء العمل لا توقفه: تُدرج في طلب الخطوة التالية، ويتابع دون «أكمل». */
@@ -86,7 +86,7 @@ class AgentLoopTest {
         assertTrue(prompts[1].contains("ركّز على الأداء") && prompts[1].contains("لا تتوقف"))
         assertFalse(AgentInterrupt.hasInjected(chat))
         assertTrue(r.complete)
-        assertTrue(r.answer.contains("ملاحظات مُدرجة 1"))
+        assertTrue((r.answer + r.systemReport).contains("ملاحظات مُدرجة 1"))
     }
 
     /** بنود الطلب المرقّمة تُحقن معياراً، وإنهاء مبكر (عملية ناجحة واحدة لأربعة بنود) يُنبَّه عليه مرة واحدة. */
@@ -103,6 +103,6 @@ class AgentLoopTest {
         assertEquals(3, prompts.size)
         assertTrue(prompts[2].contains("4 بنود") && prompts[2].contains("عملية ناجحة"))
         assertTrue(r.complete)
-        assertTrue(r.answer.contains("بوابة الاكتمال 1"))
+        assertTrue((r.answer + r.systemReport).contains("بوابة الاكتمال 1"))
     }
 }

@@ -53,7 +53,12 @@ object ToolAgent {
         /** توقف سببه عدم التزام المزود بالبروتوكول لا عطله: في الوضع اليدوي لا يُبدَّل المزود بسببه. */
         val protocolStall: Boolean = false,
         /** LION-AGENT-FIX-1: تصنيف صريح لسبب التوقف؛ يقرأه المتصل/الاختبارات بدل تحليل نثر الرسالة. */
-        val stopKind: StopKind = StopKind.ERROR
+        val stopKind: StopKind = StopKind.ERROR,
+        /**
+         * خلاصة النظام (ملخص العمل) منفصلة عن [answer]: [answer] نص المزود وحده كاملاً بلا اقتطاع،
+         * والخلاصة تُعرض في بطاقتها المستقلة ولا تدخل سياق المزود ولا نص الرسالة.
+         */
+        val systemReport: String = ""
     ) {
         val usedTools: Boolean get() = tools.isNotEmpty()
     }
@@ -985,14 +990,16 @@ object ToolAgent {
         ): Result {
             val cards = if (presented.isEmpty()) "" else "\n\n" + presented.joinToString("\n") { FileDelivery.marker(it) }
             val shown = if (!complete && lastSubstantive.isNotBlank() && !text.contains(lastSubstantive.take(60)))
-                text + "\n\n**آخر ما وصل من المزود:**\n" + lastSubstantive.take(3_500) else text
+                text + "\n\n**آخر ما وصل من المزود:**\n" + lastSubstantive else text
             memory.checkpoint(historyBuffer, if (complete) "" else current)
             if (complete) TaskRequestStore.clear(prefs, session?.chatId.orEmpty())
             if (complete) memory.checkpoint(historyBuffer + ChatTurn("user",current) + ChatTurn("assistant",shown), "")
             session?.markStopped(kind)
             // LION-AGENT-FIX-2: كل خروج للحلقة يمر من هنا؛ حفظ متزامن أخير لأحدث حالة بعد أي حفظ مجمّع معلّق.
             session?.let { CheckpointSaver.flush(prefs, it) }
-            return Result(if (used.isEmpty()) shown else shown + statusReport(complete, why) + cards, used, complete, memory.responded, stopKind = kind)
+            // رد المزود كاملاً في answer؛ خلاصة النظام في حقل مستقل (لا تُلصق بنصه ولا تدخل سياقه).
+            val report = if (used.isEmpty()) "" else statusReport(complete, why).trim().removePrefix("---").trim()
+            return Result(shown + cards, used, complete, memory.responded, stopKind = kind, systemReport = report)
         }
         private var cycle = 0
         private var stepBudgetNow = maxSteps
@@ -1506,7 +1513,8 @@ object ToolAgent {
             val narration = ToolMarkup.strip(reply).replace(ASK, "").replace(ASK_ALT, "").trim()
             if (narration.length >= 12 && narration != lastNarration) {
                 lastNarration = narration
-                onNarration.invoke(narration.take(700))
+                // نص المزود يُعرض كاملاً: لا اقتطاع ولا اختصار مهما طال.
+                onNarration.invoke(narration)
             }
         }
         calls.forEach { repairArgs(it) }
