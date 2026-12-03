@@ -616,7 +616,8 @@ object AiTools {
         val mcp = Regex("(mcp|model context protocol|خوادم mcp|خادم mcp)")
         if (mcp.containsMatchIn(t)) groups.add(ToolGroup.MCP)
         val mcpWanted = wantsTools || devAction.containsMatchIn(t) ||
-            Regex("(بحث|ابحث|وثائق|توثيق|مكتبه|مكتبة|اعتماديات|docs|documentation|library|dependency|research|search)")
+            Regex("(بحث|ابحث|وثائق|توثيق|مكتبه|مكتبة|اعتماديات|docs|documentation|library|dependency|research|search|" +
+                "اقرأ|اقرا|حلل|تحليل|لخص|تلخيص|اكتب|أنشئ|انشئ|صمم|محتوى|read|analy[sz]e|summari[sz]e|write|create|generate|content)")
                 .containsMatchIn(t)
         if (ToolGroup.MCP !in groups && mcpWanted && McpClient.servers(prefs).any { it.enabled }) {
             groups.add(ToolGroup.MCP)

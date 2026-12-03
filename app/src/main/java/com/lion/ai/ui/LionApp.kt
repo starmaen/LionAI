@@ -237,6 +237,7 @@ import com.lion.ai.tools.ToolContext
 import com.lion.ai.tools.ToolGroup
 import com.lion.ai.web.WebChatRuntime
 import com.lion.ai.web.WebGateway
+import com.lion.ai.tools.McpGrounding
 import com.lion.ai.web.WebGrounding
 import com.lion.ai.web.WebMirrorFilter
 import com.lion.ai.web.WebSessionMirror
@@ -1321,7 +1322,7 @@ fun LionApp() {
             // مواقع الويب محادثات حيّة ببحثها الخاص: لا نحقن فيها مقتطفات بحث التطبيق ولا سياقاً خارجياً،
             // وإلا ظهرت في صفحتها كجزء من رسالتك وتداخلت مع الجواب (مقتطفات لا علاقة لها بسؤال تقني).
             val answeringViaWeb = plan.firstOrNull()?.let { WebChatRuntime.handles(it.provider) } == true
-            val sources = if (!answeringViaWeb && CentralBrain.shouldSearch(prefs, kind, chatMode, prompt, central)) {
+            val searchSources = if (!answeringViaWeb && CentralBrain.shouldSearch(prefs, kind, chatMode, prompt, central)) {
                 withContext(Dispatchers.IO) {
                     // مهام التطوير/الكود: قراءة كاملة للصفحة الأولى الموثوقة إضافة إلى المقتطفات.
                     val deep = kind == TaskKind.DEV || kind == TaskKind.CODE
@@ -1330,6 +1331,20 @@ fun LionApp() {
             } else {
                 emptyList<WebSource>()
             }
+            // خوادم MCP تساند المزود تلقائياً (قراءة روابط الرسالة + استدعاء الذاكرة) لكل المزودات، مستقلة عن البحث.
+            // مزود الويب يستلم ما قرأه الخادم داخل رسالته (الروابط فقط، بلا ذاكرة)، وAPI يستلمه مصادر مرقمة.
+            val mcpAssist = if (image == null) {
+                withContext(Dispatchers.IO) {
+                    runCatching { McpGrounding.assist(prompt, includeRecall = !answeringViaWeb) }
+                        .getOrDefault(emptyList<WebSource>())
+                }
+            } else {
+                emptyList<WebSource>()
+            }
+            val sources = if (answeringViaWeb || mcpAssist.isEmpty()) searchSources
+                else WebGrounding.finalizeSources(searchSources + mcpAssist)
+            val mcpWebBlock = if (answeringViaWeb && mcpAssist.isNotEmpty())
+                "\n\n" + WebGrounding.contextBlock(WebGrounding.finalizeSources(mcpAssist), devMode = false) else ""
             val driveContext = if (image == null && modeProfile.allowTools &&
                 ConnectorAuth.isConnected(prefs, "google_drive")
             ) {
@@ -1421,7 +1436,7 @@ fun LionApp() {
             } else ""
             val llmPrompt = llmPromptBase + opsBrief
             /** ما يُرسل لمزود ويب: رسالة المستخدم (مع نص مرفقه) فقط. */
-            val llmPromptWeb = prompt + opsBrief
+            val llmPromptWeb = prompt + mcpWebBlock + opsBrief
             // العقل المركزي يضمن أن لكل مجال مزوداً بديلاً جاهزاً عند فشل المسار الأساسي.
             // في اليدوي: لا يتدخل العقل المركزي إلا إذا فعّل المستخدم «مساعدة العقل المركزي».
             val rescueRoutes = if ((manualMode && RoutePolicy.assistEnabled(prefs)) ||
