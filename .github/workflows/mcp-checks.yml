@@ -1,0 +1,69 @@
+name: MCP checks
+
+# بوابة تحقق لمسارات MCP: تصريف كامل للوحدة (Compose + Android) وتشغيل اختبارات الوحدة.
+# سبب الوجود: بناء هذا المشروع لا يكتمل على بيئات ضعيفة الذاكرة (daemon يُقتل أثناء
+# إعداد AGP)، فتصريف LionApp.kt/DevToolsScreen.kt/OperationsRoom.kt يحتاج runner عادي.
+# هذه البوابة هي الدليل الفعلي على أن التعديلات تُصرَّف وتنجح اختباراتها.
+
+on:
+  push:
+    branches:
+      - 'feat/mcp-**'
+      - main
+    paths:
+      - 'app/src/main/java/com/lion/ai/tools/Mcp*.kt'
+      - 'app/src/main/java/com/lion/ai/agent/OperationsRoom.kt'
+      - 'app/src/main/java/com/lion/ai/ui/LionApp.kt'
+      - 'app/src/main/java/com/lion/ai/ui/DevToolsScreen.kt'
+      - 'app/src/test/java/com/lion/ai/tools/Mcp*.kt'
+      - 'gradle.properties'
+      - '.github/workflows/mcp-checks.yml'
+  pull_request:
+    paths:
+      - 'app/src/main/java/com/lion/ai/tools/Mcp*.kt'
+      - 'app/src/main/java/com/lion/ai/tools/**'
+      - 'app/src/test/java/com/lion/ai/tools/Mcp*.kt'
+  workflow_dispatch:
+
+concurrency:
+  group: mcp-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Unit tests (compiles the whole main source set)
+        run: ./gradlew :app:testDebugUnitTest --stacktrace --console=plain
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mcp-unit-reports
+          path: |
+            app/build/reports/tests/
+            app/build/test-results/
+          if-no-files-found: ignore
+
+      - name: Assemble debug APK
+        # البناء الكامل يُثبت أن كل شيفرة الإنتاج (لا الاختبارات وحدها) تُصرَّف وتُحزَّم.
+        run: ./gradlew :app:assembleDebug --stacktrace --console=plain
+
+      - name: Upload APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lionai-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: ignore
