@@ -21,8 +21,6 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object McpLink {
 
-    private const val TIMEOUT_MS = 20_000
-
     private val inFlight = ConcurrentHashMap.newKeySet<String>()
 
     /** آخر نتيجة ربط لكل خادم — تُعرض في «مدير الأدوات» كدليل ربط لا كوعد. */
