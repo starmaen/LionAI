@@ -476,8 +476,9 @@ internal fun MessageContent(
                     // القرار عبر زرّي «موافق/رفض» الثابتين في AskCard بدل تحويلها إلى خيارات ◉/○.
                     AskCard(AnswerGuard.sanitizeForDisplay(seg.text.trim()), askEnabled, onAskReply)
                                 } else {
-                    val displayText = if (isUser) seg.text else Glyphs.modernize(AnswerGuard.sanitizeForDisplay(seg.text))
-                    if (isUser) MdText(displayText, color) else AssistantTextWithReport(displayText, color)
+                    // المستخدم: نصه كما هو. المزود: نصه يُنقّى للعرض فقط داخل AssistantTextWithReport بعد فصل
+                    // خلاصة النظام القديمة (كان التنقية قبل الفصل تحذف علامة ** فلا يُعثر على عنوان الخلاصة أبداً).
+                    if (isUser) MdText(seg.text, color) else AssistantTextWithReport(seg.text, color)
                 }
                                 is Seg.Code -> CodeCard(seg.lang, seg.code, context)
                 is Seg.FileRef -> FileCard(seg.path, context)
@@ -492,21 +493,24 @@ internal fun MessageContent(
 
 private val STATUS_REPORT_HEADING = Regex("(?m)^\\*\\*(?:ملخص العمل|تقرير مرحلي)\\*\\*")
 
+private fun displayForm(text: String): String = Glyphs.modernize(AnswerGuard.sanitizeForDisplay(text))
+
 @Composable
-private fun AssistantTextWithReport(text: String, color: Color) {
-    val heading = STATUS_REPORT_HEADING.find(text)
+private fun AssistantTextWithReport(rawText: String, color: Color) {
+    // الفصل على النص الخام (قبل التنقية): رسائل قديمة ما زالت تحمل «ملخص العمل» داخل نص المزود.
+    val heading = STATUS_REPORT_HEADING.find(rawText)
     if (heading == null) {
-        MdText(text, color)
+        MdText(displayForm(rawText), color)
         return
-        }
-    val before = text.substring(0, heading.range.first).trimEnd().removeSuffix("---").trimEnd()
+    }
+    val before = rawText.substring(0, heading.range.first).trimEnd().removeSuffix("---").trimEnd()
     if (before.isNotEmpty()) {
-        MdText(before, color)
+        MdText(displayForm(before), color)
         Spacer(Modifier.height(18.dp))
         SystemReportSeparator()
         Spacer(Modifier.height(12.dp))
     }
-    StatusReportCard(text.substring(heading.range.first).trim(), color)
+    StatusReportCard(displayForm(rawText.substring(heading.range.first).trim()), color)
 }
 
 @Composable

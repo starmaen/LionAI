@@ -1,4 +1,4 @@
-# detekt — إعداد LionAI (detekt 1.23.7)
+# detekt — إعداد LionAI (detekt 1.23.8)
 # قواعد الصحة مفعّلة، وقواعد الأسلوب/الحجم تعطيل عملي لكود Jetpack Compose،
 # وكل مخالفة قديمة متبقية في baseline.xml — أي مخالفة جديدة تفشل في CI.
 build:

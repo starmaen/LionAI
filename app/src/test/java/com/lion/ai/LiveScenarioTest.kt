@@ -225,7 +225,7 @@ class LiveScenarioTest {
                     val second = execute(saved, prefs, "أكمل", "model-b")
                     assertTrue("المزود البديل يكمل المهمة", second.complete)
                     assertTrue("لا إعادة تنفيذ لأداة نُفّذت", second.tools.isEmpty())
-                    assertTrue(second.answer.contains("اكتملت"))
+                    assertTrue((second.answer + second.systemReport).contains("اكتملت"))
                     val bRequest = JSONObject(b.requests.single())
                     assertEquals("model-b", bRequest.getString("model"))
                     assertTrue("B يستلم نتيجة الأداة المحفوظة", b.requests.single().contains(uuid!!))
