@@ -63,20 +63,23 @@ import com.lion.ai.data.FileDelivery
 import com.lion.ai.tools.CodeRunner
 import com.lion.ai.tools.FileTools
 import com.lion.ai.tools.ShellResult
-import coil.compose.AsyncImage
-import androidx.compose.ui.layout.ContentScale
 
 
-/** أجزاء الرد بالترتيب: نص، كتلة كود، بطاقة ملف. */
+/** أجزاء الرد بالترتيب: نص، كتلة كود، بطاقة ملف، صورة، فيديو. */
 internal sealed interface Seg {
     data class Text(val text: String) : Seg
     data class Code(val lang: String, val code: String) : Seg
     data class FileRef(val path: String) : Seg
     data class Image(val url: String) : Seg
+    data class Video(val url: String) : Seg
 }
 
+/**
+ * المجموعات: 1-2 كتلة كود، 3 علامة [[FILE:..]]، 4 رابط صورة/فيديو بصيغة ![](..)
+ * (http/https وdata:image وdata:video وfile://)، 5 علامة [[VIDEO:..]].
+ */
 private val SEG_PATTERN = Regex(
-    "```([\\w+#.-]*)[ \\t]*\\r?\\n([\\s\\S]*?)```|\\[\\[FILE:([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]|!\\[(?:.*?)\\]\\((https?://[^\\)]+)\\)"
+    "```([\\w+#.-]*)[ \\t]*\\r?\\n([\\s\\S]*?)```|\\[\\[FILE:([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]|!\\[(?:.*?)\\]\\(((?:https?://|data:image/|data:video/|file://)[^\\)]+)\\)|\\[\\[VIDEO:([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]"
 )
 
 internal fun parseSegments(text: String): List<Seg> {
@@ -87,12 +90,16 @@ internal fun parseSegments(text: String): List<Seg> {
             val chunk = text.substring(cursor, m.range.first).trim()
             if (chunk.isNotBlank()) out.add(Seg.Text(chunk))
         }
-                val filePath = m.groups[3]?.value
-        val imageUrl = m.groups[4]?.value
+        val filePath = m.groups[3]?.value
+        val mediaUrl = m.groups[4]?.value
+        val videoUrl = m.groups[5]?.value
         if (filePath != null) {
             if (filePath.isNotBlank()) out.add(Seg.FileRef(filePath.trim()))
-        } else if (imageUrl != null) {
-            out.add(Seg.Image(imageUrl.trim()))
+        } else if (videoUrl != null) {
+            if (videoUrl.isNotBlank()) out.add(Seg.Video(videoUrl.trim()))
+        } else if (mediaUrl != null) {
+            val clean = mediaUrl.trim()
+            out.add(if (isVideoUrl(clean)) Seg.Video(clean) else Seg.Image(clean))
         } else {
             out.add(Seg.Code(m.groupValues[1].ifBlank { "code" }, m.groupValues[2].trimEnd()))
         }
@@ -305,21 +312,7 @@ internal fun CodeCard(lang: String, code: String, context: Context) {
     }
 }
 
-@Composable
-internal fun ImageCard(url: String) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = Color(0xFF1E1E1E),
-        modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)
-    ) {
-        AsyncImage(
-            model = url,
-            contentDescription = "صورة من المحادثة",
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)),
-            contentScale = ContentScale.FillWidth
-        )
-    }
-}
+// ImageCard وVideoCard وFileOrMediaCard معرّفة في MediaCards.kt (عرض + تكبير + تنزيل + مشاركة).
 
 /** بطاقة ملف/مجلد قابلة للتنزيل والمشاركة (المجلد يصل كملف ZIP). */
 @Composable
@@ -455,7 +448,7 @@ internal fun AskCard(body: String, enabled: Boolean, onSend: (String) -> Unit) {
     }
 }
 
-/** محتوى الرسالة مرتّباً: نص منسّق، أكواد قابلة للنسخ والحفظ، بطاقات ملفات، وبطاقة قرار عند انتظار الرد. */
+/** محتوى الرسالة مرتّباً: نص منسّق، أكواد قابلة للنسخ والحفظ، بطاقات ملفات، صور وفيديو، وبطاقة قرار عند انتظار الرد. */
 @Composable
 internal fun MessageContent(
     text: String,
@@ -475,14 +468,15 @@ internal fun MessageContent(
                     // فقرات الشرح (لماذا أسأل/نطاق الموافقة/لو رفضت…) تبقى نصاً غير قابل للتحديد؛
                     // القرار عبر زرّي «موافق/رفض» الثابتين في AskCard بدل تحويلها إلى خيارات ◉/○.
                     AskCard(AnswerGuard.sanitizeForDisplay(seg.text.trim()), askEnabled, onAskReply)
-                                } else {
+                } else {
                     // المستخدم: نصه كما هو. المزود: نصه يُنقّى للعرض فقط داخل AssistantTextWithReport بعد فصل
                     // خلاصة النظام القديمة (كان التنقية قبل الفصل تحذف علامة ** فلا يُعثر على عنوان الخلاصة أبداً).
                     if (isUser) MdText(seg.text, color) else AssistantTextWithReport(seg.text, color)
                 }
-                                is Seg.Code -> CodeCard(seg.lang, seg.code, context)
-                is Seg.FileRef -> FileCard(seg.path, context)
+                is Seg.Code -> CodeCard(seg.lang, seg.code, context)
+                is Seg.FileRef -> FileOrMediaCard(seg.path, context)
                 is Seg.Image -> ImageCard(seg.url)
+                is Seg.Video -> VideoCard(seg.url)
             }
         }
         if (askAt >= 0 && (segs.isEmpty() || segs.last() !is Seg.Text)) {
@@ -547,4 +541,3 @@ private fun StatusReportCard(text: String, color: Color) {
         }
     }
 }
-
