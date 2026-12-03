@@ -1279,7 +1279,11 @@ fun LionApp() {
         }
         // الوصول لمساحة العمل يتبع إعداد الأدوات والمحتوى، لا الوضع التلقائي/اليدوي
         // ولا نوع القناة (مباشر/محلي/خارجي) ولا كون السؤال قصيراً.
-        val toolGroups = if (image == null && modeProfile.allowTools) {
+        // صورة + مهمة تنفيذية: لا تُسقَط الأدوات. الصورة تُحوَّل إلى نص (وصف + OCR) أدناه فيعمل الوكيل بها
+        // بدل أن تضيع في مسار الأدوات النصي. السؤال البصري العادي يبقى مباشراً لنموذج الرؤية بلا أدوات.
+        val imageTurnNeedsAgent = image != null && modeProfile.allowTools &&
+            shouldUseAgentForPrompt(prompt, resumingTask, chatMode)
+        val toolGroups = if ((image == null || imageTurnNeedsAgent) && modeProfile.allowTools) {
             modeProfile.groups
         } else {
             emptySet<ToolGroup>()
@@ -1493,8 +1497,10 @@ fun LionApp() {
                 val pinnedLacksVision = routesToTry.any {
                     (it.provider == chosenProvider || it.provider == stickProvider) && !seesImage(it)
                 }
-                if (seeing.isEmpty() || pinnedLacksVision) {
-                    toolStatus[chatId] = if (pinnedLacksVision) {
+                if (seeing.isEmpty() || pinnedLacksVision || agentRequested) {
+                    toolStatus[chatId] = if (agentRequested && !pinnedLacksVision && seeing.isNotEmpty()) {
+                        "🖼️ مهمة تنفيذية مع صورة — أحوّل الصورة إلى نص (وصف + OCR) ليستعملها الوكيل مع الأدوات…"
+                    } else if (pinnedLacksVision) {
                         "🖼️ مزودك المثبّت لا يرى الصور — أحوّل الصور إلى نص وأبقيه في القائمة كما وعدتك…"
                     } else {
                         "🖼️ لا يوجد مزود رؤية في الخطة — أحوّل الصور إلى نص ثم أرسل الرسالة…"

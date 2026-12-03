@@ -1,6 +1,7 @@
 package com.lion.ai.data
 
 import android.util.Base64
+import org.json.JSONObject
 import java.io.File
 
 /**
@@ -35,6 +36,36 @@ object MediaStash {
             "file://" + file.absolutePath
         }.getOrNull()
     }
+
+    /** مدخل صورة من استجابة توليد صور: النوع "b64" أو "url"، والقيمة، والامتداد/النوع. دالة نقية بلا Android. */
+    data class ImageEntry(val kind: String, val value: String, val mime: String)
+
+    /** يقرأ استجابة /images/generations بصيغة OpenAI: data[].b64_json أو data[].url (مع output_format إن وُجد). */
+    fun imageEntries(response: JSONObject): List<ImageEntry> {
+        val data = response.optJSONArray("data") ?: return emptyList()
+        val format = response.optString("output_format", "png").lowercase().ifBlank { "png" }
+        val mime = if (format == "jpg") "image/jpeg" else "image/$format"
+        val out = ArrayList<ImageEntry>()
+        for (i in 0 until data.length()) {
+            val item = data.optJSONObject(i) ?: continue
+            val b64 = item.optString("b64_json", "")
+            val url = item.optString("url", "")
+            when {
+                b64.isNotBlank() -> out.add(ImageEntry("b64", b64, mime))
+                url.startsWith("http://") || url.startsWith("https://") -> out.add(ImageEntry("url", url, mime))
+            }
+        }
+        return out
+    }
+
+    /** صيغ Markdown للصور المولّدة في استجابة بصيغة OpenAI (b64_json تُحفظ في ملف، والروابط تُعرض مباشرة). */
+    fun markdownFromImagesResponse(response: JSONObject): List<String> =
+        imageEntries(response).mapNotNull { e ->
+            when (e.kind) {
+                "b64" -> saveBase64(e.mime, e.value)?.let { "![صورة]($it)" }
+                else -> "![صورة](${e.value})"
+            }
+        }
 
     /** صيغة Markdown لصورة واردة (data: أو http/https)، أو null إن لم تكن صالحة. */
     fun markdownFor(url: String): String? {

@@ -1,4 +1,5 @@
 package com.lion.ai.web
+import com.lion.ai.data.MediaDownloader
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.SharedPreferences
@@ -414,6 +415,10 @@ internal class AndroidWebSessionHost(
                     true
                 }
             }
+        }
+        // التنزيل من صفحة المزود في الجلسة اليدوية فقط (لا تنزيلات صامتة أثناء قيادة التطبيق للصفحة).
+        view.setDownloadListener { url, agent, disposition, mime, _ ->
+            if (interactive) MediaDownloader.fromWeb(activity, url, agent, disposition, mime)
         }
         view.webViewClient = object : WebViewClient() {
             override fun onPageStarted(v: WebView, url: String, favicon: Bitmap?) {
