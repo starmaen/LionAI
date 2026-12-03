@@ -22,6 +22,9 @@ object McpBootstrap {
     fun run(context: Context) {
         val prefs = SecurePrefs.get(context)
         McpGrounding.attach(prefs)
+        // تنظيف قبل الأرضاع: أدوات خادم حُذف/عُطّل كانت تبقى في التعليمات فيحاول المزوّد
+        // استدعاءها ويفشل. التنظيف هنا لأن هذا هو المسار الذي يعمل في كل فتح للتطبيق.
+        McpLink.prune(prefs)
         if (!prefs.getBoolean(FLAG, false)) {
             val existing = McpClient.servers(prefs).map { it.id }.toSet()
             for (id in DEFAULT_IDS) {

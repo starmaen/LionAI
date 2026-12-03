@@ -107,6 +107,10 @@ object McpAspectPolicy {
         return out
     }
 
+    /** صيغ خادم معروف (null للخادم المضاف يدوياً: عام بلا تقييد). */
+    fun aspectsOf(serverId: String): Set<McpAspect>? =
+        SERVER_ASPECTS[serverId.trim().lowercase(Locale.ROOT)]
+
     /**
      * هل يخدم هذا الخادم إحدى الصيغ المطلوبة؟
      * الخادم المجهول (مضاف يدوياً) يُعتبر خادماً عاماً فيُقبل دائمًا — الكشف التلقائي لا يُقيَّد بمعرّفات.
