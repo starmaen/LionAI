@@ -63,16 +63,20 @@ import com.lion.ai.data.FileDelivery
 import com.lion.ai.tools.CodeRunner
 import com.lion.ai.tools.FileTools
 import com.lion.ai.tools.ShellResult
+import coil.compose.AsyncImage
+import androidx.compose.ui.layout.ContentScale
+
 
 /** أجزاء الرد بالترتيب: نص، كتلة كود، بطاقة ملف. */
 internal sealed interface Seg {
     data class Text(val text: String) : Seg
     data class Code(val lang: String, val code: String) : Seg
     data class FileRef(val path: String) : Seg
+    data class Image(val url: String) : Seg
 }
 
 private val SEG_PATTERN = Regex(
-    "```([\\w+#.-]*)[ \\t]*\\r?\\n([\\s\\S]*?)```|\\[\\[FILE:([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]"
+    "```([\\w+#.-]*)[ \\t]*\\r?\\n([\\s\\S]*?)```|\\[\\[FILE:([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]|!\\[(?:.*?)\\]\\((https?://[^\\)]+)\\)"
 )
 
 internal fun parseSegments(text: String): List<Seg> {
@@ -83,9 +87,12 @@ internal fun parseSegments(text: String): List<Seg> {
             val chunk = text.substring(cursor, m.range.first).trim()
             if (chunk.isNotBlank()) out.add(Seg.Text(chunk))
         }
-        val filePath = m.groups[3]?.value
+                val filePath = m.groups[3]?.value
+        val imageUrl = m.groups[4]?.value
         if (filePath != null) {
             if (filePath.isNotBlank()) out.add(Seg.FileRef(filePath.trim()))
+        } else if (imageUrl != null) {
+            out.add(Seg.Image(imageUrl.trim()))
         } else {
             out.add(Seg.Code(m.groupValues[1].ifBlank { "code" }, m.groupValues[2].trimEnd()))
         }
@@ -298,6 +305,22 @@ internal fun CodeCard(lang: String, code: String, context: Context) {
     }
 }
 
+@Composable
+internal fun ImageCard(url: String) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = Color(0xFF1E1E1E),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)
+    ) {
+        AsyncImage(
+            model = url,
+            contentDescription = "صورة من المحادثة",
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)),
+            contentScale = ContentScale.FillWidth
+        )
+    }
+}
+
 /** بطاقة ملف/مجلد قابلة للتنزيل والمشاركة (المجلد يصل كملف ZIP). */
 @Composable
 internal fun FileCard(path: String, context: Context) {
@@ -456,8 +479,9 @@ internal fun MessageContent(
                     val displayText = if (isUser) seg.text else Glyphs.modernize(AnswerGuard.sanitizeForDisplay(seg.text))
                     if (isUser) MdText(displayText, color) else AssistantTextWithReport(displayText, color)
                 }
-                is Seg.Code -> CodeCard(seg.lang, seg.code, context)
+                                is Seg.Code -> CodeCard(seg.lang, seg.code, context)
                 is Seg.FileRef -> FileCard(seg.path, context)
+                is Seg.Image -> ImageCard(seg.url)
             }
         }
         if (askAt >= 0 && (segs.isEmpty() || segs.last() !is Seg.Text)) {
