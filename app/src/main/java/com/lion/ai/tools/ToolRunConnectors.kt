@@ -161,7 +161,11 @@ internal suspend fun AiTools.aiRunConnectors(
             }
             "web_search" -> {
                 val results = WebGrounding.search(req(args, "query"))
-                if (results.isEmpty()) "لا نتائج." else results.joinToString("\n\n") {
+                if (results.isEmpty()) {
+                    // لا نخفي سبب الفراغ: المزود يحتاج أن يعرف هل المشكلة شبكة/حجب/صياغة ليعيد بصياغة أخرى.
+                    "لا نتائج. حالة الخلفيات: ${WebGrounding.lastDiagnostics.ifBlank { "لم تُنفَّذ" }}. " +
+                        "جرّب صياغة أقصر بكلمات مفتاحية، أو web_fetch لرابط مصدر مباشر (مثل https://feeds.bbci.co.uk/news/world/rss.xml)."
+                } else results.joinToString("\n\n") {
                     "• ${it.title}\n${it.url}\n${it.snippet.take(240)}"
                 }
             }

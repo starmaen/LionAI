@@ -147,54 +147,215 @@ object WebGrounding {
         val technical = TECH_WORDS.containsMatchIn(normalized)
         val android = ANDROID_WORDS.containsMatchIn(normalized)
         val lang = if (q.any { it in '\u0600'..'\u06FF' }) "ar" else "en"
+        val news = isNewsQuery(normalized)
+        val diag = Diag()
 
-        val wikipedia = async<List<WebSource>>(Dispatchers.IO) {
-            runCatching { searchWikipedia(q, lang) }.getOrDefault(emptyList())
+        // الأخبار: ويكيبيديا موسوعة لا أخبار (هي سبب نتائج «الحرب» الثابتة عن سؤال أخبار عالمية)، فتُستبعد.
+        val wikipedia = if (news) null else async<List<WebSource>>(Dispatchers.IO) {
+            diag.track("wikipedia") { searchWikipedia(q, lang) }
         }
         val web = async<List<WebSource>>(Dispatchers.IO) {
-            runCatching { searchWeb(q) }.getOrDefault(emptyList())
+            searchWebWithFallbacks(q, news, diag)
+        }
+        val newsDeferred: Deferred<List<WebSource>>? = if (news) {
+            async<List<WebSource>>(Dispatchers.IO) { searchNews(q, lang, diag) }
+        } else {
+            null
         }
         val github: Deferred<List<WebSource>>? = if (technical) {
-            async<List<WebSource>>(Dispatchers.IO) {
-                runCatching { searchGithub(q) }.getOrDefault(emptyList())
-            }
+            async<List<WebSource>>(Dispatchers.IO) { diag.track("github") { searchGithub(q) } }
         } else {
             null
         }
         val stack: Deferred<List<WebSource>>? = if (technical) {
-            async<List<WebSource>>(Dispatchers.IO) {
-                runCatching { searchStackOverflow(q) }.getOrDefault(emptyList())
-            }
+            async<List<WebSource>>(Dispatchers.IO) { diag.track("stackoverflow") { searchStackOverflow(q) } }
         } else {
             null
         }
         val xda: Deferred<List<WebSource>>? = if (android) {
             async<List<WebSource>>(Dispatchers.IO) {
-                runCatching { searchWeb("site:xda-developers.com $q", 2) }.getOrDefault(emptyList())
+                diag.track("xda") { searchWeb("site:xda-developers.com $q", 2) }
             }
         } else {
             null
         }
         // خوادم MCP (Context7/DeepWiki/بحث): مصادر إضافية تلقائية لكل المزودات، بمهلة وتبريد داخليين.
         val mcp = async<List<WebSource>>(Dispatchers.IO) {
-            runCatching { McpGrounding.sources(q, technical) }.getOrDefault(emptyList())
+            diag.track("mcp") { McpGrounding.sources(q, technical) }
         }
 
+        val newsItems = newsDeferred?.await().orEmpty()
         val all = buildList {
-            addAll(wikipedia.await())
+            wikipedia?.await()?.let { addAll(it) }
             addAll(web.await())
             github?.await()?.let { addAll(it) }
             stack?.await()?.let { addAll(it) }
             xda?.await()?.let { addAll(it) }
             addAll(mcp.await())
         }
-        if (all.isEmpty()) {
-            runCatching { searchDuckDuckGo(q) }.getOrDefault(emptyList())
+        lastDiagnostics = diag.summary()
+        if (all.isEmpty() && newsItems.isEmpty()) {
+            diag.track("duckduckgo-api") { searchDuckDuckGo(q) }.also { lastDiagnostics = diag.summary() }
         } else {
             val ranked = rank(all)
-            val ordered = if (deep) ranked + deepRead(ranked.firstOrNull(), q) else ranked
-            finalizeSources(ordered)
+            // نتائج الأخبار تتجاوز سقف «مصدرين لكل نطاق» (كلها تحت news.google.com) وتُقدَّم الأحدث أولاً.
+            val ordered = if (news) newsItems + ranked else ranked
+            val withDeep = if (deep) ordered + deepRead(ranked.firstOrNull(), q) else ordered
+            finalizeSources(withDeep)
         }
+    }
+
+    /** آخر تشخيص للبحث: أي خلفية ردّت وكم نتيجة، وأيها فشل ولماذا (يُعرض عند غياب النتائج). */
+    @Volatile
+    var lastDiagnostics: String = ""
+        private set
+
+    /** يجمع حالة كل خلفية بحث بدل ابتلاع الأخطاء بصمت. */
+    private class Diag {
+        private val lines = java.util.concurrent.ConcurrentLinkedQueue<String>()
+
+        fun track(name: String, block: () -> List<WebSource>): List<WebSource> =
+            runCatching(block).fold(
+                onSuccess = { lines += "$name=${it.size}"; it },
+                onFailure = { lines += "$name=فشل(${it.javaClass.simpleName})"; emptyList() }
+            )
+
+        fun summary(): String = lines.joinToString(" | ")
+    }
+
+    // كلمات محدّدة عمداً: «خبر/اختبر/عاجل/breaking» وحدها تظهر في أسئلة برمجية («breaking change»، «اختبر الكود»).
+    private val NEWS_WORDS = Regex(
+        "((?<![\\p{L}])(ال)?اخبار|(?<![\\p{L}])خبر(?![\\p{L}])|مستجدات|اهم الاحداث|العالم اليوم|" +
+            "\\bnews\\b|\\bheadlines?\\b|breaking news|world news|top stories)"
+    )
+
+    /** سؤال أخبار: يحتاج مصادر زمنية حديثة لا موسوعة. */
+    internal fun isNewsQuery(normalized: String): Boolean = NEWS_WORDS.containsMatchIn(normalized)
+
+    private val NEWS_FILLER = Regex(
+        "(اخبار|خبر|عاجل|عاجله|مستجدات|احداث|اهم|اخر|احدث|عالميه|عالمي|عالم|العالم|عالمية|اليوم|الان|حاليا|" +
+            "\\b(news|headlines?|breaking|latest|world|global|today|top|stories|about|the|of|in|on)\\b)"
+    )
+
+    /** سؤال أخبار عام بلا موضوع محدد («أخبار عالمية اليوم») → عناوين العالم الرئيسية بدل بحث بكلمات فارغة. */
+    internal fun isGenericNews(normalized: String): Boolean =
+        NEWS_FILLER.replace(normalized, " ").replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim().length < 3
+
+    private fun searchWebWithFallbacks(q: String, news: Boolean, diag: Diag): List<WebSource> {
+        val primary = diag.track("ddg-html") { searchWeb(q, 8, news) }
+        if (primary.isNotEmpty()) return primary
+        // DuckDuckGo يرد أحياناً بصفحة «anomaly» (HTTP 202) أو يحجب عنوان الشبكة: نجرّب بدائل بلا مفاتيح.
+        val lite = diag.track("ddg-lite") { searchDuckDuckGoLite(q, 8) }
+        if (lite.isNotEmpty()) return lite
+        return diag.track("bing-rss") { searchBingRss(q, 8) }
+    }
+
+    /** أخبار حديثة بلا مفاتيح: Google News RSS (ببحث أو عناوين رئيسية) + BBC/Al Jazeera + GDELT كاحتياط. */
+    private fun searchNews(q: String, lang: String, diag: Diag): List<WebSource> {
+        val normalized = TextNorm.forMatch(q)
+        val generic = isGenericNews(normalized)
+        val ar = lang == "ar"
+        val hl = if (ar) "ar" else "en-US"
+        val region = if (ar) "gl=SA&ceid=SA:ar" else "gl=US&ceid=US:en"
+        val out = mutableListOf<WebSource>()
+        val googleUrl = if (generic) {
+            "https://news.google.com/rss/headlines/section/topic/WORLD?hl=$hl&$region"
+        } else {
+            "https://news.google.com/rss/search?q=${encode("$q when:2d")}&hl=$hl&$region"
+        }
+        out += diag.track("google-news") { parseRss(httpGet(googleUrl, "application/rss+xml,text/xml,*/*"), 8) }
+        if (generic || out.size < 3) {
+            val feeds = if (ar) {
+                listOf("bbc-ar" to "https://feeds.bbci.co.uk/arabic/rss.xml")
+            } else {
+                listOf(
+                    "bbc-world" to "https://feeds.bbci.co.uk/news/world/rss.xml",
+                    "aljazeera" to "https://www.aljazeera.com/xml/rss/all.xml"
+                )
+            }
+            for ((name, url) in feeds) {
+                out += diag.track(name) { parseRss(httpGet(url, "application/rss+xml,text/xml,*/*"), 5) }
+            }
+        }
+        if (out.size < 3 && !generic) {
+            out += diag.track("gdelt") { searchGdelt(q, 8) }
+        }
+        return out.distinctBy { normalizeUrlKey(it.url) }.take(10)
+    }
+
+    /** يحلّل RSS 2.0 (عنوان/رابط/تاريخ/وصف) بلا مكتبة XML — دالة نقية قابلة للاختبار. */
+    internal fun parseRss(xml: String, max: Int = 8): List<WebSource> {
+        if (xml.isBlank() || !xml.contains("<item")) return emptyList()
+        val items = Regex("<item\\b[^>]*>([\\s\\S]*?)</item>", RegexOption.IGNORE_CASE).findAll(xml)
+        val out = mutableListOf<WebSource>()
+        for (item in items) {
+            val body = item.groupValues[1]
+            val title = cleanHtml(rssTag(body, "title"))
+            val link = rssTag(body, "link").trim()
+            if (title.isBlank() || !link.startsWith("http")) continue
+            val date = rssTag(body, "pubDate").trim()
+            val desc = cleanHtml(decodeHtml(rssTag(body, "description")))
+                .takeIf { it.isNotBlank() && !it.equals(title, ignoreCase = true) && !title.contains(it.take(40)) }
+                .orEmpty()
+            val details = listOf(date, desc).filter { it.isNotBlank() }.joinToString(" · ")
+            out += WebSource(title.take(140), link, snippet(details.ifBlank { title }), origin = "news")
+            if (out.size >= max) break
+        }
+        return out
+    }
+
+    private fun rssTag(body: String, tag: String): String {
+        val m = Regex("<$tag\\b[^>]*>([\\s\\S]*?)</$tag>", RegexOption.IGNORE_CASE).find(body) ?: return ""
+        return m.groupValues[1].trim()
+            .removePrefix("<![CDATA[").removeSuffix("]]>").trim()
+    }
+
+    private fun searchGdelt(q: String, max: Int): List<WebSource> {
+        val url = "https://api.gdeltproject.org/api/v2/doc/doc?query=${encode(q)}" +
+            "&mode=artlist&format=json&maxrecords=$max&sort=datedesc&timespan=2d"
+        return parseGdelt(httpGet(url, "application/json"), max)
+    }
+
+    internal fun parseGdelt(json: String, max: Int = 8): List<WebSource> {
+        if (json.isBlank()) return emptyList()
+        val arr = runCatching { JSONObject(json).optJSONArray("articles") }.getOrNull() ?: return emptyList()
+        val out = mutableListOf<WebSource>()
+        for (i in 0 until arr.length()) {
+            val a = arr.optJSONObject(i) ?: continue
+            val title = a.optString("title").trim()
+            val link = a.optString("url").trim()
+            if (title.isBlank() || !link.startsWith("http")) continue
+            val details = listOf(a.optString("seendate"), a.optString("domain")).filter { it.isNotBlank() }
+                .joinToString(" · ")
+            out += WebSource(title.take(140), link, snippet(details.ifBlank { title }), origin = "news")
+            if (out.size >= max) break
+        }
+        return out
+    }
+
+    private fun searchDuckDuckGoLite(query: String, max: Int): List<WebSource> {
+        val html = httpGet("https://lite.duckduckgo.com/lite/?q=${encode(query)}&kl=wt-wt", "text/html")
+        return parseDuckDuckGoLite(html, max)
+    }
+
+    /** صفحة lite: روابط النتائج بصنف result-link والمقتطف في خلية result-snippet. */
+    internal fun parseDuckDuckGoLite(html: String, max: Int = 8): List<WebSource> {
+        if (html.isBlank()) return emptyList()
+        val links = ANCHOR.findAll(html).filter { it.value.contains("result-link") }.toList()
+        val snippets = Regex("<td[^>]*result-snippet[^>]*>([\\s\\S]*?)</td>", RegexOption.IGNORE_CASE)
+            .findAll(html).map { cleanHtml(it.groupValues[1]) }.toList()
+        return links.mapIndexedNotNull { i, m ->
+            val href = attribute(m.value, "href") ?: return@mapIndexedNotNull null
+            val url = normalizeDuckDuckGoUrl(href)
+            val title = cleanHtml(anchorBody(m.value))
+            if (!url.startsWith("http") || title.isBlank()) null
+            else WebSource(title.take(120), url, snippet(snippets.getOrNull(i).orEmpty()))
+        }.distinctBy { normalizeUrlKey(it.url) }.take(max)
+    }
+
+    private fun searchBingRss(query: String, max: Int): List<WebSource> {
+        val xml = httpGet("https://www.bing.com/search?q=${encode(query)}&format=rss&setlang=ar", "application/rss+xml,text/xml,*/*")
+        return parseRss(xml, max).map { it.copy(origin = null) }
     }
 
     /** الترتيب النهائي: مصادر MCP أولاً (توثيق معتمد)، ثم سقف سياق موحّد على الجميع. */
@@ -409,8 +570,9 @@ object WebGrounding {
         return parseWikipedia(httpGet(url, "application/json"))
     }
 
-    private fun searchWeb(query: String, max: Int = 8): List<WebSource> {
-        val url = "https://html.duckduckgo.com/html/?q=${encode(query)}&kl=wt-wt"
+    private fun searchWeb(query: String, max: Int = 8, news: Boolean = false): List<WebSource> {
+        val fresh = if (news) "&df=d" else ""
+        val url = "https://html.duckduckgo.com/html/?q=${encode(query)}&kl=wt-wt$fresh"
         return parseDuckDuckGoHtml(httpGet(url, "text/html"), max)
     }
 
@@ -464,7 +626,14 @@ object WebGrounding {
         return out
     }
 
-    private fun httpGet(url: String, accept: String): String {
+    private fun httpGet(url: String, accept: String): String =
+        runCatching { httpGetOnce(url, accept) }.getOrElse { e ->
+            // إعادة محاولة واحدة لأعطال الشبكة العابرة فقط؛ المهلة لا تُعاد حتى لا تتضاعف 7 ثوانٍ لكل خلفية.
+            if (e is java.net.SocketTimeoutException) throw e
+            httpGetOnce(url, accept)
+        }
+
+    private fun httpGetOnce(url: String, accept: String): String {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = CONNECT_TIMEOUT_MS
