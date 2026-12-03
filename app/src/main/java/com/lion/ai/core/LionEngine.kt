@@ -188,15 +188,24 @@ object LionEngine {
         return if (!rel.isNullOrBlank()) "/workspace/$rel" else file.absolutePath
     }
 
-    internal fun sanitize(name: String): String =
+        internal fun sanitize(name: String): String =
         name.replace(Regex("[^A-Za-z0-9._-]"), "_").takeLast(80).ifBlank { "lion-custom.gguf" }
 
     fun hasModel(context: Context, prefs: SharedPreferences): Boolean {
         val f = modelFile(context, prefs)
         if (!f.exists() || f.length() < 1024L * 1024L) return false
         // نموذج الكتالوج: نتأكد أن التنزيل اكتمل (الملف الجزئي له امتداد .part).
-        return !f.name.endsWith(".part")
+        if (f.name.endsWith(".part")) return false
+        // نموذج الكتالوج: حجمه المتوقع معلوم، فنرفض أي ملف ناقص بدل تشغيله ثم فشل تحميله
+        // بخطأ غامض. التسامح 5% لاختلافات إعادة الرفع. الرابط المخصص (0) لا يُفحص حجمه.
+        val expected = expectedModelBytes(prefs)
+        return expected <= 0L || f.length() >= expected * 95 / 100
     }
+
+    /** الحجم المتوقع للنموذج بالبايت، أو 0 إن كان رابطاً مخصصاً مجهول الحجم. */
+    internal fun expectedModelBytes(prefs: SharedPreferences): Long =
+        if (customUrl(prefs).isNotBlank()) 0L
+        else runCatching { model(prefs).bytes }.getOrDefault(0L)
 
     fun modelSizeText(context: Context, prefs: SharedPreferences): String {
         val f = modelFile(context, prefs)
@@ -539,6 +548,16 @@ object LionEngine {
             if (!moved) {
                 part.copyTo(target, overwrite = true)
                 part.delete()
+                        }
+            // تحقق نهائي بعد النقل: نرفض ملفاً ناقصاً بدل تشغيله ثم فشل تحميله بخطأ غامض.
+            val got = target.length()
+            val want = expectedModelBytes(prefs)
+            if (want > 0L && got < want * 95 / 100) {
+                lastError = "النموذج المنزَّل ناقص ($got من $want بايت) — أعد التنزيل."
+                progress = "❌ ملف ناقص"
+                target.delete()
+                refreshPhase(context)
+                return false
             }
             progress = "✅ اكتمل تنزيل النموذج (" + modelSizeText(context, prefs) + ")"
             lastError = ""
