@@ -62,6 +62,7 @@ import com.lion.ai.providers.PROVIDERS
 import com.lion.ai.providers.ProviderGroup
 import com.lion.ai.providers.listModels
 import com.lion.ai.tools.McpGrounding
+import com.lion.ai.tools.McpToolIndex
 import com.lion.ai.providers.providerInfo
 import com.lion.ai.tools.AiTools
 import com.lion.ai.tools.CodeAnalyzer
