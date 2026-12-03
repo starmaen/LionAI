@@ -368,6 +368,101 @@ object McpGrounding {
         return WebSource(title.take(120), url, excerpt, origin = "mcp")
     }
 
+    // ───── المساعدة التلقائية: القراءة والاستدعاء المعرفي (لكل المزودات، بلا حاجة لكلمة «ابحث») ─────
+
+    private val URL_IN_TEXT = Regex("https?://[^\\s)\\]>\"'«»،]+")
+    /** روابط تتولاها مسارات أخرى (GitHub/Drive/يوتيوب) فلا تُقرأ عبر خادم الجلب. */
+    private val OWN_HANDLED_URL = Regex("(github\\.com|raw\\.githubusercontent\\.com|drive\\.google\\.com|docs\\.google\\.com|youtu\\.be|youtube\\.com)", RegexOption.IGNORE_CASE)
+    private val FETCH_TOOL = Regex("(^|[-_])(fetch|read[-_]?url|get[-_]?url|scrape)([-_]|$)", RegexOption.IGNORE_CASE)
+    private val RECALL_TOOL = Regex("(search[-_]?nodes|search[-_]?memor|recall)", RegexOption.IGNORE_CASE)
+    private const val ASSIST_TIMEOUT_MS = 12_000L
+    private const val PAGE_EXCERPT_CHARS = 3_500
+    private const val MAX_PAGES = 2
+    private const val MIN_RECALL_CHARS = 14
+
+    /** روابط الرسالة التي يصلح قراءتها بخادم الجلب (حتى MAX_PAGES، بلا تكرار). */
+    internal fun readableUrls(text: String): List<String> =
+        URL_IN_TEXT.findAll(text).map { it.value.trimEnd('.', ',', ';', ':', '!', '؟') }
+            .filter { !OWN_HANDLED_URL.containsMatchIn(it) }.distinct().take(MAX_PAGES).toList()
+
+    /** خوادم الجلب المرشّحة: المعروفة بالمعرّف أو بالاسم، دون فحص كل الخوادم. */
+    private fun isFetchServer(s: McpServer): Boolean =
+        s.id.lowercase(Locale.ROOT).let { it == "fetch" || it == "fetch-node" || it.contains("fetch") }
+
+    private fun isMemoryServer(s: McpServer): Boolean = s.id.lowercase(Locale.ROOT) == "memory"
+
+    /**
+     * مصادر مساعدة تلقائية لكل المزودات (ويب وAPI)، مستقلة عن «البحث بالويب»:
+     *  - قراءة: كل رابط في رسالة المستخدم يُجلب عبر خادم الجلب (إن وُجد مفعّلاً) فيصل المزود محتوى الصفحة فعلاً.
+     *  - استدعاء معرفي: خادم الذاكرة (search_nodes) يُسأل بنص الرسالة فيصل المزود ما حُفظ سابقاً (includeRecall).
+     * قراءة فقط ببوابة allowed؛ نص الرسالة وحده يُرسل؛ مهلة كلية ASSIST_TIMEOUT_MS وتبريد للخادم المتعثر.
+     */
+    suspend fun assist(query: String, includeRecall: Boolean): List<WebSource> {
+        val prefs = prefsRef ?: return emptyList()
+        if (!prefs.getBoolean(PREF_ENABLED, true)) return emptyList()
+        val q = query.trim()
+        if (q.length < 4) return emptyList()
+        val now = System.currentTimeMillis()
+        val servers = runCatching { McpClient.servers(prefs) }.getOrDefault(emptyList())
+            .filter { it.enabled && now - (cooldown[it.id] ?: 0L) > COOLDOWN_MS }
+        if (servers.isEmpty()) return emptyList()
+        val tasks = mutableListOf<Task>()
+        fun start(id: String, block: () -> WebSource?) {
+            tasks += Task(id, scope.async {
+                runCatching(block).getOrElse { e ->
+                    if (shouldCooldown(e)) cooldown[id] = System.currentTimeMillis()
+                    null
+                }
+            })
+        }
+        val fetchServer = servers.firstOrNull { isFetchServer(it) }
+        if (fetchServer != null) {
+            for (url in readableUrls(q)) start(fetchServer.id) { readPage(prefs, fetchServer, url, q) }
+        }
+        val memoryServer = servers.firstOrNull { isMemoryServer(it) }
+        if (includeRecall && memoryServer != null && q.length >= MIN_RECALL_CHARS) {
+            start(memoryServer.id) { recall(prefs, memoryServer, q) }
+        }
+        if (tasks.isEmpty()) return emptyList()
+        val deadline = System.currentTimeMillis() + ASSIST_TIMEOUT_MS
+        val out = mutableListOf<WebSource>()
+        for (task in tasks) {
+            val left = (deadline - System.currentTimeMillis()).coerceAtLeast(1L)
+            val value = withTimeoutOrNull(left) { task.deferred.await() }
+            if (value != null) out += value
+            else if (!task.deferred.isCompleted) {
+                cooldown[task.serverId] = System.currentTimeMillis()
+                task.deferred.cancel()
+            }
+        }
+        lastAssist = if (out.isEmpty()) "بلا نتائج" else out.joinToString(" · ") { it.title.substringBefore(" — ") }
+        return out
+    }
+
+    @Volatile
+    private var lastAssist: String? = null
+
+    /** آخر مساعدة تلقائية (قراءة/ذاكرة) للعرض في «مدير الأدوات». */
+    fun assistStatusLine(): String? = lastAssist
+
+    private fun readPage(prefs: SharedPreferences, server: McpServer, url: String, q: String): WebSource? {
+        val tool = findTool(tools(prefs, server), FETCH_TOOL) ?: return null
+        if (!allowed(server.id, tool)) return null
+        val args = buildArgs(tool, mapOf("url" to url, "uri" to url)) ?: return null
+        val text = McpClient.callTool(prefs, server.id, tool.optString("name"), args).trim()
+        if (text.length < 40) return null
+        val excerpt = LocalRag.select(text, q, PAGE_EXCERPT_CHARS).trim().ifBlank { text.take(PAGE_EXCERPT_CHARS) }
+        return WebSource("قراءة الرابط — " + url.removePrefix("https://").removePrefix("http://").take(80), url, excerpt, origin = "mcp")
+    }
+
+    private fun recall(prefs: SharedPreferences, server: McpServer, q: String): WebSource? {
+        val tool = findTool(tools(prefs, server), RECALL_TOOL) ?: return null
+        if (!allowed(server.id, tool)) return null
+        val args = buildArgs(tool, searchValues(q)) ?: return null
+        val text = McpClient.callTool(prefs, server.id, tool.optString("name"), args)
+        return toSource("ذاكرة المعرفة — ${server.name}", originOf(server), text, q)
+    }
+
     /**
      * يبني وسائط الأداة من قيم مسمّاة (مفاتيح مطبَّعة بلا شرطات ولا حروف كبيرة) حسب مخطط الأداة الفعلي.
      * null إن بقيت وسيطة إلزامية بلا قيمة (فلا نرسل استدعاءً ناقصاً).

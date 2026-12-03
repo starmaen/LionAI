@@ -37,6 +37,20 @@ object McpToolIndex {
         RegexOption.IGNORE_CASE
     )
 
+    /** دور الخادم المعروف (قراءة/بحث/تحليل/إنشاء) ليختار المزود الخادم المناسب للمهمة من أول نظرة. */
+    internal fun roleOf(serverId: String): String? = when (serverId.trim().lowercase()) {
+        "fetch", "fetch-node" -> "قراءة صفحات الويب من الروابط"
+        "filesystem" -> "قراءة الملفات وإنشاؤها (الكتابة بإذن)"
+        "git" -> "قراءة المستودع وتاريخه وفروقه"
+        "memory" -> "ذاكرة معرفية: تحليل وحفظ ما يُتعلَّم"
+        "sequential-thinking" -> "تحليل: تفكيك المسائل المعقدة بخطوات"
+        "sqlite" -> "تحليل بيانات بالاستعلام"
+        "time" -> "الوقت والمناطق الزمنية"
+        "context7", "deepwiki", "mslearn", "cloudflare", "aws", "javadocs", "svelte", "tanstack" -> "توثيق وبحث تقني"
+        "exa", "tavily", "parallel", "keenable", "jina", "brave" -> "بحث الويب"
+        else -> null
+    }
+
     fun update(serverId: String, tools: JSONArray) {
         val list = ArrayList<Entry>(tools.length())
         for (i in 0 until tools.length()) {
@@ -138,6 +152,9 @@ object McpToolIndex {
         sb.append("{\"server\":\"<المعرّف>\",\"tool\":\"<الأداة>\",\"args\":{...}}. ")
         sb.append("الحقل الذي يليه * إلزامي؛ لا تخمّن وسائط غير مذكورة (mcp_list_tools يعرض التفاصيل). ")
         sb.append("استعملها للبحث والتوثيق وإثراء العمل بدل التخمين، ولا ترسل إليها أسراراً.\n")
+        sb.append("قاعدة الاستخدام التلقائي (لا تنتظر أن يذكر المستخدم MCP): للقراءة (رابط/ملف/مستودع) استعمل خادم القراءة قبل التخمين؛ ")
+        sb.append("للبحث استعمل خوادم البحث والتوثيق؛ للتحليل المعقد فكّك المشكلة بخادم التفكير/الذاكرة؛ ")
+        sb.append("ولإنشاء محتوى أو حفظه (ملف/ذاكرة) استعمل أدوات الكتابة بعد إذن المستخدم.\n")
         for (server in servers) {
             if (sb.length > MAX_BLOCK_CHARS) {
                 sb.append("… بقية الخوادم عبر mcp_servers\n")
@@ -147,7 +164,9 @@ object McpToolIndex {
             val fail = failures[server.id]
             when {
                 snap != null && snap.tools.isNotEmpty() -> {
-                    sb.append('[').append(server.id).append("] ").append(server.name).append('\n')
+                    sb.append('[').append(server.id).append("] ").append(server.name)
+                    roleOf(server.id)?.let { sb.append(" — دوره: ").append(it) }
+                    sb.append('\n')
                     snap.tools.take(MAX_TOOLS_PER_SERVER).forEach { e ->
                         sb.append("- ").append(e.name).append('(').append(e.params).append(')')
                         if (e.description.isNotBlank()) sb.append(" — ").append(e.description)

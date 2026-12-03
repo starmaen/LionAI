@@ -78,4 +78,10 @@ class McpToolIndexTest {
     @Test fun promptBlockIsEmptyWithoutServers() {
         assertEquals("", McpToolIndex.promptBlock(FakePrefs()))
     }
+
+    @Test fun rolesAreKnownForReferenceServers() {
+        assertEquals("قراءة صفحات الويب من الروابط", McpToolIndex.roleOf("fetch"))
+        assertEquals("بحث الويب", McpToolIndex.roleOf(" Brave "))
+        org.junit.Assert.assertNull(McpToolIndex.roleOf("custom-x"))
+    }
 }
