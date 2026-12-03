@@ -76,6 +76,38 @@ object McpToolIndex {
         failures.remove(serverId)
     }
 
+    /**
+     * يسجّل فشل ربط صريحاً (يُستدعى من McpLink) فيرى المزوّد «غير متاح الآن + السبب»
+     * بدل الانتظار حتى نهاية TTL أو الادّعاء بأن الأدوات متاحة.
+     */
+    fun fail(serverId: String, message: String) {
+        snapshots.remove(serverId)
+        failures[serverId.trim()] = Failure(System.currentTimeMillis(), message.take(200))
+    }
+
+    /**
+     * يُسقط لقطات الخوادم التي لم تعد مفعّلة/موجودة.
+     * كان الفهرس يحتفظ بأدوات خادم حُذف، فيحاول المزوّد استدعاءها ويفشل بلا سبب واضح.
+     */
+    fun pruneTo(aliveIds: Set<String>) {
+        val keep = aliveIds.map { it.trim() }.toSet()
+        snapshots.keys.filter { it !in keep }.forEach { clear(it) }
+    }
+
+    /** عدد الخوادم المربوطة فعلياً (لقطة أدوات حقيقية) — يُعرض في «مدير الأدوات». */
+    fun linkedCount(): Int = snapshots.count { it.value.tools.isNotEmpty() }
+
+    /** ملخّص ربط لكل خادم: عدد الأدوات وكمّ القراءة فقط، أو سبب الفشل. */
+    fun summary(serverId: String): String? {
+        val key = serverId.trim()
+        snapshots[key]?.let { snap ->
+            val ro = snap.tools.count { it.readOnly }
+            return "${snap.tools.size} أداة ($ro قراءة فقط)"
+        }
+        failures[key]?.let { return "غير متاح: ${it.message}" }
+        return null
+    }
+
     /** هل الأداة معلنة/معروفة كقراءة فقط؟ مجهول = false (يخضع لبوابة الكتابة). */
     fun isReadOnly(serverId: String, tool: String): Boolean =
         snapshots[serverId.trim()]?.tools?.firstOrNull { it.name == tool.trim() }?.readOnly == true
@@ -166,6 +198,12 @@ object McpToolIndex {
                 snap != null && snap.tools.isNotEmpty() -> {
                     sb.append('[').append(server.id).append("] ").append(server.name)
                     roleOf(server.id)?.let { sb.append(" — دوره: ").append(it) }
+                    // الصيغة التي يخدمها الخادم تُذكر صراحة، فيختاره المزوّد للمهمة المناسبة
+                    // بدل «استعمل خوادم البحث» المبهم الذي يجعل كل الخوادم متكافئة.
+                    McpAspectPolicy.aspectsOf(server.id)?.let { serves ->
+                        sb.append(" — يخدم: ")
+                            .append(serves.joinToString("/") { McpAspectPolicy.label(it) })
+                    }
                     sb.append('\n')
                     snap.tools.take(MAX_TOOLS_PER_SERVER).forEach { e ->
                         sb.append("- ").append(e.name).append('(').append(e.params).append(')')

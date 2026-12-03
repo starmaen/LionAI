@@ -8,6 +8,8 @@ import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import com.lion.ai.providers.ChatTurn
 import com.lion.ai.providers.LlmClient
+import com.lion.ai.tools.McpGrounding
+import com.lion.ai.web.WebSource
 import com.lion.ai.tools.AiTools
 import com.lion.ai.tools.ToolGroup
 import com.lion.ai.web.WebChatRuntime
@@ -325,6 +327,18 @@ object OperationsRoom {
         val agents = apiRoutes.take(MAX_EVIDENCE_AGENTS)
         if (agents.isEmpty()) return Evidence("", emptyList())
         onLog("جمع الأدلة بأدوات القراءة")
+        // تأريض MCP في مسار غرفة العمليات أيضاً: كان الاستدعاء الوحيد من LionApp/WebGrounding،
+        // فاجتماع القرار — وهو المسار الذي يُنتج الجواب النهائي — كان يقرر بلا مصادر MCP إطلاقاً.
+        // قراءة فقط وبمهلة داخلية، وفشلها لا يمنع الاجتماع.
+        val mcpFacts = runCatching {
+            runBlocking {
+                McpGrounding.sources(userText, technical = true) +
+                    McpGrounding.assist(userText, includeRecall = true)
+            }
+        }.getOrDefault(emptyList<WebSource>())
+        if (mcpFacts.isNotEmpty()) {
+            onLog("مصادر MCP للاجتماع: " + mcpFacts.size)
+        }
         val pool = Executors.newFixedThreadPool(agents.size)
         val deadline = System.currentTimeMillis() + EVIDENCE_MS + 10_000L
         try {
@@ -356,7 +370,13 @@ object OperationsRoom {
             }
             if (facts.isEmpty()) onLog("ℹ️ لم تستخدم الأدوات فعلاً؛ يستمر الاجتماع بلا أدلة")
             else onLog("جُمعت أدلة بـ ${used.size} استدعاء أداة")
-            return Evidence(facts.distinct().joinToString("\n\n---\n\n").take(MAX_EVIDENCE_CHARS), used.distinct())
+            val mcpBlock = mcpFacts.joinToString("\n\n") { f ->
+                "[MCP: ${f.title}] ${f.url}\n${f.snippet}"
+            }
+            val merged = (facts.distinct() + listOfNotNull(mcpBlock.takeIf { it.isNotBlank() }))
+                .joinToString("\n\n---\n\n")
+                .take(MAX_EVIDENCE_CHARS)
+            return Evidence(merged, used.distinct())
         } finally {
             pool.shutdownNow()
         }
