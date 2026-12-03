@@ -118,9 +118,12 @@ dependencies {
     implementation("com.google.mlkit:text-recognition:16.0.1")
         implementation("org.apache.commons:commons-compress:1.28.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
+    // عرض GIF المتحرك وتشغيل الفيديو داخل الدردشة
+    implementation("io.coil-kt:coil-gif:2.7.0")
+    implementation("androidx.media3:media3-exoplayer:1.4.1")
+    implementation("androidx.media3:media3-ui:1.4.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.1")
 }
-

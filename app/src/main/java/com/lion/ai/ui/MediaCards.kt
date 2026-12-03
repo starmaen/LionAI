@@ -1,0 +1,235 @@
+package com.lion.ai.ui
+
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import android.util.Base64
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.media3.common.MediaItem
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import coil.ImageLoader
+import coil.compose.AsyncImage
+import coil.decode.GifDecoder
+import coil.decode.ImageDecoderDecoder
+import com.lion.ai.data.FileDelivery
+import com.lion.ai.data.MediaDownloader
+import com.lion.ai.tools.FileTools
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/** بطاقات عرض الصور والفيديو في الدردشة: عرض، تكبير، تشغيل، تنزيل، ومشاركة. */
+
+internal val IMAGE_EXTS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp")
+internal val VIDEO_EXTS = setOf("mp4", "webm", "mov", "m4v", "3gp", "mkv")
+
+internal fun isVideoUrl(url: String): Boolean {
+    if (url.startsWith("data:video/")) return true
+    val ext = url.substringBefore('?').substringBefore('#').substringAfterLast('.', "").lowercase()
+    return ext in VIDEO_EXTS
+}
+
+private var sharedLoader: ImageLoader? = null
+
+/** محمّل صور واحد للتطبيق يدعم GIF المتحرك. */
+private fun mediaImageLoader(context: Context): ImageLoader = synchronized(MediaCardsLock) {
+    sharedLoader ?: ImageLoader.Builder(context.applicationContext)
+        .components {
+            if (Build.VERSION.SDK_INT >= 28) add(ImageDecoderDecoder.Factory()) else add(GifDecoder.Factory())
+        }
+        .build()
+        .also { sharedLoader = it }
+}
+
+private object MediaCardsLock
+
+/** data: يُفك إلى ByteArray، وfile:// إلى File، وغير ذلك يبقى رابطاً. */
+private fun mediaModel(url: String): Any = when {
+    url.startsWith("data:") -> runCatching {
+        Base64.decode(url.substringAfter("base64,", ""), Base64.DEFAULT)
+    }.getOrNull() ?: url
+    url.startsWith("file://") -> File(Uri.parse(url).path ?: url)
+    else -> url
+}
+
+/** يجلب المصدر إلى مساحة العمل ثم ينفّذ الإجراء (تنزيل/مشاركة). */
+@Composable
+private fun MediaActions(source: String) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+
+    fun withMedia(action: (File) -> Unit) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            val file = withContext(Dispatchers.IO) { MediaDownloader.toWorkspace(context, source) }
+            busy = false
+            if (file == null) {
+                Toast.makeText(context, "تعذّر جلب الملف", Toast.LENGTH_SHORT).show()
+            } else {
+                action(file)
+            }
+        }
+    }
+
+    Row(Modifier.padding(horizontal = 6.dp)) {
+        TextButton(enabled = !busy, onClick = {
+            withMedia { f ->
+                val saved = FileDelivery.saveFile(context, f)
+                Toast.makeText(
+                    context,
+                    if (saved != null) "حُفظ في $saved" else "تعذّر الحفظ",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }) { Text(if (busy) "…" else "⬇ تنزيل", color = Color(0xFFEDEDED), fontSize = 12.sp) }
+        TextButton(enabled = !busy, onClick = {
+            withMedia { f ->
+                if (!FileDelivery.share(context, f)) {
+                    Toast.makeText(context, "تعذّرت المشاركة", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }) { Text("مشاركة", color = Color(0xFF9A9A9A), fontSize = 12.sp) }
+    }
+}
+
+@Composable
+internal fun ImageCard(url: String) {
+    val context = LocalContext.current
+    val loader = remember { mediaImageLoader(context) }
+    val model = remember(url) { mediaModel(url) }
+    var full by remember { mutableStateOf(false) }
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = Color(0xFF1E1E1E),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)
+    ) {
+        Column {
+            AsyncImage(
+                model = model,
+                contentDescription = "صورة من المحادثة",
+                imageLoader = loader,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { full = true },
+                contentScale = ContentScale.FillWidth
+            )
+            MediaActions(url)
+        }
+    }
+    if (full) {
+        Dialog(
+            onDismissRequest = { full = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                Modifier.fillMaxSize().background(Color.Black).clickable { full = false },
+                contentAlignment = Alignment.Center
+            ) {
+                AsyncImage(
+                    model = model,
+                    contentDescription = "صورة بملء الشاشة",
+                    imageLoader = loader,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Fit
+                )
+            }
+        }
+    }
+}
+
+/** لا يُنشأ المشغّل إلا بعد الضغط، فلا تُحمَّل الفيديوهات كلها عند فتح المحادثة. */
+@Composable
+internal fun VideoCard(url: String) {
+    var started by remember(url) { mutableStateOf(false) }
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = Color(0xFF1E1E1E),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)
+    ) {
+        Column {
+            if (!started) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(200.dp)
+                        .background(Color(0xFF111111))
+                        .clickable { started = true },
+                    contentAlignment = Alignment.Center
+                ) { Text("▶  تشغيل الفيديو", color = Color.White, fontSize = 15.sp) }
+            } else {
+                VideoPlayer(url)
+            }
+            MediaActions(url)
+        }
+    }
+}
+
+@Composable
+private fun VideoPlayer(url: String) {
+    val context = LocalContext.current
+    val exo = remember(url) {
+        ExoPlayer.Builder(context).build().apply {
+            setMediaItem(MediaItem.fromUri(url))
+            prepare()
+            playWhenReady = true
+        }
+    }
+    DisposableEffect(exo) { onDispose { exo.release() } }
+    AndroidView(
+        factory = { ctx ->
+            PlayerView(ctx).apply {
+                player = exo
+                useController = true
+            }
+        },
+        modifier = Modifier.fillMaxWidth().height(220.dp)
+    )
+}
+
+/** [[FILE:path]]: الصور والفيديو تُعرض مباشرة، وغيرها بطاقة ملف عادية. */
+@Composable
+internal fun FileOrMediaCard(path: String, context: Context) {
+    val file = remember(path) { FileDelivery.file(context, path) }
+    val ext = path.substringAfterLast('.', "").lowercase()
+    when {
+        file != null && ext in IMAGE_EXTS -> ImageCard("file://" + file.absolutePath)
+        file != null && ext in VIDEO_EXTS -> VideoCard("file://" + file.absolutePath)
+        else -> FileCard(path, context)
+    }
+}
