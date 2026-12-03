@@ -1343,8 +1343,17 @@ fun LionApp() {
             }
             val sources = if (answeringViaWeb || mcpAssist.isEmpty()) searchSources
                 else WebGrounding.finalizeSources(searchSources + mcpAssist)
-            val mcpWebBlock = if (answeringViaWeb && mcpAssist.isNotEmpty())
-                "\n\n" + WebGrounding.contextBlock(WebGrounding.finalizeSources(mcpAssist), devMode = false) else ""
+            // مزود الويب كان يستلم المساعدة التلقائية (قراءة الروابط/الذاكرة) فقط، بينما مصادر MCP
+            // من Context7/DeepWiki/خوادم التوثيق تُحسب ثم تُهمَل له — أي «ربط شكلي» في نصف المسار.
+            // الآن تصل مصادر MCP (origin="mcp") إلى مزود الويب أيضاً، لكن مقتطفات البحث العامة تبقى
+            // مستبعدة عنه عمداً لأنها تُفسد صفحة المحادثة الحيّة.
+            val mcpSourcesForWeb = (sources.filter { it.origin == "mcp" } + mcpAssist)
+                .distinctBy { it.url }
+            val mcpWebBlock = if (answeringViaWeb && mcpSourcesForWeb.isNotEmpty())
+                "\n\n" + WebGrounding.contextBlock(
+                    WebGrounding.finalizeSources(mcpSourcesForWeb),
+                    devMode = false
+                ) else ""
             val driveContext = if (image == null && modeProfile.allowTools &&
                 ConnectorAuth.isConnected(prefs, "google_drive")
             ) {
