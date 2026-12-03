@@ -707,6 +707,19 @@ private fun ToolManagerTab(
             color = T_MUTED,
             fontSize = 11.sp
         )
+        // دليل الربط الفعلي: كم خادماً أعلن أدواته فعلاً (tools/list حقيقي) لا كم خادماً محفوظاً.
+        Text(
+            "خوادم مربوطة فعلياً: " + McpToolIndex.linkedCount() +
+                " — " + (McpGrounding.assistStatusLine()?.let { "مساعدة: $it" } ?: "لا مساعدة بعد"),
+            color = T_MUTED,
+            fontSize = 11.sp
+        )
+        // خصوصية قابلة للقراءة: ما يخرج فعلاً إلى الخدمات الخارجية، بنص صريح لا في التوثيق وحده.
+        Text(
+            McpGrounding.privacyNote(),
+            color = T_MUTED,
+            fontSize = 10.sp
+        )
         Spacer(Modifier.height(10.dp))
         HorizontalDivider(color = Color(0xFF2A2A2A))
         Spacer(Modifier.height(10.dp))
