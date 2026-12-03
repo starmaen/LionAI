@@ -13,6 +13,8 @@ import java.util.Locale
 /**
  * أخبار حيّة مجانية بلا مفاتيح عبر RSS: Google News (سياسة/تقنية/رياضة/عالم + بحث حر)
  * وBBC وAl Jazeera. تُرجع WebSource بأصل "news" لتُحقن في سياق أي مزود كما تفعل WebGrounding.
+ *
+ * كل الأنماط مكتوبة على النص المطبَّع (انظر norm): بلا تشكيل، أ/إ/آ→ا، ى→ي، ة→ه.
  */
 object WebNews {
     enum class Topic { WORLD, POLITICS, TECH, SPORTS, BUSINESS, GENERAL }
@@ -29,16 +31,17 @@ object WebNews {
             "لا تقل إنك لا تملك وصولاً للويب أو للأخبار، فالبيانات أمامك."
 
     private val NEWS_INTENT = Regex(
-        "(اخبار|خبر|عاجل|مستجدات|احداث|حدث|ماذا حدث|ما الجديد|جديد|headlines|news|breaking|" +
-            "latest|what happened|مباراة|مباريات|نتيجة|نتائج|ترتيب الدوري|score)"
+        "(اخبار|خبر|عاجل|مستجدات|احداث|ماذا حدث|ما الجديد|headlines|\\bnews\\b|breaking|" +
+            "what happened|مباراه|مباريات|ترتيب الدوري)"
     )
-    private val POLITICS = Regex("(سياس|رئيس|حكوم|انتخاب|حرب|وزير|برلمان|politic|election|president|war|government)")
-    private val TECH = Regex("(تقن|تكنولوج|ذكاء اصطناعي|هاتف|ابل|جوجل|اندرويد|tech|ai\\b|apple|google|openai|chip|software|phone)")
-    private val SPORTS = Regex("(رياض|كرة|مباراة|دوري|كاس|بطولة|لاعب|sport|football|soccer|nba|match|league|score)")
-    private val BUSINESS = Regex("(اقتصاد|اسهم|بورصة|اسعار|نفط|ذهب|دولار|business|market|stocks|economy|oil)")
+    private val POLITICS = Regex("(سياس|رئيس|حكوم|انتخاب|حرب|وزير|برلمان|politic|election|president|\\bwar\\b|government)")
+    private val TECH = Regex("(تقن|تكنولوج|ذكاء اصطناعي|هاتف|ابل|جوجل|اندرويد|\\btech|\\bai\\b|apple|google|openai|software|phone)")
+    private val SPORTS = Regex("(رياض|كره|مباراه|مباريات|دوري|كاس|بطول|لاعب|sport|football|soccer|\\bnba\\b|\\bmatch|league)")
+    private val BUSINESS = Regex("(اقتصاد|اسهم|بورصه|نفط|ذهب|دولار|business|market|stocks|economy|\\boil\\b)")
+    private val WORLD = Regex("(عالم|دول|world|global)")
     private val FILLER = Regex(
-        "(اخر|احدث|اهم|الاخبار|اخبار|خبر|العالمية|العالم|اليوم|الان|عاجل|ماذا|حدث|جديد|لي|هل|ما|هي|" +
-            "السياسية|التقنية|الرياضية|الاقتصادية|سياسة|تقنية|رياضة|اقتصاد|" +
+        "(اخر|احدث|اهم|الاخبار|اخبار|خبر|العالميه|العالم|اليوم|الان|عاجل|ماذا|حدث|جديد|لي|هل|ما|هي|" +
+            "السياسيه|التقنيه|الرياضيه|الاقتصاديه|سياسه|تقنيه|رياضه|اقتصاد|" +
             "latest|news|today|top|headlines|about|the|of|in|what|is|are|any)"
     )
 
@@ -47,26 +50,19 @@ object WebNews {
         .replace(Regex("[أإآ]"), "ا")
         .replace('ى', 'ي')
         .replace('ة', 'ه')
-        .replace("ه ", " ")
         .replace(Regex("\\s+"), " ")
         .trim()
 
-    // ملاحظة: التطبيع يحوّل ة→ه ثم يحذف ه المنتهية، لذا الأنماط أعلاه مكتوبة بصيغة مطبّعة.
-    private fun normForMatch(text: String): String = norm(text).replace("ه", "")
-
-    fun isNewsQuery(text: String): Boolean {
-        val n = normForMatch(text)
-        return NEWS_INTENT.containsMatchIn(n.replace("ه", ""))
-    }
+    fun isNewsQuery(text: String): Boolean = NEWS_INTENT.containsMatchIn(norm(text))
 
     fun topicOf(text: String): Topic {
-        val n = normForMatch(text)
+        val n = norm(text)
         return when {
             SPORTS.containsMatchIn(n) -> Topic.SPORTS
             TECH.containsMatchIn(n) -> Topic.TECH
             POLITICS.containsMatchIn(n) -> Topic.POLITICS
             BUSINESS.containsMatchIn(n) -> Topic.BUSINESS
-            Regex("(عالم|دول|world|global)").containsMatchIn(n) -> Topic.WORLD
+            WORLD.containsMatchIn(n) -> Topic.WORLD
             else -> Topic.GENERAL
         }
     }
@@ -75,7 +71,7 @@ object WebNews {
     internal fun specificTerms(text: String): String =
         text.replace(Regex("[؟?!.،,:؛;]"), " ")
             .split(Regex("\\s+"))
-            .filter { it.isNotBlank() && !FILLER.matches(normForMatch(it)) && normForMatch(it).length > 1 }
+            .filter { it.isNotBlank() && !FILLER.matches(norm(it)) && norm(it).length > 1 }
             .joinToString(" ")
             .trim()
 
@@ -163,7 +159,7 @@ object WebNews {
                 append(" · ").append(item.feed)
                 if (item.summary.isNotBlank()) append(" — ").append(item.summary)
                 item.image?.let { append(" 🖼 ").append(it) }
-            }.take(MAX_SNIPPET + 200)
+            }
             WebSource(item.title.take(160), item.link, snippet, origin = "news")
         }
     }
@@ -179,9 +175,11 @@ object WebNews {
     }
 
     private val ITEM = Regex("(?is)<item[^>]*>(.*?)</item>")
+
     private fun tag(block: String, name: String): String =
         Regex("(?is)<$name[^>]*>(.*?)</$name>").find(block)?.groupValues?.get(1).orEmpty()
             .replace(Regex("(?s)<!\\[CDATA\\[(.*?)]]>"), "$1").trim()
+
     private fun attr(block: String, tagName: String, attrName: String): String? =
         Regex("(?is)<$tagName\\b[^>]*\\b$attrName=[\"']([^\"']+)[\"']").find(block)?.groupValues?.get(1)
 
