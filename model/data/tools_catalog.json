@@ -440,6 +440,18 @@
   "connector": null
  },
  {
+  "name": "image_generate",
+  "group": "web",
+  "args": {
+   "prompt": "a red lion at sunset, digital art",
+   "width": 1024,
+   "height": 1024
+  },
+  "description": "توليد صورة من وصف نصي (الوصف بالإنجليزية يعطي نتيجة أفضل) وحفظها في media/ وعرضها في الدردشة بطاقة قابلة للتنزيل والمشاركة",
+  "write": false,
+  "connector": null
+ },
+ {
   "name": "web_api",
   "group": "web",
   "args": {
@@ -495,6 +507,18 @@
    "max_chars": 3000
   },
   "description": "بحث عام ثم قراءة أفضل الصفحات كاملة بالتوازي للمسائل التقنية والأخطاء",
+  "write": false,
+  "connector": null
+ },
+ {
+  "name": "dependency_audit",
+  "group": "web",
+  "args": {
+   "path": "",
+   "online": true,
+   "max_files": 5000
+  },
+  "description": "تدقيق الاعتماديات الثابتة ومقارنة النسخ؛ وعند online=true يستعلم OSV عن الثغرات المعروفة ويذكر نسخة الإصلاح",
   "write": false,
   "connector": null
  },
@@ -1139,18 +1163,6 @@
   },
   "description": "ترجمة كود إلى لغة أخرى وحفظ الناتج داخل مساحة العمل",
   "write": true,
-  "connector": null
- },
- {
-  "name": "dependency_audit",
-  "group": "code",
-  "args": {
-   "path": "",
-   "online": true,
-   "max_files": 5000
-  },
-  "description": "تدقيق المكتبات: Gradle/Maven/npm/Python/Dart/Rust/Go + ثغرات OSV + تعارض الإصدارات",
-  "write": false,
   "connector": null
  },
  {
