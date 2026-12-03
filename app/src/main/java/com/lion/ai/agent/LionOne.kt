@@ -176,6 +176,18 @@ internal object LionOne {
         LionContext.fit(history, LionContext.historyBudget(ctx, system, message, 0))
     }.getOrDefault(history)
 
+        /**
+     * كتلة أدوات MCP الحقيقية (الخوادم المفعّلة + أسماء أدواتها + وسائطها) تُحقن في تعليمات
+     * طلب النموذج، فيعرف الوكيل ما هو متاح فعلاً ويستدعي mcp_call بوسائط صحيحة من أول محاولة
+     * بدل التخمين أو استهلاك جولة كاملة على mcp_list_tools. فارغة إن لم يوجد خادم مفعّل.
+     */
+    fun mcpBlock(systemPrompt: String): String {
+        // تعليمات الوكيل تحمل كتلة MCP أصلاً (AiTools) — لا نكررها في السياق.
+        if (systemPrompt.contains("خوادم MCP المتصلة")) return ""
+        val prefs = ContextHolder.peek()?.let { SecurePrefs.get(it) } ?: return ""
+        return runCatching { McpToolIndex.promptBlock(prefs) }.getOrDefault("")
+    }
+
     fun markGood(r: Route) { lastGood = r.key; badUntil.remove(r.key) }
     fun markBad(r: Route) { badUntil[r.key] = System.currentTimeMillis() + COOLDOWN_MS; if (lastGood == r.key) lastGood = null }
 
@@ -334,17 +346,16 @@ internal fun LlmClient.callLionOneTools(
     systemPrompt: String,
     tools: JSONArray
 ): LlmClient.ToolReply {
-    val task = LionOne.task(model, message)
-    val system = LionOne.systemFor(systemPrompt, task) + LionLearn.contextFor(message)
-    // مزودات البوابة القوية تتبع بروتوكول [[TOOL]] النصي بثبات أكبر بكثير من نموذج 1.5B المحلي:
-    // فإن وُجدت بوابة بمفتاح نذهب للرد النصي (الذي يقدّم البوابة)، والمحلي يبقى احتياطاً.
-    if (LionOne.remoteFirstActive(apiKey)) {
-        val remoteText = callLionOne(message, apiKey, model, history, null, systemPrompt)
-        return LlmClient.ToolReply(remoteText, emptyList())
-    }
+        val task = LionOne.task(model, message)
+    val system = LionOne.systemFor(systemPrompt, task) + LionLearn.contextFor(message) +
+        LionOne.mcpBlock(systemPrompt)
+    // لا نغادر مسار الأدوات عند تفضيل المزودات البعيدة: نجرب الأدوات الأصلية على كل المسارات
+    // بالترتيب ونعيد أول رد يحمل tool_calls حقيقية. الرد النصي من مسار لا يدعم الأدوات يُحفظ
+    // احتياطاً ولا يقطع المحاولة على بقية المسارات (خصوصاً المحرّك المحلي).
+    var textFallback: String? = null
     for (route in LionOne.routes(apiKey)) {
-        // البوابة لا تعيد tool_calls موثوقة في كل مزوداتها؛ الأدوات تُطلب من المسارات المحلية.
-        if (route.key.startsWith("gw:")) continue
+        // بوابة بلا مفتاح لا معنى لمحاولة الأدوات عليها.
+        if (route.key.startsWith("gw:") && route.token.isBlank()) continue
         if (route.key == "engine" && !LionEngine.ensureReady()) {
             continue
         }
@@ -353,15 +364,21 @@ internal fun LlmClient.callLionOneTools(
                 route.url, route.token, route.model, history, message, system, tools,
                 extraHeaders = if (route.token.isBlank()) emptyMap() else mapOf("X-Api-Key" to route.token)
             )
-            if (turn.calls.isNotEmpty() || turn.text.isNotBlank()) {
+            if (turn.calls.isNotEmpty()) {
                 LionOne.markGood(route)
                 recordSuccess(LionOne.ID, "lion-1 · ${route.label} · tools")
                 return turn
+            }
+            if (turn.text.isNotBlank() && textFallback == null) {
+                LionOne.markGood(route)
+                textFallback = turn.text
             }
         } catch (e: Exception) {
             LionOne.markBad(route)
         }
     }
+    // مسار أعاد نصاً بلا tool_calls: نعيده بدل إهدار جولة كاملة على المزود.
+    textFallback?.let { return LlmClient.ToolReply(it, emptyList()) }
     // لا مسار دعم الأدوات: نعود للرد النصي (فيحلّله ToolAgent ببروتوكول النص).
     val text = callLionOne(message, apiKey, model, history, null, systemPrompt)
     return LlmClient.ToolReply(text, emptyList())
