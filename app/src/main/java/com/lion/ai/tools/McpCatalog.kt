@@ -135,12 +135,6 @@ object McpCatalog {
             description = "البحث في مجموعات البيانات الفرنسية المفتوحة وتحليلها (قراءة فقط)."
         ),
         McpCatalogEntry(
-            "openagents", "OpenAgents Docs — وثائق وأسعار", remote = true,
-            target = "https://openagents.com/mcp/docs",
-            needsToken = false,
-            description = "وثائق OpenAgents وأسعار النماذج (قراءة فقط)."
-        ),
-        McpCatalogEntry(
             "svelte", "Svelte Docs — توثيق Svelte وSvelteKit الرسمي", remote = true,
             target = "https://mcp.svelte.dev/mcp",
             needsToken = false,

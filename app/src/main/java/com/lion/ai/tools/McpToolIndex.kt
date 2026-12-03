@@ -1,6 +1,7 @@
 package com.lion.ai.tools
 
 import android.content.SharedPreferences
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
@@ -24,6 +25,11 @@ object McpToolIndex {
 
     private const val TTL_MS = 10 * 60 * 1000L
     private const val RETRY_AFTER_FAIL_MS = 60 * 1000L
+    /**
+     * خادم بطيء (gitmcp مثلاً: initialize وحده ~11 ثانية بتجربة فعلية) لا يجوز أن يحتجز
+     * المُهيّئ بينما بقية الخوادم بلا أدوات. الرحلات البطيئة تُنفَّذ بعد السريعة.
+     */
+    private const val SLOW_ROUND_TRIP_MS = 4_000L
     private const val MAX_TOOLS_PER_SERVER = 25
     private const val MAX_BLOCK_CHARS = 3_500
 
@@ -226,9 +232,14 @@ object McpToolIndex {
     }
 
     /** يحدّث فهرس الخوادم المفعّلة في خيط خلفي (دون حجب)، مع تبريد بعد الفشل. */
+    /** آخر زمن استجابة مُقاس لكل خادم — يُستخدم للترتيب ولمنع تجمّد المُهيّئ على خادم بطيء. */
+    private val lastLatency = ConcurrentHashMap<String, Long>()
+
     fun refreshAsync(prefs: SharedPreferences, force: Boolean = false) {
         val now = System.currentTimeMillis()
         val servers = runCatching { McpClient.servers(prefs) }.getOrDefault(emptyList()).filter { it.enabled }
+            // السريع أولاً: خادم بزمن استجابة معروف سيئ يُؤجَّل فلا يؤخّر ظهور بقية الأدوات.
+            .sortedBy { lastLatency[it.id] ?: 0L }
         for (server in servers) {
             val snap = snapshots[server.id]
             val fail = failures[server.id]
@@ -238,7 +249,14 @@ object McpToolIndex {
             if (!inFlight.add(server.id)) continue
             val worker = Thread {
                 try {
+                    val t0 = System.currentTimeMillis()
                     McpClient.listTools(prefs, server.id)
+                    val ms = System.currentTimeMillis() - t0
+                    lastLatency[server.id] = ms
+                    if (ms >= SLOW_ROUND_TRIP_MS) {
+                        // يُسجَّل كملاحظة لا كفشل: الخادم يعمل، لكنه بطيء ويجب ألا يعطّل غيره.
+                        Log.i("McpToolIndex", "بطيء: ${server.id} ${ms}ms")
+                    }
                 } catch (e: Exception) {
                     val msg = e.message.orEmpty().ifBlank { e.javaClass.simpleName }
                     failures[server.id] = Failure(System.currentTimeMillis(), oneLine(msg, 120))

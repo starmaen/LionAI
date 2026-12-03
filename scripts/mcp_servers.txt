@@ -4,6 +4,7 @@
 # «تتطلب TOKEN غير المضبوط» بدل أن تُحتسب فاشلة بلا سبب.
 
 # ── بعيدة بلا توكن (يجب أن تعمل من أول تشغيل في التطبيق) ──
+# حُذف openagents (404 مؤكد بالفحص الفعلي 2026-12-03) من الكتالوج وهذه القائمة.
 context7|http|https://mcp.context7.com/mcp
 deepwiki|http|https://mcp.deepwiki.com/mcp
 mslearn|http|https://learn.microsoft.com/api/mcp
@@ -18,7 +19,6 @@ keenable|http|https://api.keenable.ai/mcp
 parallel|http|https://search.parallel.ai/mcp
 emem|http|https://emem.dev/mcp
 datagouv|http|https://mcp.data.gouv.fr/mcp
-openagents|http|https://openagents.com/mcp/docs
 svelte|http|https://mcp.svelte.dev/mcp
 tanstack|http|https://mcp.tanstack.com/mcp
 
