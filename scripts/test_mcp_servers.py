@@ -59,6 +59,9 @@ def classify(r: "Result", token_env: str) -> str:
     err = r.error or ""
     if "rate limit" in err.lower() or "hit the free-tier" in err.lower():
         return CAT_RATE
+    # 429 = حصة مؤقتة لا عطل: huggingface ردّ 429 ثم نجح بعد ثوانٍ (تحقّق متكرر).
+    if "429" in err or "Too Many Requests" in err:
+        return CAT_RATE
     if token_env and not os.environ.get(token_env):
         return CAT_NEEDS_AUTH
     if "401" in err or "Unauthorized" in err or "invalid_token" in err or "missing_api_key" in err:
