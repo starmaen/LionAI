@@ -205,6 +205,13 @@ object McpClient {
         return extractText(result).ifBlank { result.toString() }
     }
 
+    /**
+     * ينفّذ استدعاء أداة بمهلة قراءة صريحة للخيط الحالي فقط. الاستدعاء الصريح من المزوّد
+     * عمل واقعي (بحث/كتابة/تحليل) قد يتجاوز مهلة التأريض القصيرة الافتراضية (12ث)،
+     * والسقف الصريح (60ث افتراضياً) يمنع تعليق خيط الأدوات إلى ما لا نهاية.
+     */
+    fun <T> withCallTimeout(ms: Int, block: () -> T): T = withReadTimeout(ms, block)
+
     fun ping(prefs: SharedPreferences, serverRef: String): String = withReadTimeout(60_000) {
         val server = find(prefs, serverRef) ?: throw McpException("خادم MCP غير معروف: $serverRef")
         ensureEnabled(server)

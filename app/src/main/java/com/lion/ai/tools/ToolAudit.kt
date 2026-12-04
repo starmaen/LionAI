@@ -9,7 +9,9 @@ data class ToolAuditEntry(
     val at: Long,
     val name: String,
     val ok: Boolean,
-    val summary: String
+    val summary: String,
+    /** تفصيل اختياري للاستدعاءات المركّبة (mcp_call: خادم/أداة · زمن الاستجابة). */
+    val detail: String = ""
 )
 
 /**
@@ -39,7 +41,8 @@ object ToolAudit {
                     at = o.optLong("at"),
                     name = o.optString("name"),
                     ok = o.optBoolean("ok"),
-                    summary = o.optString("summary")
+                    summary = o.optString("summary"),
+                    detail = o.optString("detail")
                 )
             }
         }.getOrDefault(emptyList())
@@ -52,6 +55,7 @@ object ToolAudit {
                 arr.put(
                     JSONObject().put("at", e.at).put("name", e.name)
                         .put("ok", e.ok).put("summary", e.summary)
+                        .put("detail", e.detail)
                 )
             }
         }
@@ -59,6 +63,27 @@ object ToolAudit {
     }
 
     fun add(name: String, ok: Boolean, output: String) {
+        addEntry(ToolAuditEntry(System.currentTimeMillis(), name, ok, output.replace(Regex("\\s+"), " ").trim().take(220)))
+    }
+
+    /**
+     * تسجيل استدعاءات mcp_call بتفصيلها الكامل: الخادم والأداة وزمن الاستجابة والنتيجة.
+     * كان mcp_call يُسجَّل باسم الأداة فقط دون معرفة الخادم ولا الزمن، فتعذّر تحليل
+     * «أي خادم قدّم المعلومة الدقيقة فعلاً» من شاشة أدوات المطوّر.
+     */
+    fun addMcp(server: String, tool: String, ok: Boolean, ms: Long, output: String) {
+        addEntry(
+            ToolAuditEntry(
+                System.currentTimeMillis(),
+                "mcp_call",
+                ok,
+                output.replace(Regex("\\s+"), " ").trim().take(220),
+                "$server/$tool · ${ms}ms"
+            )
+        )
+    }
+
+    private fun addEntry(entry: ToolAuditEntry) {
         synchronized(entries) {
             if (!loaded) {
                 loaded = true
@@ -67,14 +92,7 @@ object ToolAudit {
                     deserialize(raw).forEach { entries.addLast(it) }
                 }
             }
-            entries.addFirst(
-                ToolAuditEntry(
-                    System.currentTimeMillis(),
-                    name,
-                    ok,
-                    output.replace(Regex("\\s+"), " ").trim().take(220)
-                )
-            )
+            entries.addFirst(entry)
             while (entries.size > LIMIT) entries.removeLast()
         }
         prefs()?.let { p -> runCatching { p.edit().putString(KEY, serialize()).apply() } }

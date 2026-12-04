@@ -37,11 +37,42 @@ object McpToolIndex {
     private val failures = ConcurrentHashMap<String, Failure>()
     private val inFlight = ConcurrentHashMap.newKeySet<String>()
 
-    /** أسماء تدل عادةً على قراءة فقط (تُستعمل فقط حين لا يصرّح الخادم بـ readOnlyHint). */
-    private val READ_ONLY_NAME = Regex(
-        "^(get|list|read|search|query|fetch|resolve|find|ask|describe|lookup)([-_].*)?$",
+    /**
+     * أفعال القراءة الصريحة: الجزء الأول من الاسم يجب أن يكون فعلاً قراءةً معروفاً
+     * حتى تُعامل الأداة غير المصرّحة كقراءة فقط.
+     */
+    private val READ_VERBS = setOf(
+        "get", "list", "read", "search", "query", "fetch", "resolve",
+        "find", "ask", "describe", "lookup", "view", "inspect", "download"
+    )
+
+    /**
+     * أي شارة كتابة في أي موضع من الاسم تلغي افتراض «قراءة فقط» — حتى لو بدأ الاسم بفعل قراءة.
+     * كانت القاعدة القديمة regex على البداية فقط، فأداة اسمها search_and_delete مرّت كبقراءة.
+     */
+    private val WRITE_TOKEN = Regex(
+        "(write|create|update|delete|del$|remove|destroy|set_|set$|insert|edit|post|put|send|" +
+            "run|exec|deploy|kill|modify|move|rename|patch|add|upload|submit|push|append|apply|" +
+            "invoke|cancel|mark|toggle|start|stop|purge|revoke|grant|replace|clear|overwrite|" +
+            "truncate|drop|paste|cut$|erase|reset|sync|commit|merge)",
         RegexOption.IGNORE_CASE
     )
+
+    /**
+     * قرار «قراءة فقط» كدالة نقية قابلة للاختبار:
+     * التصريح الصريح (readOnlyHint) هو الحكم دائماً؛ destructive يلغيه؛
+     * وعند غياب التصريح: الاسم يجب أن يبدأ بفعل قراءة معروف **ولا** يحمل أي شارة كتابة.
+     * المجهول أو المشكوك فيه = قراءة وكتابة (يخضع لبوابة الكتابة) — الأمان قبل التفاؤل.
+     */
+    internal fun readOnlyOf(name: String, declared: Boolean?, destructive: Boolean = false): Boolean {
+        if (destructive) return false
+        if (declared != null) return declared
+        val clean = name.trim()
+        if (clean.isEmpty()) return false
+        val firstSegment = clean.split('-', '_', '.').firstOrNull().orEmpty().lowercase()
+        if (firstSegment !in READ_VERBS) return false
+        return !WRITE_TOKEN.containsMatchIn(clean)
+    }
 
     /** دور الخادم المعروف (قراءة/بحث/تحليل/إنشاء) ليختار المزود الخادم المناسب للمهمة من أول نظرة. */
     internal fun roleOf(serverId: String): String? = when (serverId.trim().lowercase()) {
@@ -66,11 +97,7 @@ object McpToolIndex {
             val ann = item.optJSONObject("annotations")
             val hint: Boolean? = if (ann != null && ann.has("readOnlyHint")) ann.optBoolean("readOnlyHint") else null
             val destructive = ann?.optBoolean("destructiveHint", false) == true
-            val readOnly = when {
-                hint != null -> hint
-                destructive -> false
-                else -> READ_ONLY_NAME.matches(name)
-            }
+            val readOnly = readOnlyOf(name, hint, destructive)
             list.add(Entry(name, paramSummary(item), oneLine(item.optString("description"), 110), readOnly, requiredOf(item)))
         }
         snapshots[serverId] = Snapshot(System.currentTimeMillis(), list)
@@ -227,6 +254,40 @@ object McpToolIndex {
                 else -> sb.append('[').append(server.id).append("] ").append(server.name)
                     .append(" — جارٍ جلب أدواته؛ استدعِ mcp_list_tools إن احتجته.\n")
             }
+        }
+        return sb.toString()
+    }
+
+    private const val MAX_AWARENESS_CHARS = 1_200
+
+    /**
+     * كتلة وعي مختصرة لكل المزودين في المحادثة العادية (بلا حلقة أدوات):
+     * تخبر النموذج بالخوادم المربوطة وأدوارها فقط — بلا قائمة أدوات ولا صيغة استدعاء،
+     * لأن استدعاء mcp_call في هذا المسار غير متاح؛ التأريض التلقائي (McpGrounding) هو
+     * الذي يقرأ من هذه الخوادم ويغذّي الرد بالمصادر. إن طلب المستخدم عملاً يحتاج أدوات
+     * فعلاً، يوجّه النموذج المستخدم إلى تفعيل وضع الأدوات بدل ادّعاء التنفيذ.
+     * فارغة إن لم يوجد خادم مفعّل — فلا حشو في التعليمات.
+     */
+    fun awarenessBlock(prefs: SharedPreferences): String {
+        val servers = runCatching { McpClient.servers(prefs) }.getOrDefault(emptyList()).filter { it.enabled }
+        if (servers.isEmpty()) return ""
+        val sb = StringBuilder()
+        sb.append("\n\n=== خوادم MCP المتصلة ===\n")
+        sb.append("التطبيق مربوط بخوادم معرفة خارجية تعمل بالتأريض التلقائي: قراءة روابط رسالتك ")
+        sb.append("والبحث والتوثيق تتم من هذه الخوادم ثم تُغذّى إليك مع المصادر — لا تدّعِ أنك قرأتها بنفسك. ")
+        sb.append("الاستدعاء المباشر لأدواتها (mcp_call) متاح فقط في وضع الأدوات/الوكيل؛ ")
+        sb.append("إن كان طلب المستخدم يحتاج تنفيذاً فعلياً بها فاطلب من المستخدم تفعيل وضع الأدوات.\n")
+        for (server in servers) {
+            if (sb.length > MAX_AWARENESS_CHARS) {
+                sb.append("… خوادم أخرى موجودة\n")
+                break
+            }
+            sb.append('[').append(server.id).append("] ").append(server.name)
+            roleOf(server.id)?.let { sb.append(" — دوره: ").append(it) }
+            McpAspectPolicy.aspectsOf(server.id)?.let { serves ->
+                sb.append(" — يخدم: ").append(serves.joinToString("/") { McpAspectPolicy.label(it) })
+            }
+            sb.append('\n')
         }
         return sb.toString()
     }
