@@ -121,6 +121,7 @@ object WebToolBridge {
         "repo_map", "github_latest_run", "github_repo_overview", "github_list_tree", "github_read_file", "github_search_code",
         "github_push_workspace", "github_dispatch", "github_wait_run", "github_run_logs", "build_diagnose",
         "media_present", "media_search", "media_fetch", "media_download", "media_library", "media_do",
+        "web_search", "web_fetch", "web_research", "research_search",
         "image_generate", "web_images", "image_read",
         "execute_command", "tools_schema", "tools_groups", "tools_request_access", "mcp_list_tools", "mcp_call"
     )

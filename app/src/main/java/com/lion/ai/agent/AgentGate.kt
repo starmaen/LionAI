@@ -158,6 +158,9 @@ internal object AgentGate {
         // سؤال التعليل الموجّه للمزوّد نفسه («لماذا لم تستطع قراءة الملفات؟») جوابه شرح مباشر
         // حتى مع جلسة عمل مفتوحة: لا تُشغَّل أدوات ولا يبدأ التنفيذ قبل أن يُجاب السؤال.
         if (isSelfDirectedWhyQuestion(text)) return false
+        // معلومة حيّة (أخبار/رياضة/سياسة/ثقافة/فن/أسعار/طقس): جوابها من الويب لا من الذاكرة،
+        // فتُفتح الأدوات في كل الأوضاع بلا اشتراط أمر صريح ولا مشروع. كان المزود يجيب «لا أملك أدوات».
+        if (com.lion.ai.web.LiveInfo.matches(prompt)) return true
         if (hasWork) return true
         val projectRef = projectReference(text, chatMode)
         // سؤال/قدرة: جواب مباشر، إلا سؤالاً عن مشروع أو خطأ فعلي.
