@@ -282,7 +282,15 @@ def extra():
     return rows
 
 def main():
-    rows = identity() + tasks() + trajectories() + catalog_tools() + catalog_followups() + extra()
+    # حقائق المشروع وأمثلة التشخيص: بلا هذا القسم تكون 78% من البيانات عن الهوية والنبرة،
+    # ولا يجد النموذج ما يستند إليه حين يسأله المستخدم عن التطبيق نفسه فيخمّن بثقة.
+    try:
+        import diagnose_build
+        diag_rows = diagnose_build.all_examples()
+    except Exception as e:  # لا تُفشل التوليد بسبب بيانات إضافية
+        print(f"⚠️ diagnose_build.py لم يُستورد ({e}) — تخطّي حقائق المشروع")
+        diag_rows = []
+    rows = identity() + tasks() + trajectories() + catalog_tools() + catalog_followups() + diag_rows + extra()
     seen, uniq = set(), []
     for r in rows:
         k = json.dumps(r, ensure_ascii=False, sort_keys=True)

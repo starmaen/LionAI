@@ -1,0 +1,62 @@
+name: Lion-1 knowledge
+# بوابة معرفة النموذج المحلي: تمنع أن تنقص بياناتُ Lion-1 عن حقائق المشروع أو أن تنحرف
+# قواعد التشخيص عن الرسائل الحقيقية. كانت المشكلة أن 78% من البيانات هوية ونبرة، فصار
+# النموذج يخمّن كيف تعمل أدوات التطبيق بدل أن يعرف. هذه البوابة رخيصة (ثوانٍ، بلا Gradle).
+on:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'model/data/**'
+      - 'model/eval_lion.py'
+      - 'app/src/main/java/com/lion/ai/knowledge/**'
+      - '.github/workflows/lion-knowledge.yml'
+  push:
+    branches: [ main ]
+    paths:
+      - 'model/data/**'
+      - 'app/src/main/java/com/lion/ai/knowledge/**'
+      - '.github/workflows/lion-knowledge.yml'
+  workflow_dispatch:
+jobs:
+  knowledge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+    - name: Diagnoser self-test on real failure messages
+      run: |
+        set -e
+        printf 'e: file:///w/MediaLinks.kt:54:17 Private function hostOf is unused [UnusedPrivateMember]\nMaxIssuesReached: Analysis failed with 1 weighted issues.\n' > /tmp/detekt.log
+        python3 model/data/diagnose_build.py --log /tmp/detekt.log --json > /tmp/d.json
+        python3 - <<'PY'
+        import json
+        d = json.load(open('/tmp/d.json'))
+        assert d['rule_id'] == 'detekt-max-issues', d
+        assert d['location'].endswith(':54'), d
+        assert 'UnusedPrivateMember' in d['evidence'], d
+        PY
+        printf "e: /w/MediaToolRegistryTest.kt:68:101 Cannot access 'val TOPK: Set<String>': it is private in 'AiTools'.\n" > /tmp/kt.log
+        python3 model/data/diagnose_build.py --log /tmp/kt.log --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['rule_id']=='private-visibility', d"
+    - name: Project facts coverage in the training set
+      run: python3 model/data/diagnose_build.py --coverage
+    - name: Rebuild dataset and validate it
+      run: |
+        python3 model/data/generate_dataset.py
+        python3 model/eval_lion.py data model/data/train.jsonl model/data/val.jsonl
+    - name: Knowledge contract (Kotlin facts == dataset facts)
+      run: |
+        python3 - <<'PY'
+        import re, sys, pathlib
+        kt = pathlib.Path('app/src/main/java/com/lion/ai/knowledge/LionFacts.kt').read_text(encoding='utf-8')
+        py = pathlib.Path('model/data/diagnose_build.py').read_text(encoding='utf-8')
+        # كل موضوع في LionFacts يجب أن يكون له سطر في diagnose_build (وإلا انحرف المصدران).
+        keys = re.findall(r'^\s*"([^"]{3,40})" to "', kt, re.M)
+        missing = [k for k in keys if k not in py]
+        if missing:
+            print('::error::مواضيع في LionFacts.kt بلا مقابل في diagnose_build.py: ' + ', '.join(missing))
+            sys.exit(1)
+        print(f'OK — {len(keys)} مواضيع مشتركة بين كود التطبيق وبيانات التدريب')
+        PY
