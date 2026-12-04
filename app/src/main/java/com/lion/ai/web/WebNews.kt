@@ -55,6 +55,11 @@ object WebNews {
         .replace(Regex("\\s+"), " ")
         .trim()
 
+    fun formatForTool(sources: List<WebSource>): String =
+        sources.mapIndexed { i, s ->
+            "[${i + 1}] ${s.title}\n${s.url}${if (s.snippet.isNotBlank()) "\n${s.snippet}" else ""}"
+        }.joinToString("\n\n")
+
     fun isNewsQuery(text: String): Boolean = NEWS_INTENT.containsMatchIn(norm(text))
 
     fun topicOf(text: String): Topic {
