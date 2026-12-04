@@ -1290,7 +1290,10 @@ fun LionApp() {
         // ولا نوع القناة (مباشر/محلي/خارجي) ولا كون السؤال قصيراً.
         // صورة + مهمة تنفيذية: لا تُسقَط الأدوات. الصورة تُحوَّل إلى نص (وصف + OCR) أدناه فيعمل الوكيل بها
         // بدل أن تضيع في مسار الأدوات النصي. السؤال البصري العادي يبقى مباشراً لنموذج الرؤية بلا أدوات.
+        // السؤال القرائي عن صورة (صف/اقرأ/حلل/ماذا فيها) يُجاب مباشرة بلا وكيل ولا خطة حتى لو كانت هناك
+        // مهمة تطوير مفتوحة؛ الوكيل فقط عند طلب عمل صريح (تعديل/تحويل/تنفيذ…).
         val imageTurnNeedsAgent = image != null && modeProfile.allowTools &&
+            com.lion.ai.core.MediaGuide.wantsAction(prompt) &&
             shouldUseAgentForPrompt(prompt, resumingTask, chatMode)
         val toolGroups = if ((image == null || imageTurnNeedsAgent) && modeProfile.allowTools) {
             modeProfile.groups

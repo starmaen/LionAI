@@ -3,6 +3,12 @@ import android.content.SharedPreferences
 import com.lion.ai.agent.RoutePolicy
 import com.lion.ai.data.ImageAttachment
 import com.lion.ai.providers.LlmClient
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * جسر «صورة ← نص» للدردشات والمزودات التي لا تقرأ الصور (صفحات الويب والموديلات بلا رؤية).
@@ -60,8 +66,20 @@ object ImageToText {
         } else {
             append("النص المستخرج محلياً (OCR — لاتيني/أرقام):\n$ocr")
         }
+        lastFailure?.substringAfter(": ")?.takeIf { it.isNotBlank() }?.let { append("\n[سبب فشل الرؤية السحابية: $it]") }
         append("\n[نهاية تحليل الصور]")
     }
+
+    /** مزود فشل بسبب مفتاح/صلاحية/حصة (401/403/429…) يُستبعد مؤقتاً فلا نضيّع دقائق في إعادة المحاولة معه. */
+    private val cooldownUntil = ConcurrentHashMap<String, Long>()
+    private const val COOLDOWN_MS = 10 * 60_000L
+    private const val ATTEMPT_TIMEOUT_MS = 45_000
+
+    /** آخر سبب فشل (للتشخيص في رسالة المستخدم): مثل «gemini: 403». */
+    @Volatile var lastFailure: String? = null
+
+    internal fun isAuthOrQuotaFailure(reply: String): Boolean =
+        Regex("(?i)(\\b40[13]\\b|\\b429\\b|forbidden|unauthorized|quota|rate.?limit|permission|مفتاح|حصة|صلاحية|الحد)").containsMatchIn(reply)
 
     private fun askOnce(prefs: SharedPreferences, provider: String, images: ImageAttachment, question: String): String? {
         val key = prefs.getString("api_key_$provider", "").orEmpty()
@@ -75,17 +93,74 @@ object ImageToText {
                 modelOverride = model,
                 accountId = prefs.getString("cf_account_id", "").orEmpty(),
                 image = images,
-                readTimeoutMs = 90_000,
+                readTimeoutMs = ATTEMPT_TIMEOUT_MS,
                 forceDirect = true
             )
-        }.getOrNull() ?: return null
-        if (LlmClient.isErrorReply(reply) || reply.isBlank()) return null
+        }.getOrElse { e ->
+            lastFailure = "$provider: ${e.javaClass.simpleName}"
+            return null
+        }
+        if (LlmClient.isErrorReply(reply) || reply.isBlank()) {
+            lastFailure = "$provider: " + reply.lineSequence().firstOrNull().orEmpty().take(60)
+            if (isAuthOrQuotaFailure(reply)) cooldownUntil[provider] = System.currentTimeMillis() + COOLDOWN_MS
+            return null
+        }
+        cooldownUntil.remove(provider)
         return reply.trim()
     }
 
+    /** احتياط بلا مفتاح: خدمة رؤية مجانية. يُجرَّب أخيراً فقط؛ أي فشل يعني null بلا أثر. */
+    internal fun keylessPayload(images: ImageAttachment, question: String): String {
+        val content = JSONArray().put(JSONObject().put("type", "text").put("text", question))
+        images.all().take(4).forEach { img ->
+            content.put(
+                JSONObject().put("type", "image_url")
+                    .put("image_url", JSONObject().put("url", "data:${img.mime};base64,${img.base64}"))
+            )
+        }
+        return JSONObject()
+            .put("model", "openai")
+            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
+            .toString()
+    }
+
+    private fun askKeyless(images: ImageAttachment, question: String): String? = runCatching {
+        val conn = (URL("https://text.pollinations.ai/openai").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 15_000
+            readTimeout = 40_000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("User-Agent", "LionAI/1.0")
+        }
+        try {
+            conn.outputStream.use { it.write(keylessPayload(images, question).toByteArray(Charsets.UTF_8)) }
+            if (conn.responseCode !in 200..299) return@runCatching null
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            JSONObject(body).optJSONArray("choices")?.optJSONObject(0)
+                ?.optJSONObject("message")?.optString("content")?.trim()?.takeIf { it.isNotBlank() }
+        } finally {
+            conn.disconnect()
+        }
+    }.getOrNull()
+
+    /** أول نتيجة ناجحة من عدة مهام متوازية، أو null إن فشلت كلها. */
+    private fun firstSuccess(futures: List<CompletableFuture<String?>>): String? {
+        while (true) {
+            futures.firstOrNull { it.isDone && !it.isCompletedExceptionally && it.get() != null }?.let { f ->
+                futures.forEach { if (it !== f) it.cancel(true) }
+                return f.get()
+            }
+            if (futures.all { it.isDone }) return null
+            Thread.sleep(80)
+        }
+    }
+
     /**
-     * يعيد نص الاستخراج/الوصف، أو null إن لم يتوفر مزود رؤية أو فشلت كل المحاولات.
-     * [instruction] يستبدل التعليمة الافتراضية (أوضاع OCR/واجهة/جدول/خطأ). (حاجب: استدعِه خارج الخيط الرئيسي)
+     * يعيد نص الاستخراج/الوصف، أو null إن فشلت كل المحاولات.
+     * السلسلة: أول مزودين جاهزين بالتوازي (الأسرع نجاحاً يفوز) ← بقية المزودين ← خدمة مجانية بلا مفتاح.
+     * المزود الذي فشل بـ401/403/429 يُستبعد 10 دقائق. [instruction] يستبدل التعليمة الافتراضية.
+     * (حاجب: استدعِه خارج الخيط الرئيسي)
      */
     fun describe(
         prefs: SharedPreferences,
@@ -97,9 +172,17 @@ object ImageToText {
     ): String? {
         val base = instruction?.takeIf { it.isNotBlank() } ?: INSTRUCTION
         val question = if (userText.isBlank()) base else "$base\nسؤال المستخدم المرتبط بالصور (للتركيز فقط): $userText"
-        for (provider in candidates(prefs, preferred).take(maxAttempts)) {
+        lastFailure = null
+        val now = System.currentTimeMillis()
+        val ready = candidates(prefs, preferred).filter { (cooldownUntil[it] ?: 0L) <= now }.take(maxAttempts)
+        val first = ready.take(2)
+        if (first.isNotEmpty()) {
+            val futures = first.map { p -> CompletableFuture.supplyAsync<String?> { askOnce(prefs, p, images, question) } }
+            firstSuccess(futures)?.let { return it }
+        }
+        for (provider in ready.drop(2)) {
             askOnce(prefs, provider, images, question)?.let { return it }
         }
-        return null
+        return askKeyless(images, question)
     }
 }
