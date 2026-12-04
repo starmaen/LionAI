@@ -76,6 +76,8 @@ internal fun LlmClient.callOpenAiCompatible(
                 MediaStash.markdownFor(dataUrl)?.let { pictures.append("\n\n").append(it) }
             }
         }
+        // استجابات توليد الصور بصيغة OpenAI (data[].b64_json / data[].url) للمزودات المتوافقة.
+        MediaStash.markdownFromImagesResponse(response).forEach { pictures.append("\n\n").append(it) }
         return (content + pictures).trim().ifBlank { "لم يصل رد من المزود." }
     }
 

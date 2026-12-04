@@ -1,4 +1,8 @@
 package com.lion.ai.ui
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.Image
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.foundation.background
@@ -755,6 +759,30 @@ private fun ProviderRow(
  * زر الإرسال نفسه هو زر الإيقاف: أثناء التوليد يوقف الرد الحالي، وإن كان في
  * صندوق الكتابة نص أرسله مداخلةً بعد الإيقاف (اعتراض/معلومة/مناقشة/تصحيح).
  */
+/** مصغّرة صورة مرفقة: تُفكّ بحجم صغير (inSampleSize) فلا تستهلك الذاكرة. */
+@Composable
+private fun AttachmentThumb(img: ImageAttachment) {
+    val bitmap = remember(img.base64) {
+        runCatching {
+            val bytes = android.util.Base64.decode(img.base64, android.util.Base64.NO_WRAP)
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            var sample = 1
+            while (bounds.outWidth / sample > 256 && bounds.outHeight / sample > 256) sample *= 2
+            val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
+        }.getOrNull()
+    }
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap,
+            contentDescription = img.name,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp))
+        )
+    }
+}
+
 @Composable
 internal fun LionComposer(
     attachment: Attachment?,
@@ -808,6 +836,17 @@ internal fun LionComposer(
                 // max(nav bar, keyboard) بدل جمعهما: لا فراغ بين الصندوق والكيبورد ولا قصّ من الأسفل.
                 .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
         ) {
+            if (image != null) {
+                // معاينة مصغّرة للصور المرفقة قبل الإرسال (حتى 4 صور).
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    image.all().take(4).forEach { img -> AttachmentThumb(img) }
+                }
+            }
             if (file != null || image != null) {
                 Row(
                     modifier = Modifier

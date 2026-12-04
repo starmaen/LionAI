@@ -166,6 +166,7 @@ object AiTools {
         // Web
         Def("web_fetch", ToolGroup.WEB, """{"url":"https://...","links":true,"max_chars":12000}""", "جلب صفحة واستخراج النص والروابط والصور"),
         Def("web_search", ToolGroup.WEB, """{"query":"..."}""", "بحث ويب سريع بمصادر"),
+        Def("image_generate", ToolGroup.WEB, """{"prompt":"a red lion at sunset, digital art","width":1024,"height":1024}""", "توليد صورة من وصف نصي (الوصف بالإنجليزية يعطي نتيجة أفضل) وحفظها في media/ وعرضها في الدردشة بطاقة قابلة للتنزيل والمشاركة"),
         Def("web_api", ToolGroup.WEB, """{"url":"https://...","method":"GET","body":"","content_type":"application/json"}""", "استدعاء API وإرجاع JSON/نص"),
         Def("web_download", ToolGroup.WEB, """{"url":"https://...","name":"file.bin"}""", "تنزيل ملف إلى مساحة العمل"),
         Def("docs_lookup", ToolGroup.WEB, """{"query":"useState compose","url":"","max_chars":6000}""", "توثيق رسمي (Android وKotlin وGradle وMDN وPython وNode وReact وGitHub): يختار الصفحات الأنسب ويستخرج المقاطع"),
@@ -947,7 +948,7 @@ object AiTools {
     fun isMutation(call: ToolCall): Boolean = (byName[call.name]?.write == true && !isReadOnlyMcpCall(call)) ||
         // LION-DB-SPLIT-1: حُذفت db_query من هنا — أصبحت قراءة خالصة في الموزّع نفسه،
         // والكتابة عبر db_execute (write=true) فتخضع للبوابات الاعتيادية بلا حالة خاصة.
-        call.name in setOf("web_download", "file_present") ||
+        call.name in setOf("web_download", "file_present", "image_generate") ||
         (call.name == "web_api" && call.args.optString("method", "GET").uppercase() !in setOf("GET", "HEAD", "OPTIONS"))
 
     /** ذيل محسوب بالكود لقوائم الملفات: المجموع، التنبيه إلى الاقتطاع، وعدّ دقيق بلاحقة. */
@@ -1126,6 +1127,7 @@ object AiTools {
         "connector_request" to listOf("path"),
         "web_fetch" to listOf("url"),
         "web_search" to listOf("query"),
+        "image_generate" to listOf("prompt"),
         "web_api" to listOf("url"),
         "web_download" to listOf("url"),
         "docs_lookup" to listOf("query"),

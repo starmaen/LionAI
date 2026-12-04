@@ -165,6 +165,7 @@ internal suspend fun AiTools.aiRunConnectors(
                     "• ${it.title}\n${it.url}\n${it.snippet.take(240)}"
                 }
             }
+            "image_generate" -> MediaGen.generateImage(ctx, args)
             "web_api" -> {
                 val raw = WebTools.httpRequest(
                     req(args, "url"),

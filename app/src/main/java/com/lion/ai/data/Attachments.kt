@@ -53,6 +53,7 @@ object Attachments {
     private const val TRUNCATED_NOTE = "\n…[تم اقتطاع باقي المحتوى لكبر حجمه]"
 
     private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif")
+    private val VIDEO_EXTENSIONS = setOf("mp4", "m4v", "mov", "webm", "3gp", "mkv")
     private val OOXML_EXTENSIONS = setOf("docx", "pptx", "xlsx")
     private val ODF_EXTENSIONS = setOf("odt", "odp", "ods")
     private val HTML_EXTENSIONS = setOf("html", "htm", "xhtml")
@@ -84,6 +85,50 @@ object Attachments {
             ImageResult(ImageAttachment(displayName(context, uri), mime, base64), null)
         } catch (e: Exception) {
             ImageResult(null, "⚠️ تعذر قراءة الصورة: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    /** عدد الإطارات المستخرجة من فيديو حسب مدته (بالملّي ثانية): 1 إلى 8، موزعة بالتساوي على المقطع. */
+    internal fun videoFrameCount(durationMs: Long): Int = when {
+        durationMs <= 0L -> 1
+        durationMs < 5_000L -> 3
+        durationMs < 30_000L -> 5
+        else -> 8
+    }
+
+    /**
+     * رفع فيديو: نستخرج 1-8 إطارات بـ MediaMetadataRetriever (منتصف كل شريحة زمنية) ونرسلها كصور
+     * لنماذج الرؤية (أو تُحوَّل إلى نص لمن لا يرى)، ويرافقها وصف نصي يوضح أنها إطارات لا الفيديو الكامل.
+     * الصوت لا يُحلَّل. الملف الأصلي يُحفظ في مساحة العمل بمسار منفصل (saveToWorkspace).
+     */
+    private fun readVideo(context: Context, uri: Uri, name: String): Result {
+        val retriever = android.media.MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(context, uri)
+            val durationMs = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: 0L
+            val width = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH).orEmpty()
+            val height = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT).orEmpty()
+            val count = videoFrameCount(durationMs)
+            val frames = ArrayList<ImageAttachment>()
+            for (i in 0 until count) {
+                val atUs = if (durationMs <= 0L || count == 1) 0L
+                    else durationMs * 1000L * (2 * i + 1) / (2 * count)
+                val bitmap = retriever.getFrameAtTime(atUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: continue
+                ImageCodec.toAttachment(bitmap, "$name#${i + 1}", 1280)?.let { frames += it }
+            }
+            val merged = ImageAttachment.merge(frames)
+                ?: return Result(null, "⚠️ تعذر استخراج إطارات من الفيديو «$name».")
+            val seconds = durationMs / 1000
+            val size = if (width.isNotBlank() && height.isNotBlank()) " | الدقة: ${width}x$height" else ""
+            val info = "[فيديو: $name | المدة: ${seconds}ث$size | الإطارات المرفقة: ${frames.size} موزعة بالتساوي على المقطع " +
+                "بالترتيب الزمني. الصور المرفقة هي إطارات من الفيديو لا الفيديو الكامل، والصوت غير مُحلَّل.]"
+            Result(Attachment(name, info), null, merged)
+        } catch (e: Exception) {
+            Result(null, "⚠️ تعذر قراءة الفيديو: ${e.message ?: e.javaClass.simpleName}")
+        } finally {
+            runCatching { retriever.release() }
         }
     }
 
@@ -152,8 +197,9 @@ object Attachments {
                     val r = readImage(context, uri)
                     Result(null, r.error, r.image)
                 }
-                mime.startsWith("audio/") || mime.startsWith("video/") -> Result(
-                    null, "⚠️ ملفات الصوت والفيديو غير مدعومة للقراءة."
+                mime.startsWith("video/") || extension in VIDEO_EXTENSIONS -> readVideo(context, uri, name)
+                mime.startsWith("audio/") -> Result(
+                    null, "⚠️ ملفات الصوت غير مدعومة للقراءة (الفيديو مدعوم: تُستخرج منه إطارات)."
                 )
                 extension in ARCHIVE_UNSUPPORTED -> Result(
                     null, "⚠️ صيغة .$extension غير مدعومة. المدعوم: ZIP وPDF وWord وExcel وPowerPoint والنصوص والكود."
