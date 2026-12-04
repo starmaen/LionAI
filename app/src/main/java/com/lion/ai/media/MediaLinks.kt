@@ -51,11 +51,6 @@ object MediaLinks {
         url.trim().substringBefore('?').substringBefore('#')
             .substringAfterLast('/').substringAfterLast('.', "").lowercase()
 
-    private fun hostOf(url: String): String = runCatching {
-        val withoutScheme = url.substringAfter("://")
-        withoutScheme.substringBefore('/').substringBefore('?').lowercase().removePrefix("www.")
-    }.getOrDefault("")
-
     private fun queryParam(url: String, key: String): String? = runCatching {
         val query = url.substringAfter('?', "").substringBefore('#')
         if (query.isBlank()) return@runCatching null
