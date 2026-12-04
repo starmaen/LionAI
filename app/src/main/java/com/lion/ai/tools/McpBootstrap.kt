@@ -13,10 +13,11 @@ import com.lion.ai.data.SecurePrefs
 object McpBootstrap {
     // v2: أُضيفت خوادم التوثيق البعيدة الجديدة (بلا توكن) ليكتمل ربط المزوّد بها من أول تشغيل؛
     // رفع رقم العلم يعيد البذر لمن سبق له فتح التطبيق دون إعادة إضافة ما حذفه سابقاً.
-    private const val FLAG = "mcp_defaults_seeded_v2"
+    private const val FLAG = "mcp_defaults_seeded_v3"
     private val DEFAULT_IDS = listOf(
         "context7", "deepwiki", "gitmcp",
-        "mslearn", "aws", "javadocs", "cloudflare", "svelte", "tanstack"
+        "mslearn", "aws", "javadocs", "cloudflare", "svelte", "tanstack",
+        "jina", "keenable", "parallel"
     )
 
     fun run(context: Context) {

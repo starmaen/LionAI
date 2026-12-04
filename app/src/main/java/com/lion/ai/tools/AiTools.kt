@@ -175,6 +175,7 @@ object AiTools {
         // Web
         Def("web_fetch", ToolGroup.WEB, """{"url":"https://...","links":true,"max_chars":12000}""", "جلب صفحة واستخراج النص والروابط والصور"),
         Def("web_search", ToolGroup.WEB, """{"query":"..."}""", "بحث ويب سريع بمصادر"),
+        Def("news_search", ToolGroup.WEB, """{"query":"..."}""", "بحث أخبار حية عبر خلاصات RSS العالمية"),
         Def("image_generate", ToolGroup.WEB, """{"prompt":"a red lion at sunset, digital art","width":1024,"height":1024}""", "توليد صورة من وصف نصي (الوصف بالإنجليزية يعطي نتيجة أفضل) وحفظها في media/ وعرضها في الدردشة بطاقة قابلة للتنزيل والمشاركة"),
         Def("web_images", ToolGroup.WEB, """{"url":"https://site.com/news-article","query":""}""", "روابط صور حقيقية لعرضها في الرد: url لصفحة خبر (صورة الخبر الرئيسية) أو query لبحث صور حرة؛ تعيد أسطر ![..](..) جاهزة للصق فتظهر للمستخدم"),
         Def("web_api", ToolGroup.WEB, """{"url":"https://...","method":"GET","body":"","content_type":"application/json"}""", "استدعاء API وإرجاع JSON/نص"),
@@ -580,14 +581,17 @@ object AiTools {
                 // الصيغ بعد تطبيع TextNorm (ة→ه، أ→ا، بلا تشكيل).
                 "صوره|صور|صوري|image|photo|picture|logo|poster|thumbnail|wallpaper|drawing|" +
                 "توليد|generate|ارسم|تصميم|design|" +
+                "ابحث|بحث|موجز|نشره|search|latest|current|today|price|" +
                 "خبر|اخبار|news|article|مقال|مقالات|صحيفه|مجله|تقرير)"
         )
         if (web.containsMatchIn(t)) groups.add(ToolGroup.WEB)
-        // معلومة حيّة بأي صياغة (لا كلمات مفتاحية ضيقة): بحث/جلب/صور الأخبار + عرض الوسائط.
-        if (com.lion.ai.web.LiveInfo.matches(text)) {
-            groups.add(ToolGroup.WEB)
-            groups.add(ToolGroup.MEDIA)
-        }
+        val media = Regex(
+            "(صوت|صوتيه|صوتي|فيديو|يوتيوب|youtube|youtu\\.be|audio|video|media|tts|stt|whisper|ffmpeg|" +
+                "موسيقى|اغنيه|تحويل|استخراج|تفريغ|ترجمه صوتيه|توليد صوره|ارسم|ولّد|ولد)"
+        )
+        if (media.containsMatchIn(t)) groups.add(ToolGroup.MEDIA)
+        val mcp = Regex("(\\bmcp\\b|context7|deepwiki|\\bexa\\b|jina|keenable|parallel|خادم mcp|خوادم mcp)")
+        if (mcp.containsMatchIn(t)) groups.add(ToolGroup.MCP)
         val files = Regex(
             "(\\.zip\\b|\\.csv\\b|\\.json\\b|\\.ya?ml\\b|\\.xml\\b|\\.txt\\b|\\.kt\\b|\\.java\\b|\\.py\\b|\\.js\\b|" +
                 "ملف|ملفات|مجلد|مشروع|مساحة العمل|workspace|zip|ضغط|للتنزيل|للتحميل|pdf|docx|xlsx|أرشيف|ارشيف|csv|yaml|xml|احفظ|أحفظ|اكتب ملف|أنشئ ملف|انشئ ملف|اقرأ ملف|قراءة ملف|" +
@@ -1185,6 +1189,7 @@ object AiTools {
         "connector_request" to listOf("path"),
         "web_fetch" to listOf("url"),
         "web_search" to listOf("query"),
+        "news_search" to listOf("query"),
         "image_generate" to listOf("prompt"),
         "web_api" to listOf("url"),
         "web_download" to listOf("url"),

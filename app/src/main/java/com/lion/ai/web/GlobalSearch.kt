@@ -1,0 +1,362 @@
+package com.lion.ai.web
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLDecoder
+import java.net.URLEncoder
+
+/**
+ * محرك بحث عالمي موحّد بدون مفاتيح API:
+ * يجمع نتائج من:
+ * - Google News RSS
+ * - Bing Web + Bing News RSS
+ * - DuckDuckGo (HTML / Lite / Instant Answer API)
+ * - Brave Search
+ * - Wikipedia (AR / EN)
+ * - Reddit
+ * - HackerNews (Algolia)
+ * - StackOverflow
+ * - GitHub
+ * - ResearchKit (arXiv + Semantic Scholar)
+ */
+object GlobalSearch {
+    private const val USER_AGENT =
+        "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) " +
+            "Chrome/124.0 Mobile Safari/537.36 LionAI/1.6"
+    private const val CONNECT_TIMEOUT_MS = 4_500
+    private const val READ_TIMEOUT_MS = 6_500
+
+    suspend fun search(
+        query: String,
+        limit: Int = 10,
+        includeNews: Boolean = false
+    ): List<WebSource> = coroutineScope {
+        val q = WebGrounding.buildQuery(query)
+        if (q.isBlank()) return@coroutineScope emptyList()
+        val lang = if (q.any { it in '\u0600'..'\u06FF' }) "ar" else "en"
+
+        val ddgHtml = async(Dispatchers.IO) { runCatching { searchDuckDuckGoHtml(q) }.getOrDefault(emptyList()) }
+        val ddgLite = async(Dispatchers.IO) { runCatching { searchDuckDuckGoLite(q) }.getOrDefault(emptyList()) }
+        val ddgInstant = async(Dispatchers.IO) { runCatching { searchDuckDuckGoInstant(q) }.getOrDefault(emptyList()) }
+        val bingWeb = async(Dispatchers.IO) { runCatching { searchBingWeb(q) }.getOrDefault(emptyList()) }
+        val brave = async(Dispatchers.IO) { runCatching { searchBrave(q) }.getOrDefault(emptyList()) }
+        val wikiPrimary = async(Dispatchers.IO) { runCatching { searchWikipedia(q, lang) }.getOrDefault(emptyList()) }
+        val wikiSecondary = async(Dispatchers.IO) {
+            val other = if (lang == "ar") "en" else "ar"
+            runCatching { searchWikipedia(q, other) }.getOrDefault(emptyList())
+        }
+        val reddit = async(Dispatchers.IO) { runCatching { searchReddit(q) }.getOrDefault(emptyList()) }
+        val hn = async(Dispatchers.IO) { runCatching { searchHackerNews(q) }.getOrDefault(emptyList()) }
+        val so = async(Dispatchers.IO) { runCatching { searchStackOverflow(q) }.getOrDefault(emptyList()) }
+        val gh = async(Dispatchers.IO) { runCatching { searchGitHub(q) }.getOrDefault(emptyList()) }
+        val research = async(Dispatchers.IO) {
+            if (ResearchKit.looksAcademic(q)) runCatching { ResearchKit.webSources(q) }.getOrDefault(emptyList())
+            else emptyList()
+        }
+        val googleRss = async(Dispatchers.IO) {
+            if (includeNews) runCatching { searchGoogleRss(q, lang) }.getOrDefault(emptyList()) else emptyList()
+        }
+        val bingNewsRss = async(Dispatchers.IO) {
+            if (includeNews) runCatching { searchBingNewsRss(q) }.getOrDefault(emptyList()) else emptyList()
+        }
+
+        val combined = buildList {
+            addAll(googleRss.await())
+            addAll(bingNewsRss.await())
+            addAll(wikiPrimary.await())
+            addAll(ddgHtml.await())
+            addAll(bingWeb.await())
+            addAll(brave.await())
+            addAll(ddgLite.await())
+            addAll(ddgInstant.await())
+            addAll(wikiSecondary.await())
+            addAll(reddit.await())
+            addAll(hn.await())
+            addAll(so.await())
+            addAll(gh.await())
+            addAll(research.await())
+        }
+        dedupe(combined).take(limit.coerceIn(1, 20))
+    }
+
+    suspend fun searchNews(query: String, limit: Int = 8): List<WebSource> = coroutineScope {
+        val q = WebGrounding.buildQuery(query)
+        val lang = if (q.any { it in '\u0600'..'\u06FF' }) "ar" else "en"
+        val effective = q.ifBlank { if (lang == "ar") "أخبار اليوم" else "world news" }
+
+        val googleRss = async(Dispatchers.IO) { runCatching { searchGoogleRss(effective, lang) }.getOrDefault(emptyList()) }
+        val bingNewsRss = async(Dispatchers.IO) { runCatching { searchBingNewsRss(effective) }.getOrDefault(emptyList()) }
+        val webNews = async(Dispatchers.IO) { runCatching { WebNews.search(effective) }.getOrDefault(emptyList()) }
+
+        dedupe(googleRss.await() + bingNewsRss.await() + webNews.await()).take(limit.coerceIn(1, 15))
+    }
+
+    private fun searchGoogleRss(query: String, lang: String): List<WebSource> {
+        val enc = URLEncoder.encode(query, "UTF-8")
+        val hl = if (lang == "ar") "ar&gl=SA&ceid=SA:ar" else "en-US&gl=US&ceid=US:en"
+        val xml = fetchText("https://news.google.com/rss/search?q=$enc&hl=$hl") ?: return emptyList()
+        return parseRssItems(xml, 5)
+    }
+
+    private fun searchBingNewsRss(query: String): List<WebSource> {
+        val enc = URLEncoder.encode(query, "UTF-8")
+        val xml = fetchText("https://www.bing.com/news/search?q=$enc&format=rss") ?: return emptyList()
+        return parseRssItems(xml, 5)
+    }
+
+    private fun searchBingWeb(query: String): List<WebSource> {
+        val enc = URLEncoder.encode(query, "UTF-8")
+        val html = fetchText("https://www.bing.com/search?q=$enc&count=6") ?: return emptyList()
+        val itemRegex = Regex(
+            """<li class="b_algo"[^>]*>.*?<h2[^>]*><a[^>]*href="([^"]+)"[^>]*>(.*?)</a></h2>.*?(?:<p[^>]*>(.*?)</p>)?""",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+        )
+        return itemRegex.findAll(html).take(4).mapNotNull { m ->
+            val url = m.groupValues[1].trim()
+            val title = stripHtml(m.groupValues[2])
+            val snippet = stripHtml(m.groupValues[3])
+            if (url.startsWith("http") && title.isNotBlank()) WebSource(title, url, snippet.take(360)) else null
+        }.toList()
+    }
+
+    private fun searchDuckDuckGoHtml(query: String): List<WebSource> {
+        val enc = URLEncoder.encode(query, "UTF-8")
+        val html = fetchText("https://html.duckduckgo.com/html/?q=$enc") ?: return emptyList()
+        val linkRegex = Regex(
+            """<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>""",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+        )
+        val snippetRegex = Regex(
+            """<a[^>]*class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</a>""",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+        )
+        val links = linkRegex.findAll(html).take(5).toList()
+        val snippets = snippetRegex.findAll(html).take(5).toList()
+        return links.mapIndexedNotNull { idx, m ->
+            val rawUrl = m.groupValues[1]
+            val url = unwrapDdgUrl(rawUrl)
+            val title = stripHtml(m.groupValues[2])
+            val snippet = snippets.getOrNull(idx)?.let { stripHtml(it.groupValues[1]) }.orEmpty()
+            if (url.startsWith("http") && title.isNotBlank()) WebSource(title, url, snippet.take(360)) else null
+        }
+    }
+
+    private fun searchDuckDuckGoLite(query: String): List<WebSource> {
+        val enc = URLEncoder.encode(query, "UTF-8")
+        val html = fetchText("https://lite.duckduckgo.com/lite/?q=$enc") ?: return emptyList()
+        val linkRegex = Regex(
+            """<a[^>]*class="result-link"[^>]*href="([^"]+)"[^>]*>(.*?)</a>""",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+        )
+        return linkRegex.findAll(html).take(4).mapNotNull { m ->
+            val url = unwrapDdgUrl(m.groupValues[1])
+            val title = stripHtml(m.groupValues[2])
+            if (url.startsWith("http") && title.isNotBlank()) WebSource(title, url, "") else null
+        }.toList()
+    }
+
+    private fun searchDuckDuckGoInstant(query: String): List<WebSource> {
+        val enc = URLEncoder.encode(query, "UTF-8")
+        val json = fetchText("https://api.duckduckgo.com/?q=$enc&format=json&no_html=1&skip_disambig=1")
+            ?: return emptyList()
+        val obj = JSONObject(json)
+        val out = mutableListOf<WebSource>()
+        val abstractText = obj.optString("AbstractText").trim()
+        val abstractUrl = obj.optString("AbstractURL").trim()
+        val heading = obj.optString("Heading").trim()
+        if (abstractText.isNotBlank() && abstractUrl.startsWith("http")) {
+            out += WebSource(heading.ifBlank { query }, abstractUrl, abstractText.take(400))
+        }
+        val related = obj.optJSONArray("RelatedTopics")
+        if (related != null) {
+            for (i in 0 until minOf(related.length(), 3)) {
+                val item = related.optJSONObject(i) ?: continue
+                val text = item.optString("Text").trim()
+                val url = item.optString("FirstURL").trim()
+                if (text.isNotBlank() && url.startsWith("http")) {
+                    out += WebSource(text.take(80), url, text.take(320))
+                }
+            }
+        }
+        return out
+    }
+
+    private fun searchBrave(query: String): List<WebSource> {
+        val enc = URLEncoder.encode(query, "UTF-8")
+        val html = fetchText("https://search.brave.com/search?q=$enc&source=web") ?: return emptyList()
+        val linkRegex = Regex(
+            """<a[^>]*href="(https?://[^"]+)"[^>]*class="[^"]*heading-serpresult[^"]*"[^>]*>(.*?)</a>""",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+        )
+        return linkRegex.findAll(html).take(4).mapNotNull { m ->
+            val url = m.groupValues[1].trim()
+            val title = stripHtml(m.groupValues[2])
+            if (title.isNotBlank() && !url.contains("brave.com")) WebSource(title, url, "") else null
+        }.toList()
+    }
+
+    private fun searchWikipedia(query: String, lang: String): List<WebSource> {
+        val enc = URLEncoder.encode(query, "UTF-8")
+        val url = "https://$lang.wikipedia.org/w/api.php?action=query&list=search&srsearch=$enc&srlimit=2&format=json&utf8=1"
+        val json = fetchText(url) ?: return emptyList()
+        val arr = JSONObject(json).optJSONObject("query")?.optJSONArray("search") ?: return emptyList()
+        val out = mutableListOf<WebSource>()
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val title = item.optString("title").trim()
+            val snippet = stripHtml(item.optString("snippet"))
+            if (title.isNotBlank()) {
+                val pageUrl = "https://$lang.wikipedia.org/wiki/${URLEncoder.encode(title.replace(" ", "_"), "UTF-8")}"
+                out += WebSource(title, pageUrl, snippet.take(360))
+            }
+        }
+        return out
+    }
+
+    private fun searchReddit(query: String): List<WebSource> {
+        val enc = URLEncoder.encode(query, "UTF-8")
+        val json = fetchText("https://www.reddit.com/search.json?q=$enc&limit=4&sort=relevance") ?: return emptyList()
+        val children = JSONObject(json).optJSONObject("data")?.optJSONArray("children") ?: return emptyList()
+        val out = mutableListOf<WebSource>()
+        for (i in 0 until children.length()) {
+            val data = children.optJSONObject(i)?.optJSONObject("data") ?: continue
+            val title = data.optString("title").trim()
+            val permalink = data.optString("permalink").trim()
+            val selftext = data.optString("selftext").trim()
+            if (title.isNotBlank() && permalink.isNotBlank()) {
+                out += WebSource(title, "https://www.reddit.com$permalink", selftext.take(300))
+            }
+        }
+        return out
+    }
+
+    private fun searchHackerNews(query: String): List<WebSource> {
+        val enc = URLEncoder.encode(query, "UTF-8")
+        val json = fetchText("https://hn.algolia.com/api/v1/search?query=$enc&hitsPerPage=4") ?: return emptyList()
+        val hits = JSONObject(json).optJSONArray("hits") ?: return emptyList()
+        val out = mutableListOf<WebSource>()
+        for (i in 0 until hits.length()) {
+            val hit = hits.optJSONObject(i) ?: continue
+            val title = hit.optString("title").trim()
+            val url = hit.optString("url").trim().ifBlank {
+                val id = hit.optString("objectID").trim()
+                if (id.isNotBlank()) "https://news.ycombinator.com/item?id=$id" else ""
+            }
+            if (title.isNotBlank() && url.startsWith("http")) {
+                out += WebSource(title, url, "")
+            }
+        }
+        return out
+    }
+
+    private fun searchStackOverflow(query: String): List<WebSource> {
+        val enc = URLEncoder.encode(query, "UTF-8")
+        val json = fetchText(
+            "https://api.stackexchange.com/2.3/search/advanced?order=desc&sort=relevance&site=stackoverflow&pagesize=3&q=$enc"
+        ) ?: return emptyList()
+        val items = JSONObject(json).optJSONArray("items") ?: return emptyList()
+        val out = mutableListOf<WebSource>()
+        for (i in 0 until items.length()) {
+            val item = items.optJSONObject(i) ?: continue
+            val title = stripHtml(item.optString("title"))
+            val link = item.optString("link").trim()
+            if (title.isNotBlank() && link.startsWith("http")) {
+                out += WebSource(title, link, "")
+            }
+        }
+        return out
+    }
+
+    private fun searchGitHub(query: String): List<WebSource> {
+        val enc = URLEncoder.encode(query, "UTF-8")
+        val json = fetchText("https://api.github.com/search/repositories?q=$enc&sort=stars&per_page=3") ?: return emptyList()
+        val items = JSONObject(json).optJSONArray("items") ?: return emptyList()
+        val out = mutableListOf<WebSource>()
+        for (i in 0 until items.length()) {
+            val item = items.optJSONObject(i) ?: continue
+            val name = item.optString("full_name").trim()
+            val url = item.optString("html_url").trim()
+            val desc = item.optString("description").trim()
+            if (name.isNotBlank() && url.startsWith("http")) {
+                out += WebSource(name, url, desc.take(300))
+            }
+        }
+        return out
+    }
+
+    private fun parseRssItems(xml: String, max: Int): List<WebSource> {
+        val itemRegex = Regex("<item>(.*?)</item>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+        val titleRegex = Regex("<title>(.*?)</title>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+        val linkRegex = Regex("<link>(.*?)</link>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+        val descRegex = Regex("<description>(.*?)</description>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+        return itemRegex.findAll(xml).take(max).mapNotNull { m ->
+            val block = m.groupValues[1]
+            val title = stripHtml(cdata(titleRegex.find(block)?.groupValues?.get(1).orEmpty()))
+            val link = cdata(linkRegex.find(block)?.groupValues?.get(1).orEmpty()).trim()
+            val desc = stripHtml(cdata(descRegex.find(block)?.groupValues?.get(1).orEmpty()))
+            if (title.isNotBlank() && link.startsWith("http")) {
+                WebSource(title, link, desc.take(320))
+            } else {
+                null
+            }
+        }.toList()
+    }
+
+    private fun cdata(s: String): String =
+        s.replace("<![CDATA[", "").replace("]]>", "").trim()
+
+    private fun stripHtml(s: String): String =
+        s.replace(Regex("<[^>]+>"), " ")
+            .replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+    private fun unwrapDdgUrl(raw: String): String {
+        val idx = raw.indexOf("uddg=")
+        if (idx >= 0) {
+            val enc = raw.substring(idx + 5).substringBefore("&")
+            return runCatching { URLDecoder.decode(enc, "UTF-8") }.getOrDefault(raw)
+        }
+        return if (raw.startsWith("//")) "https:$raw" else raw
+    }
+
+    private fun dedupe(sources: List<WebSource>): List<WebSource> {
+        val seen = HashSet<String>()
+        val out = mutableListOf<WebSource>()
+        for (s in sources) {
+            val key = s.url.trim().trimEnd('/').lowercase()
+            if (key.isNotBlank() && seen.add(key)) {
+                out += s
+            }
+        }
+        return out
+    }
+
+    private fun fetchText(urlString: String): String? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", USER_AGENT)
+                setRequestProperty("Accept", "application/json,application/xml,text/html,*/*;q=0.8")
+            }
+            val code = conn.responseCode
+            if (code !in 200..299) return null
+            conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+}

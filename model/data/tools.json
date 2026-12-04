@@ -183,6 +183,7 @@
  "memory_list",
  "memory_save",
  "memory_search",
+ "news_search",
  "notifications_chats",
  "notifications_clear",
  "notifications_dismiss",

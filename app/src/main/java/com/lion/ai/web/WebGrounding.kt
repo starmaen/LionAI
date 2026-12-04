@@ -192,6 +192,9 @@ object WebGrounding {
         } else {
             null
         }
+        val global = async<List<WebSource>>(Dispatchers.IO) {
+            runCatching { GlobalSearch.search(q, MAX_SOURCES) }.getOrDefault(emptyList())
+        }
         // خوادم MCP (Context7/DeepWiki/بحث): مصادر إضافية تلقائية لكل المزودات، بمهلة وتبريد داخليين.
         val mcp = async<List<WebSource>>(Dispatchers.IO) {
             runCatching { McpGrounding.sources(q, technical) }.getOrDefault(emptyList())
@@ -200,6 +203,7 @@ object WebGrounding {
         val all = buildList {
             addAll(wikipedia.await())
             addAll(web.await())
+            addAll(global.await())
             github?.await()?.let { addAll(it) }
             stack?.await()?.let { addAll(it) }
             xda?.await()?.let { addAll(it) }
@@ -207,7 +211,8 @@ object WebGrounding {
             addAll(mcp.await())
         }
         if (all.isEmpty()) {
-            runCatching { searchDuckDuckGo(q) }.getOrDefault(emptyList())
+            runCatching { GlobalSearch.search(q) }.getOrDefault(emptyList())
+                .ifEmpty { runCatching { searchDuckDuckGo(q) }.getOrDefault(emptyList()) }
         } else {
             val ranked = rank(all)
             val ordered = if (deep) ranked + deepRead(ranked.firstOrNull(), q) else ranked

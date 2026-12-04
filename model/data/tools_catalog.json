@@ -440,6 +440,16 @@
   "connector": null
  },
  {
+  "name": "news_search",
+  "group": "web",
+  "args": {
+   "query": "..."
+  },
+  "description": "بحث أخبار حية عبر خلاصات RSS العالمية",
+  "write": false,
+  "connector": null
+ },
+ {
   "name": "image_generate",
   "group": "web",
   "args": {

@@ -134,7 +134,12 @@ object ContextProfiles {
         // والمزيد يُحمَّل عند الحاجة عبر tools_schema (إرسال كل الأدوات مع كل رسالة كان يملأ سياق المزودات المجانية فتفشل).
         val lean = mode != ChatMode.CODE
         val base = if (lean) {
-            mutableSetOf(ToolGroup.META)
+            mutableSetOf(
+                ToolGroup.META,
+                ToolGroup.WEB,
+                ToolGroup.MEDIA,
+                ToolGroup.MCP
+            )
         } else {
             mutableSetOf(
                 ToolGroup.FILES,
@@ -145,6 +150,8 @@ object ContextProfiles {
                 ToolGroup.MEMORY,
                 ToolGroup.MCP,
                 ToolGroup.META,
+                ToolGroup.WEB,
+                ToolGroup.MEDIA,
                 ToolGroup.FIREBASE
             )
         }

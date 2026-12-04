@@ -144,6 +144,20 @@ internal object AgentGate {
         return QuickReply.forText(t) != null || (t.length <= 40 && SmartRouter.isSmallTalk(t) && !hasTarget(t.lowercase()))
     }
 
+    private val MEDIA_OR_WEB_OR_MCP = Regex(
+        "(?:https?://|\\bmcp\\b|context7|deepwiki|\\bexa\\b|jina|keenable|parallel|" +
+            "يوتيوب|youtube|youtu\\.be|فيديو|صوت|صوتيه|صوتي|صوره|صور|موسيقى|اغنيه|" +
+            "توليد|ارسم|ولّد|ولد|استخراج|تحويل|تفريغ|ترجمه صوتيه|" +
+            "audio|video|image|tts|stt|whisper|ffmpeg|media|news|اخبار|موجز|نشره)"
+    )
+
+    fun needsWebMcpOrMedia(text: String): Boolean {
+        val norm = TextNorm.forMatch(text)
+        return com.lion.ai.web.WebGrounding.explicitlyRequested(text) ||
+            com.lion.ai.web.WebNews.isNewsQuery(text) ||
+            MEDIA_OR_WEB_OR_MCP.containsMatchIn(norm)
+    }
+
     fun shouldUseAgent(prompt: String, hasWork: Boolean, chatMode: ChatMode): Boolean {
         val text = prompt.trim().lowercase()
         if (text.isBlank()) return false
@@ -162,6 +176,7 @@ internal object AgentGate {
         // فتُفتح الأدوات في كل الأوضاع بلا اشتراط أمر صريح ولا مشروع. كان المزود يجيب «لا أملك أدوات».
         if (com.lion.ai.web.LiveInfo.matches(prompt)) return true
         if (hasWork) return true
+        if (needsWebMcpOrMedia(prompt)) return true
         val projectRef = projectReference(text, chatMode)
         // سؤال/قدرة: جواب مباشر، إلا سؤالاً عن مشروع أو خطأ فعلي.
         if (intent != UserIntent.Kind.REQUEST) {

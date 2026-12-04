@@ -323,6 +323,17 @@ internal fun hasProjectReference(text: String, chatMode: ChatMode): Boolean =
 internal fun shouldUseAgentForPrompt(prompt: String, hasWork: Boolean, chatMode: ChatMode = ChatMode.GENERAL): Boolean =
     AgentGate.shouldUseAgent(prompt, hasWork, chatMode)
 
+private val PROVIDER_APOLOGY_RE = Regex(
+    "(لا أملك وصول|لا يمكنني الوصول إلى الإنترنت|لا يتوفر لدي إنترنت|لا أستطيع تصفح|" +
+        "لا تتوفر لدي أدوات|ليس لدي أدوات|لا أستطيع استخدام الأدوات|" +
+        "don't have access to the internet|cannot access the internet|no internet access|" +
+        "don't have access to tools|cannot browse|real-time information)",
+    RegexOption.IGNORE_CASE
+)
+
+internal fun isProviderToolOrNetApology(answer: String): Boolean =
+    answer.isNotBlank() && PROVIDER_APOLOGY_RE.containsMatchIn(answer)
+
 /**
  * حاوية معالج الأدوار الملتقطة من صفحات الويب.
  * ليست Compose State عمداً: إسناد المعالج يحدث داخل التركيب، ولو كان State لأعاد التركيب بلا نهاية.
@@ -1718,6 +1729,40 @@ fun LionApp() {
                         via = route.via,
                         chatId = chatId
                     )
+                }
+                // شبكة أمان: إن اعتذر أي مزود بعدم توفر الإنترنت أو الأدوات، أعد تشغيل الدور عبر ToolAgent تلقائياً.
+                if (agentResult == null && isProviderToolOrNetApology(r)) {
+                    val fallbackGroups = toolGroups.ifEmpty {
+                        setOf(ToolGroup.META, ToolGroup.WEB, ToolGroup.MEDIA, ToolGroup.MCP)
+                    }
+                    val retryResult = withContext(Dispatchers.IO) {
+                        runCatching {
+                            ToolAgent.run(
+                                context = context,
+                                prefs = prefs,
+                                prompt = if (WebChatRuntime.handles(route.provider)) promptForWeb else promptForApi,
+                                apiKey = keyOf(route.provider),
+                                provider = WebToolBridge.pin(prefs, route.provider),
+                                model = route.model,
+                                accountId = accountId(),
+                                history = requestHistory,
+                                baseSystemPrompt = systemPrompt,
+                                groups = fallbackGroups,
+                                contextText = toolText,
+                                timeoutMs = (deadline - System.currentTimeMillis()).coerceAtLeast(30_000L),
+                                session = session,
+                                chatMode = chatMode,
+                                forceExecution = true,
+                                providerLabel = if (opsActive) OperationsRoom.BRAND else SmartRouter.label(route, kind),
+                                via = route.via,
+                                userRequest = prompt
+                            )
+                        }.getOrNull()
+                    }
+                    if (retryResult != null && retryResult.answer.isNotBlank()) {
+                        agentResult = retryResult
+                        r = retryResult.answer
+                    }
                 }
                 // بند تصحيح الأخطاء (6): خطأ عابر أو حدّ طلبات من المزود نفسه يُعاد مرة واحدة بانتظار قصير
                 // قبل التبديل (كان التبديل فورياً يهدر محاولة قد تنجح بعد ثوانٍ).

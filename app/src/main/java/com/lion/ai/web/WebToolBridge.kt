@@ -123,6 +123,7 @@ object WebToolBridge {
         "media_present", "media_search", "media_fetch", "media_download", "media_library", "media_do",
         "web_search", "web_fetch", "web_research", "research_search",
         "image_generate", "web_images", "image_read",
+        "web_search", "news_search", "web_fetch", "web_api",
         "execute_command", "tools_schema", "tools_groups", "tools_request_access", "mcp_list_tools", "mcp_call"
     )
 

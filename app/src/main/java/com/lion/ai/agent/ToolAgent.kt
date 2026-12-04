@@ -276,7 +276,9 @@ object ToolAgent {
         // أدوات تطلبها تعليمات الحلقة نفسها (دمج/تشغيل/تشخيص/حذف): يجب أن يرى المزود مخططها.
         "github_merge_pr", "github_dispatch", "github_get_run", "github_delete_branch",
         "code_doctor", "file_delete", "file_tree", "todo_write", "task_complete",
-        "mcp_call", "mcp_list_tools"
+        "mcp_call", "mcp_list_tools",
+        "web_search", "news_search", "web_fetch", "web_images", "image_generate",
+        "media_tts", "media_stt", "media_info", "media_convert", "youtube_info"
     )
 
     /** مع المستوى المرحلي: أدوات المرحلة الحالية وحدها + هذه الأساسيات (الخطة والإنهاء والقراءة والتعديل). */
@@ -301,7 +303,8 @@ object ToolAgent {
     internal fun coreGroups(groups: Set<ToolGroup>): Set<ToolGroup> {
         val required = setOf(
             ToolGroup.META, ToolGroup.FILES, ToolGroup.CODE, ToolGroup.GITHUB,
-            ToolGroup.SHELL, ToolGroup.QUALITY, ToolGroup.CONTROL, ToolGroup.MEMORY, ToolGroup.MCP
+            ToolGroup.SHELL, ToolGroup.QUALITY, ToolGroup.CONTROL, ToolGroup.MEMORY,
+            ToolGroup.MCP, ToolGroup.WEB, ToolGroup.MEDIA
         )
         return groups.filterTo(linkedSetOf()) { it in required }.ifEmpty { setOf(ToolGroup.META) }
     }
