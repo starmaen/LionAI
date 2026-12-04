@@ -639,6 +639,17 @@ object AiTools {
         if (memory.containsMatchIn(t)) groups.add(ToolGroup.MEMORY)
         val mcp = Regex("(mcp|model context protocol|خوادم mcp|خادم mcp)")
         if (mcp.containsMatchIn(t)) groups.add(ToolGroup.MCP)
+        // الوسائط في كل الأوضاع بما فيها «عام»: طلب أغنية/فيلم/يوتيوب/صورة متحركة يفتح مجموعة
+        // MEDIA (media_search/media_present/media_fetch…) — كانت تُحجز للمطوّر فقط فلا يعمل
+        // التشغيل في الدردشة العامة.
+        val media = Regex(
+            "(\\bmp3\\b|\\bmp4\\b|\\bm4a\\b|\\bflac\\b|\\bwav\\b|\\bogg\\b|\\bopus\\b|m3u8|\\bgif\\b|" +
+                "youtube|youtu\\.be|yt\\b|spotify|anghami|أنغامي|يوتيوب|يوتُوب|" +
+                "أغنية|اغنية|أغاني|اغاني|موشح|نشيد|أنشودة|انشوده|موسيقى|موسيقي|راب|طرب|" +
+                "فيلم|أفلام|افلام|مسلسل|حلقة|مقطع|فيديو|مشهد|بث مباشر|تريلر|" +
+                "شغّل|شغل لي|أطلق|اطلق|مشغّل|مشغل الوسائط|استمع|اسمع)"
+        )
+        if (media.containsMatchIn(t)) groups.add(ToolGroup.MEDIA)
         val mcpWanted = wantsTools || devAction.containsMatchIn(t) ||
             Regex("(بحث|ابحث|وثائق|توثيق|مكتبه|مكتبة|اعتماديات|docs|documentation|library|dependency|research|search|" +
                 "اقرأ|اقرا|حلل|تحليل|لخص|تلخيص|اكتب|أنشئ|انشئ|صمم|محتوى|read|analy[sz]e|summari[sz]e|write|create|generate|content)")

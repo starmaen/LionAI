@@ -203,6 +203,7 @@ import com.lion.ai.core.ContextBuilder
 import com.lion.ai.core.LionLearn
 import com.lion.ai.data.Attachment
 import com.lion.ai.media.MediaLibrary
+import com.lion.ai.media.MediaPaths
 import com.lion.ai.media.MediaPlayback
 import com.lion.ai.media.MediaStore
 import com.lion.ai.data.Attachments
@@ -396,6 +397,9 @@ fun LionApp() {
     var localProxyStarted by remember { mutableStateOf(false) }
     var attachment by remember { mutableStateOf<Attachment?>(null) }
     var imageAttachment by remember { mutableStateOf<ImageAttachment?>(null) }
+    // مرفقات وسائط قابلة للتشغيل داخل الدردشة (صوت/فيديو): مساراتها في مساحة العمل،
+    // وتُدرج كعلامات [[MEDIA:]] في فقاعة المستخدم فتُشغَّل بضغطة بدل «📎 اسم ملف» جامد.
+    var attachedMedia by remember { mutableStateOf<List<String>>(emptyList()) }
 
     // الخادم المحلي أداة توجيه اختيارية، لا يبدأ ولا يفرض نفسه على المزود المباشر.
     LaunchedEffect(Unit) {
@@ -919,18 +923,27 @@ fun LionApp() {
                 val savedPaths = mutableListOf<String>()
                 val extractedDirs = mutableListOf<String>()
                 val saveErrors = mutableListOf<String>()
+                // ملفات صوت/فيديو قابلة للتشغيل داخل الدردشة: نحتفظ بمساراتها.
+                val mediaPaths = mutableListOf<String>()
                 val results = withContext(Dispatchers.IO) {
                     uris.take(12).map { uri ->
                         val save = Attachments.saveToWorkspace(context, uri)
                         save.path?.let { savedPaths.add(it) }
                         save.extractedDir?.let { extractedDirs.add(it) }
                         save.error?.let { saveErrors.add(it) }
+                        val ext = save.path?.substringAfterLast('.', "")?.lowercase().orEmpty()
+                        if (save.path != null && (ext in com.lion.ai.media.MediaPaths.AUDIO_EXT || ext in com.lion.ai.media.MediaPaths.VIDEO_EXT)) {
+                            mediaPaths.add(save.path!!)
+                        }
                         val read = Attachments.read(context, uri)
                         // صورة خالصة محفوظة: نربط مسارها بها ليصل إليها أي مزود عبر image_read (الفيديو له video_read).
                         if (read.image != null && read.attachment == null && save.path != null) {
                             read.copy(image = read.image.copy(path = save.path))
                         } else read
                     }
+                }
+                if (mediaPaths.isNotEmpty()) {
+                    attachedMedia = (attachedMedia + mediaPaths).distinct()
                 }
                 val documents = results.mapNotNull { it.attachment }
                 val pickedImages = results.mapNotNull { it.image }
@@ -2175,7 +2188,7 @@ fun LionApp() {
         val text = input.trim()
         val file = attachment
         val image = imageAttachment
-        if (text.isEmpty() && file == null && image == null) return
+        if (text.isEmpty() && file == null && image == null && attachedMedia.isEmpty()) return
 
         // تحية فورية للمزودات API فقط. جلسات الويب يجب أن تصل للموقع حتى للرسائل القصيرة.
         if (file == null && image == null && !WebChatRuntime.handles(selectedProvider)) {
@@ -2191,7 +2204,7 @@ fun LionApp() {
 
         val kind = SmartRouter.classify(text, image != null, file?.text?.length ?: 0, file?.name)
         // عزل وقت التشغيل: لا تنفيذ برمجي صامت في وضع عام/تعلّم. نطلب ترقية صريحة أولاً.
-        if (currentMode != ChatMode.CODE && file == null && image == null &&
+        if (currentMode != ChatMode.CODE && file == null && image == null && attachedMedia.isEmpty() &&
             !prefs.getBoolean("tools_everywhere", true) &&
             ModeGuard.looksLikeCodingRequest(text, kind)
         ) {
@@ -2217,6 +2230,18 @@ fun LionApp() {
             if (image != null) {
                 if (isNotEmpty()) append('\n')
                 append("🖼️ ").append(image.displayName())
+            }
+            // الصور المرفقة تُعرض في فقاعة المستخدم نفسها (بطاقة صورة حقيقية لا اسم ملف)،
+            // والصوت/الفيديو يُدرجان كعلامة [[MEDIA:]] فتُشغَّل بضغطة داخل الدردشة.
+            image?.all()?.forEach { img ->
+                img.path?.let { p ->
+                    if (isNotEmpty()) append('\n')
+                    append("[[FILE:").append(p).append("]]")
+                }
+            }
+            attachedMedia.forEach { p ->
+                if (isNotEmpty()) append('\n')
+                append("[[MEDIA:").append(p).append("]]")
             }
         }
         val fileText = file?.text.orEmpty()
@@ -2263,6 +2288,7 @@ fun LionApp() {
         input = ""
         attachment = null
         imageAttachment = null
+        attachedMedia = emptyList()
         saveCurrent()
 
         if (image != null && kind == TaskKind.IMAGE_EDIT) {
@@ -2729,7 +2755,9 @@ fun LionApp() {
             onPlayUrl = { url ->
                 // تشغيل مباشر: الصوت/الفيديو يبدأ في المشغّل المشترك وتبقى المحادثة مكانها،
                 // ويوتيوب/الصفحات تُفتح في الشاشة الموحّدة. الزمن: استجابة فورية بلا مغادرة.
-                if (!MediaPlayback.play(context, url)) MediaScreenHost.play(url)
+                // المسارات النسبية من المكتبة تُحلّ أولاً إلى file:// مطلق.
+                val resolved = MediaPaths.resolve(context, url)
+                if (!MediaPlayback.play(context, resolved)) MediaScreenHost.play(resolved)
             },
             onOpenLibrary = { showMediaLibrary = true }
         )
@@ -2848,6 +2876,10 @@ fun LionApp() {
             onSelect = { selected ->
                 showModePicker = false
                 chooseMode(selected)
+            },
+            onOpenMedia = {
+                showModePicker = false
+                showMediaSheet = true
             }
         )
     }
@@ -3139,7 +3171,7 @@ fun LionApp() {
                 MiniPlayerBar(
                     onOpen = { playingUrl ->
                         // «فتح» ينقل نفس التشغيل للشاشة الكاملة — الموضع والسرعة محفوظان.
-                        MediaScreenHost.play(playingUrl, MediaPlayback.state().title)
+                        MediaScreenHost.play(MediaPaths.resolve(context, playingUrl), MediaPlayback.state().title)
                     }
                 )
 
@@ -3180,7 +3212,8 @@ fun LionApp() {
                     mode = currentMode,
                     loading = loadingChats[currentChat] == true,
                     autoRoute = autoRoute,
-                    canSend = input.isNotBlank() || attachment != null || imageAttachment != null,
+                    mediaAttachments = attachedMedia,
+                    canSend = input.isNotBlank() || attachment != null || imageAttachment != null || attachedMedia.isNotEmpty(),
                     channelSummary = workingChannels,
                     onEditImage = { img ->
                         editorImage = img
@@ -3189,12 +3222,14 @@ fun LionApp() {
                     onClearAttachment = {
                         attachment = null
                         imageAttachment = null
+                        attachedMedia = emptyList()
                     },
                     onQuickPrompt = { input = it },
                     onAttachFile = { fileLauncher.launch("*/*") },
                     onVoice = { startVoice() },
                     onChooseModel = { showModelSheet = true },
                     onOpenMode = { showModePicker = true },
+                    onOpenMedia = { showMediaSheet = true },
                     onToggleAuto = {
                         autoRoute = !autoRoute
                         prefs.edit().putBoolean("auto_route", autoRoute).apply()

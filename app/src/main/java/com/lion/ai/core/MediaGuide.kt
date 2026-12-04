@@ -55,10 +55,22 @@ object MediaGuide {
     fun mentionsMedia(prompt: String): Boolean = MEDIA_WORDS.containsMatchIn(prompt)
 
     private val BARE = Regex(
-        "(?m)^[ \\t]*(https?://\\S+?\\.(?:png|jpe?g|gif|webp|mp4|webm)(?:\\?\\S*)?)[ \\t]*$",
+        "(?m)^[ \\t]*(https?://\\S+?\\.(?:png|jpe?g|gif|webp|mp4|webm|m4v|mov)(?:\\?\\S*)?)[ \\t]*$",
         RegexOption.IGNORE_CASE
     )
 
-    /** رابط صورة/فيديو مجرد في سطر وحده يُحوَّل إلى صيغة العرض، فيظهر مرئياً حتى لو نسي المزود الصيغة. */
-    fun normalizeBareMedia(text: String): String = BARE.replace(text) { "![](" + it.groupValues[1] + ")" }
+    /** روابط صوت مجردة (أغنية يعيد المزود رابطها بلا صيغة عرض): تتحول إلى علامة التلفزيون [[MEDIA:]]. */
+    private val BARE_AUDIO = Regex(
+        "(?m)^[ \\t]*(https?://\\S+?\\.(?:mp3|m4a|aac|ogg|oga|opus|wav|flac|weba|m3u8)(?:\\?\\S*)?)[ \\t]*$",
+        RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * رابط وسائط مجرد في سطر وحده يُحوَّل إلى صيغة العرض، فيظهر مرئياً حتى لو نسي المزود الصيغة.
+     * الصوت أولاً إلى [[MEDIA:]] (يفتح مشغّلاً حقيقياً بتحكم كامل)، ثم الصور/الفيديو إلى ![]().
+     */
+    fun normalizeBareMedia(text: String): String {
+        val withAudio = BARE_AUDIO.replace(text) { com.lion.ai.media.MediaLinks.marker(it.groupValues[1]) }
+        return BARE.replace(withAudio) { "![](" + it.groupValues[1] + ")" }
+    }
 }

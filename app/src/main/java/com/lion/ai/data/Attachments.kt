@@ -56,6 +56,7 @@ object Attachments {
 
     private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif")
     private val VIDEO_EXTENSIONS = setOf("mp4", "m4v", "mov", "webm", "3gp", "mkv")
+    private val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "aac", "ogg", "oga", "opus", "wav", "flac", "weba", "amr")
     private val OOXML_EXTENSIONS = setOf("docx", "pptx", "xlsx")
     private val ODF_EXTENSIONS = setOf("odt", "odp", "ods")
     private val HTML_EXTENSIONS = setOf("html", "htm", "xhtml")
@@ -201,8 +202,10 @@ object Attachments {
                     Result(null, r.error, r.image)
                 }
                 mime.startsWith("video/") || extension in VIDEO_EXTENSIONS -> readVideo(context, uri, name)
-                mime.startsWith("audio/") -> Result(
-                    null, "⚠️ ملفات الصوت غير مدعومة للقراءة (الفيديو مدعوم: تُستخرج منه إطارات)."
+                // الصوت مرفق قابل للتشغيل داخل الدردشة (بطاقة [[MEDIA:]] بعد الإرسال) —
+                // لم يعد خطأ: كانت رسالة الخطأ تمنع إرفاق الأغنية أصلاً.
+                mime.startsWith("audio/") || extension in AUDIO_EXTENSIONS -> Result(
+                    Attachment(name, "[ملف صوتي مرفق: $name]"), null
                 )
                 extension in ARCHIVE_UNSUPPORTED -> Result(
                     null, "⚠️ صيغة .$extension غير مدعومة. المدعوم: ZIP وPDF وWord وExcel وPowerPoint والنصوص والكود."

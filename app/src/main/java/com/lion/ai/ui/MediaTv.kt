@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.lion.ai.media.MediaBrowser
 import com.lion.ai.media.MediaLinks
+import com.lion.ai.media.MediaPaths
 import com.lion.ai.media.MediaProbe
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -133,7 +134,9 @@ internal object TvTitles {
 @Composable
 internal fun TvMediaCard(url: String) {
     val context = LocalContext.current
-    val ref = remember(url) { MediaLinks.classify(url) }
+    // حلّ المسار النسبي (media/song.mp3…) إلى file:// مطلق — بلا هذا يفشل التشغيل بصمت.
+    val resolved = remember(url) { MediaPaths.resolve(context, url) }
+    val ref = remember(resolved) { MediaLinks.classify(resolved) }
     var title by remember(url) { mutableStateOf("") }
     var subtitle by remember(url) { mutableStateOf("") }
 
@@ -167,10 +170,10 @@ internal fun TvMediaCard(url: String) {
             // مشغّل حقيقي داخل المحادثة: صوت + صورة + حركة + تحكم كامل بلا مغادرة الدردشة.
             // سابقاً كانت البطاقة غلافاً فقط، والضغط يفتح شاشة كاملة، والصوت يُحرَّر عند المغادرة.
             InlineMediaPlayer(
-                url = url,
+                url = resolved,
                 title = title,
                 compact = true,
-                onFullScreen = { MediaScreenHost.play(url, title) }
+                onFullScreen = { MediaScreenHost.play(resolved, title) }
             )
             if (subtitle.isNotBlank()) {
                 Text(
@@ -179,11 +182,11 @@ internal fun TvMediaCard(url: String) {
                 )
             }
             Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { MediaScreenHost.play(url, title) }) {
+                TextButton(onClick = { MediaScreenHost.play(resolved, title) }) {
                     Text("⛶ شاشة كاملة", color = Color(0xFFEDEDED), fontSize = 11.sp)
                 }
                 TextButton(onClick = {
-                    UpNextQueue.add(context, url)
+                    UpNextQueue.add(context, resolved)
                     Toast.makeText(context, "أُضيف إلى «التالي»", Toast.LENGTH_SHORT).show()
                 }) { Text("⏭ التالي", color = Color(0xFF9A9A9A), fontSize = 11.sp) }
                 if (ref != null && ref.isYouTube && ref.id.isNotBlank()) {

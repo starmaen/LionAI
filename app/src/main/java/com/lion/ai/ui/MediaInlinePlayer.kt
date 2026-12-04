@@ -42,6 +42,7 @@ import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.lion.ai.media.MediaEngine
 import com.lion.ai.media.MediaLinks
+import com.lion.ai.media.MediaPaths
 import com.lion.ai.media.MediaPlayback
 import com.lion.ai.media.MediaPlaybackService
 import kotlinx.coroutines.delay
@@ -73,7 +74,9 @@ internal fun InlineMediaPlayer(
     onFullScreen: () -> Unit
 ) {
     val context = LocalContext.current
-    val plan = remember(url) { MediaEngine.plan(url) }
+    // حلّ المسار النسبي (media/x.mp3 وغيره) إلى file:// مطلق قبل أي قرار تشغيل.
+    val resolvedUrl = remember(url) { MediaPaths.resolve(context, url) }
+    val plan = remember(resolvedUrl) { MediaEngine.plan(resolvedUrl) }
     var state by remember { mutableStateOf(MediaPlayback.state()) }
     var playerReady by remember { mutableStateOf(false) }
 
@@ -85,7 +88,7 @@ internal fun InlineMediaPlayer(
 
     // لا نبدأ التشغيل تلقائياً بلا طلب المستخدم (توفير بيانات)، لكن إن كان نفس الرابط يعمل
     // الآن فالبطاقة تعرض حالته الحقيقية بدل غلاف جامد.
-    LaunchedEffect(url) {
+    LaunchedEffect(resolvedUrl) {
         if (state.url == plan.url) playerReady = true
     }
     LaunchedEffect(state.playing) {

@@ -19,7 +19,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,12 +32,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.media3.common.MediaItem
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.PlayerView
 import coil.ImageLoader
 import coil.compose.AsyncImage
 import coil.decode.GifDecoder
@@ -51,10 +46,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/** بطاقات عرض الصور والفيديو في الدردشة: عرض، تكبير، تشغيل، تنزيل، ومشاركة. */
+/** بطاقات عرض الصور والفيديو والصوت في الدردشة: عرض، تكبير، تشغيل، تنزيل، ومشاركة. */
 
 internal val IMAGE_EXTS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp")
 internal val VIDEO_EXTS = setOf("mp4", "webm", "mov", "m4v", "3gp", "mkv")
+internal val AUDIO_EXTS = setOf("mp3", "m4a", "aac", "ogg", "oga", "opus", "wav", "flac", "weba")
 
 internal fun isVideoUrl(url: String): Boolean {
     if (url.startsWith("data:video/")) return true
@@ -173,56 +169,24 @@ internal fun ImageCard(url: String) {
     }
 }
 
-/** لا يُنشأ المشغّل إلا بعد الضغط، فلا تُحمَّل الفيديوهات كلها عند فتح المحادثة. */
+/**
+ * فيديو داخل الدردشة: مشغّل حقيقي بتحكم كامل عبر [InlineMediaPlayer] والمشغّل المشترك
+ * [MediaPlayback] — سابقاً كان ExoPlayer خاصاً بالبطاقة يُحرَّر عند مغادرة الشاشة فيتوقف
+ * الصوت/الصورة وينفصل عن الخدمة الأمامية والميني بلاير.
+ */
 @Composable
 internal fun VideoCard(url: String) {
-    var started by remember(url) { mutableStateOf(false) }
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = Color(0xFF1E1E1E),
-        modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)
-    ) {
-        Column {
-            if (!started) {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(200.dp)
-                        .background(Color(0xFF111111))
-                        .clickable { started = true },
-                    contentAlignment = Alignment.Center
-                ) { Text("▶  تشغيل الفيديو", color = Color.White, fontSize = 15.sp) }
-            } else {
-                VideoPlayer(url)
-            }
-            MediaActions(url)
-        }
+    Column {
+        InlineMediaPlayer(
+            url = url,
+            title = url.substringAfterLast('/').substringBefore('?').ifBlank { "فيديو" },
+            onFullScreen = { MediaScreenHost.play(url) }
+        )
+        MediaActions(url)
     }
 }
 
-@Composable
-private fun VideoPlayer(url: String) {
-    val context = LocalContext.current
-    val exo = remember(url) {
-        ExoPlayer.Builder(context).build().apply {
-            setMediaItem(MediaItem.fromUri(url))
-            prepare()
-            playWhenReady = true
-        }
-    }
-    DisposableEffect(exo) { onDispose { exo.release() } }
-    AndroidView(
-        factory = { ctx ->
-            PlayerView(ctx).apply {
-                player = exo
-                useController = true
-            }
-        },
-        modifier = Modifier.fillMaxWidth().height(220.dp)
-    )
-}
-
-/** [[FILE:path]]: الصور والفيديو تُعرض مباشرة، وغيرها بطاقة ملف عادية. */
+/** [[FILE:path]]: الصور والفيديو والصوت تُعرض/تُشغَّل مباشرة، وغيرها بطاقة ملف عادية. */
 @Composable
 internal fun FileOrMediaCard(path: String, context: Context) {
     val file = remember(path) { FileDelivery.file(context, path) }
@@ -230,6 +194,7 @@ internal fun FileOrMediaCard(path: String, context: Context) {
     when {
         file != null && ext in IMAGE_EXTS -> ImageCard("file://" + file.absolutePath)
         file != null && ext in VIDEO_EXTS -> VideoCard("file://" + file.absolutePath)
+        file != null && ext in AUDIO_EXTS -> TvMediaCard("file://" + file.absolutePath)
         else -> FileCard(path, context)
     }
 }

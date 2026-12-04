@@ -69,6 +69,7 @@ import androidx.media3.common.Player
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.lion.ai.media.MediaLinks
+import com.lion.ai.media.MediaPaths
 import com.lion.ai.media.MediaPlayback
 import com.lion.ai.media.MediaPlaybackService
 import com.lion.ai.media.MediaLibrary
@@ -105,9 +106,13 @@ fun MediaPlayerScreen(
     val activity = context as? Activity
     var window by remember(request) { mutableStateOf(MediaWindowSize.FULL) }
     var mode by remember(request) { mutableStateOf(request.mode) }
-    var url by remember(request) { mutableStateOf(request.url) }
+    // حلّ المسار النسبي (media/… uploads/…) إلى file:// مطلق عند الدخول — بلا هذا لا يُشغّل
+    // ملف المكتبة/الأدوات في الشاشة المستقلة أيضاً.
+    var url by remember(request) { mutableStateOf(MediaPaths.resolve(context, request.url)) }
     var title by remember(request) { mutableStateOf(request.title) }
-    var loading by remember { mutableStateOf(true) }
+    // مؤشر التحميل معنون ليوتيوب فقط (WebView يصير جاهزاً عبر onReady)؛ مشغّل الملفات/الصوت
+    // والصور يظهر فوراً وكان السبينر يغطيه لأن loading لا يُصفَّر أبداً لهذه المسرحات.
+    var loading by remember(request) { mutableStateOf(request.mode == MediaScreenMode.YOUTUBE) }
     var probeText by remember { mutableStateOf("") }
     var showLibrary by remember { mutableStateOf(false) }
     var startSec by remember(request) { mutableStateOf(request.startSec) }
@@ -115,14 +120,18 @@ fun MediaPlayerScreen(
     val settings = remember { MediaStore.playerSettings(context) }
     val lastPlayed = remember { MediaStore.lastPlayed(context) }
     val resumeMs = remember(request) {
-        if (settings.resume && lastPlayed.url == request.url) lastPlayed.positionMs else 0L
+        // المطابقة على المسار المحلول: المكتبة تعيد مساراً نسبياً والتشغيل يحفظ file:// مطلق.
+        val resolvedUrl = MediaPaths.resolve(context, request.url)
+        if (settings.resume && lastPlayed.url == resolvedUrl) lastPlayed.positionMs else 0L
     }
 
     DisposableEffect(mode) {
         val previous = activity?.requestedOrientation
         runCatching {
             activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            if (mode != MediaScreenMode.IMAGE) {
+            // الأفقي للفيديو فقط (يوتيوب/ملف). الصوت والصورة تبقى عمودياً — كان الصوت
+            // يقلب الشاشة أفقياً بلا داعٍ فيبدو المشغل مكسوراً.
+            if (mode == MediaScreenMode.DIRECT || mode == MediaScreenMode.YOUTUBE) {
                 activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             }
         }
@@ -145,12 +154,12 @@ fun MediaPlayerScreen(
     }
 
     fun open(next: String, nextTitle: String = "", start: Int = 0) {
-        val resolved = MediaScreenRoutes.request(next, nextTitle, start) ?: return
+        val resolved = MediaScreenRoutes.request(MediaPaths.resolve(context, next), nextTitle, start) ?: return
         url = resolved.url
         mode = resolved.mode
         title = resolved.title
         startSec = resolved.startSec
-        loading = true
+        loading = resolved.mode == MediaScreenMode.YOUTUBE
         probeText = ""
         showLibrary = false
         if (resolved.mode == MediaScreenMode.DIRECT || resolved.mode == MediaScreenMode.AUDIO) {
@@ -224,6 +233,7 @@ fun MediaPlayerScreen(
                                 muted = settings.muted,
                                 speed = settings.speed,
                                 audioOnly = false,
+                                autoPlay = request.autoPlay,
                                 probeText = probeText,
                                 onPosition = { ms -> MediaStore.rememberPosition(context, url, ms) },
                                 onError = { message -> probeText = message },
@@ -236,6 +246,7 @@ fun MediaPlayerScreen(
                                 muted = settings.muted,
                                 speed = settings.speed,
                                 audioOnly = true,
+                                autoPlay = request.autoPlay,
                                 probeText = probeText,
                                 onPosition = { ms -> MediaStore.rememberPosition(context, url, ms) },
                                 onError = { message -> probeText = message },
@@ -248,7 +259,7 @@ fun MediaPlayerScreen(
                                 onReady = { loading = false }
                             )
                         }
-                        if (loading && mode != MediaScreenMode.BROWSER) {
+                        if (loading && mode == MediaScreenMode.YOUTUBE) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 CircularProgressIndicator(color = Color(0xFFEDEDED))
                             }
@@ -486,6 +497,7 @@ internal fun DirectStage(
     muted: Boolean,
     speed: Float,
     audioOnly: Boolean,
+    autoPlay: Boolean = true,
     probeText: String,
     onPosition: (Long) -> Unit,
     onError: (String) -> Unit,
@@ -514,6 +526,14 @@ internal fun DirectStage(
         onDispose {
             stop()
             onPosition(MediaPlayback.state().positionMs)
+        }
+    }
+
+    // تشغيل تلقائي عند فتح الشاشة من الدردشة/المكتبة/الكبسولة — كان المستخدم يضغط ▶ مجدداً
+    // داخل الشاشة رغم أنه طلب التشغيل أصلاً. الاستئناف المحفوظ يُطبّق في الـDisposableEffect أعلاه.
+    LaunchedEffect(url, autoPlay) {
+        if (autoPlay && resumeMs <= 0L && MediaPlayback.state().url != url) {
+            MediaPlayback.play(context, url, title)
         }
     }
 

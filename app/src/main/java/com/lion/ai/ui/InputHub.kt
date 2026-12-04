@@ -797,13 +797,16 @@ internal fun LionComposer(
     autoRoute: Boolean,
     canSend: Boolean,
     channelSummary: String = "",
+    mediaAttachments: List<String> = emptyList(),
     onEditImage: (ImageAttachment) -> Unit,
     onClearAttachment: () -> Unit,
+    onClearMedia: () -> Unit = {},
     onQuickPrompt: (String) -> Unit,
     onAttachFile: () -> Unit,
     onVoice: () -> Unit,
     onChooseModel: () -> Unit,
     onOpenMode: () -> Unit,
+    onOpenMedia: () -> Unit = {},
     onToggleAuto: () -> Unit,
     onOpenCategory: (HubCategory) -> Unit,
     onStop: () -> Unit,
@@ -845,6 +848,38 @@ internal fun LionComposer(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     image.all().take(4).forEach { img -> AttachmentThumb(img) }
+                }
+            }
+            if (mediaAttachments.isNotEmpty()) {
+                // معاينة الصوت/الفيديو المرفق قبل الإرسال: يُشغَّل داخل الدردشة بعد الإرسال مباشرة.
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    mediaAttachments.forEach { path ->
+                        val isAudio = com.lion.ai.media.MediaPaths.isAudioPath(path)
+                        Surface(
+                            color = Color(0xFF1F1F1F),
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier.padding(end = 6.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    (if (isAudio) "🎵 " else "🎬 ") + path.substringAfterLast('/'),
+                                    color = Color(0xFFEDEDED), fontSize = 11.sp,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(start = 10.dp)
+                                )
+                                IconButton(
+                                    onClick = { onClearMedia() },
+                                    modifier = Modifier.size(24.dp)
+                                ) {
+                                    Icon(Icons.Filled.Close, "إزالة الوسائط", tint = Color(0xFF9A9A9A), modifier = Modifier.size(13.dp))
+                                }
+                            }
+                        }
+                    }
                 }
             }
             if (file != null || image != null) {
@@ -995,7 +1030,7 @@ internal fun LionComposer(
                                 Icon(Icons.Filled.Mic, null, tint = Color(0xFFCCCCCC), modifier = Modifier.size(20.dp))
                             }
                             Spacer(Modifier.weight(1f))
-                            ChatOptionsBubble(mode, autoRoute, onOpenMode, onToggleAuto, onOpenSettings)
+                            ChatOptionsBubble(mode, autoRoute, onOpenMode, onToggleAuto, onOpenSettings, onOpenMedia)
                             Spacer(Modifier.width(2.dp))
                             IconButton(
                                 onClick = onChooseModel,
@@ -1041,7 +1076,8 @@ private fun ChatOptionsBubble(
     autoRoute: Boolean,
     onOpenMode: () -> Unit,
     onToggleAuto: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenMedia: () -> Unit = {}
 ) {
     var open by remember { mutableStateOf(false) }
     val tint = Color(mode.color)
@@ -1066,6 +1102,11 @@ private fun ChatOptionsBubble(
             DropdownMenuItem(
                 text = { Text("${mode.icon} الوضع: ${mode.label} — تغيير", color = Color.White, fontSize = 13.sp) },
                 onClick = { open = false; onOpenMode() }
+            )
+            // خيار الوسائط في الكبسولة: شاشة تشغيل كاملة (يوتيوب/صوت/فيديو/صور + مكتبة).
+            DropdownMenuItem(
+                text = { Text("🎬 شاشة الوسائط — تشغيل ومكتبة", color = Color.White, fontSize = 13.sp) },
+                onClick = { open = false; onOpenMedia() }
             )
             DropdownMenuItem(
                 text = { Text(if (autoRoute) "التحويل إلى الاختيار اليدوي" else "التحويل إلى التلقائي", color = Color.White, fontSize = 13.sp) },
