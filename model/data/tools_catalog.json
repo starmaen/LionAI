@@ -522,6 +522,19 @@
   "connector": null
  },
  {
+  "name": "research_search",
+  "group": "web",
+  "args": {
+   "query": "transformer attention mechanism",
+   "source": "auto|arxiv|scholar|crossref|books|wikidata",
+   "limit": 5,
+   "lang": "ar"
+  },
+  "description": "بحث علمي موثوق بلا مفتاح: أوراق arXiv وSemantic Scholar وCrossref (بـDOI) وكتب Open Library وحقائق Wikidata. استخدمه عند طلب دراسة/ورقة بحثية/كتاب/مرجع أو أي سؤال علمي يحتاج مصادر، ثم أجب مستنداً إلى العناوين والروابط المعادة",
+  "write": false,
+  "connector": null
+ },
+ {
   "name": "dependency_audit",
   "group": "web",
   "args": {
