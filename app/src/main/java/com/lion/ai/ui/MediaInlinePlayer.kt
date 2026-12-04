@@ -1,5 +1,10 @@
 package com.lion.ai.ui
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.view.LayoutInflater
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -40,31 +45,32 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import com.lion.ai.R
 import com.lion.ai.media.MediaEngine
 import com.lion.ai.media.MediaLinks
 import com.lion.ai.media.MediaPaths
 import com.lion.ai.media.MediaPlayback
 import com.lion.ai.media.MediaPlaybackService
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /**
  * مشغّل داخل الدردشة يعمل فعلاً — صوت وصورة وحركة، ويتابع العمل بعد مغادرة البطاقة.
  *
- * الخلل الذي يعالجه هذا الملف (بلغة المستخدم):
- *  «اطلب يوتيوب/فيلم يظهر في شاشة المحادثة، وإذا ضغطت عليه لا يعمل إلا في وضع ملء الشاشة،
- *   كصورة فقط وعليها زر تشغيل، بلا صوت ولا حركة، وحتى لو اشتغل يوقف المحادثة نهائياً.»
+ * الأعراض التي شكا منها المستخدم وأسبابها الحقيقية (LION-MEDIA-INLINE):
+ *  1. «الساحة فارغة ولا تظهر صورة المقطع»: يوتيوب كان يُركّب WebView فوراً بلا غلاف،
+ *     ويحمّل رابط /embed/ بلا مُحيل فيردّ يوتيوب بخطأ 153 وتبقى الساحة سوداء. الآن: غلاف من i.ytimg.com
+ *     أولاً، وعند الضغط تُحمّل صفحة تضمين بأصل صالح داخل نفس البطاقة، مع رسالة سبب واضحة
+ *     وزر «افتح في يوتيوب» إن منع صاحب المقطع التضمين.
+ *  2. الصوت كان يُعرض بشاشة سوداء لأن مسرح الفيديو نفسه كان يُستخدم للصوت. الآن يظهر غلاف الأغنية
+ *     (المدمج في الملف إن وُجد).
+ *  3. الفيديو المباشر يُرسم على TextureView (انظر lion_texture_player.xml) لأن SurfaceView داخل قائمة
+ *     قابلة للتمرير يظهر أسود أو يختفي.
+ *  4. لا شيء يفتح شاشة كاملة تلقائياً: المشاهدة تتم داخل الدردشة، و«كامل» زر اختياري فقط.
  *
- * الأسباب الحقيقية:
- *  1. البطاقة كانت غلافاً (thumbnail) فقط، والضغط يفتح شاشة كاملة — لا تشغيل داخل المحادثة.
- *  2. المشغّل الكامل (ExoPlayer) كان يُنشأ داخل Composable ويُحرَّر عند مغادرة الشاشة،
- *     فتوقف الصوت بمجرد العودة إلى المحادثة.
- *  3. مسرح الصورة/الفيديو كان يعرض الصورة قبل التشغيل (يبدو «واجهة شكلية»).
- *
- * الحل:
- *  - [InlineMediaPlayer]: مسرح حقيقي داخل البطاقة (فيديو بـPlayerView / صوت بغلاف وتقدّم /
- *    يوتيوب بتضمين WebView) مع أزرار تحكم كاملة، بلا مغادرة المحادثة.
- *  - التشغيل يمرّ عبر [MediaPlayback] المشترك + [MediaPlaybackService]، فيستمر بالخلفية
- *    ويظهر عنصر تحكم مصغّر أسفل الشاشة ([MiniPlayerBar]) بعد التمرير بعيداً.
+ * التشغيل يمرّ عبر [MediaPlayback] المشترك + [MediaPlaybackService]، فيستمر بالخلفية
+ * ويظهر عنصر تحكم مصغّر أسفل الشاشة ([MiniPlayerBar]) بعد التمرير بعيداً.
  */
 @Composable
 internal fun InlineMediaPlayer(
@@ -77,8 +83,10 @@ internal fun InlineMediaPlayer(
     // حلّ المسار النسبي (media/x.mp3 وغيره) إلى file:// مطلق قبل أي قرار تشغيل.
     val resolvedUrl = remember(url) { MediaPaths.resolve(context, url) }
     val plan = remember(resolvedUrl) { MediaEngine.plan(resolvedUrl) }
+    val isAudio = remember(plan.url) { MediaLinks.classify(plan.url)?.kind == MediaLinks.Kind.AUDIO }
     var state by remember { mutableStateOf(MediaPlayback.state()) }
-    var playerReady by remember { mutableStateOf(false) }
+    // يوتيوب: الغلاف أولاً، ولا يُركّب WebView إلا بعد ضغطة المستخدم (توفير بيانات وذاكرة).
+    var embedStarted by remember(plan.url) { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         MediaPlaybackService.install(context)
@@ -86,11 +94,6 @@ internal fun InlineMediaPlayer(
         onDispose { stop() }
     }
 
-    // لا نبدأ التشغيل تلقائياً بلا طلب المستخدم (توفير بيانات)، لكن إن كان نفس الرابط يعمل
-    // الآن فالبطاقة تعرض حالته الحقيقية بدل غلاف جامد.
-    LaunchedEffect(resolvedUrl) {
-        if (state.url == plan.url) playerReady = true
-    }
     LaunchedEffect(state.playing) {
         while (state.playing) {
             MediaPlayback.tick()
@@ -108,47 +111,55 @@ internal fun InlineMediaPlayer(
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .aspectRatio(if (plan.engine == MediaEngine.Kind.EXO) 16f / 9f else 16f / 9f)
+                    .aspectRatio(16f / 9f)
                     .background(Color.Black)
             ) {
-                when {
-                    plan.engine == MediaEngine.Kind.IMAGE -> ImageStage(url = plan.url, title = title)
-                    plan.engine == MediaEngine.Kind.EMBED ->
-                        YouTubeStage(
-                            url = plan.url,
-                            startSec = plan.startSec,
-                            autoPlay = playerReady,
-                            onOpenLink = { MediaScreenHost.play(it) },
-                            onReady = { }
-                        )
-                    plan.engine == MediaEngine.Kind.BROWSER -> BrowserStage(
+                when (plan.engine) {
+                    MediaEngine.Kind.IMAGE -> ImageStage(url = plan.url, title = title)
+                    MediaEngine.Kind.EMBED ->
+                        if (embedStarted) {
+                            YouTubeStage(
+                                url = plan.url,
+                                startSec = plan.startSec,
+                                autoPlay = true,
+                                onOpenLink = { MediaScreenHost.play(it) },
+                                onReady = { }
+                            )
+                        } else {
+                            CoverWithPlay(url = plan.url, title = title) {
+                                // لا صوتان معاً: نؤقّت أي ملف يعمل قبل بدء يوتيوب.
+                                MediaPlayback.pause()
+                                embedStarted = true
+                            }
+                        }
+                    MediaEngine.Kind.BROWSER -> BrowserStage(
                         startUrl = plan.url,
                         onOpenLink = { MediaScreenHost.play(it) },
                         onReady = { }
                     )
-                    else -> if (isThis && MediaPlayback.player() != null) {
-                        // فيديو حيّ في البطاقة نفسها
-                        AndroidView(
-                            modifier = Modifier.fillMaxSize(),
-                            factory = { ctx ->
-                                PlayerView(ctx).apply {
-                                    player = MediaPlayback.player()
-                                    useController = false
-                                    setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-                                    setBackgroundColor(android.graphics.Color.BLACK)
-                                }
-                            },
-                            update = { view -> view.player = MediaPlayback.player() }
-                        )
-                    } else {
-                        CoverWithPlay(url = plan.url, title = title) {
-                            if (MediaPlayback.play(context, plan.url, title, plan.startSec)) {
-                                playerReady = true
+                    MediaEngine.Kind.EXO ->
+                        if (isThis && MediaPlayback.player() != null) {
+                            if (isAudio) {
+                                // الصوت: غلاف الأغنية لا شاشة فيديو سوداء.
+                                AudioArtwork(url = plan.url, modifier = Modifier.fillMaxSize())
                             } else {
-                                onFullScreen()
+                                // فيديو حيّ في البطاقة نفسها (TextureView لكي لا تسود أثناء التمرير)
+                                AndroidView(
+                                    modifier = Modifier.fillMaxSize(),
+                                    factory = { ctx ->
+                                        (LayoutInflater.from(ctx).inflate(R.layout.lion_texture_player, null, false) as PlayerView).apply {
+                                            player = MediaPlayback.player()
+                                            setBackgroundColor(android.graphics.Color.BLACK)
+                                        }
+                                    },
+                                    update = { view -> view.player = MediaPlayback.player() }
+                                )
+                            }
+                        } else {
+                            CoverWithPlay(url = plan.url, title = title) {
+                                if (!MediaPlayback.play(context, plan.url, title, plan.startSec)) onFullScreen()
                             }
                         }
-                    }
                 }
                 if (state.error.isNotBlank() && isThis) {
                     Text(
@@ -261,21 +272,49 @@ private fun InlineControls(
     }
 }
 
-/** غلاف + زر تشغيل حقيقي (الصوت يبدأ فوراً من نفس البطاقة). */
+/**
+ * معاينة محلية لملف صوت/فيديو على الجهاز: غلاف مدمج إن وُجد وإلا إطار من الثانية الأولى.
+ * يختص بالملفات المحلية فقط: فتح رابط شبكي بـMediaMetadataRetriever قد ينزّل الملف كله.
+ */
+private fun localPreview(url: String): Bitmap? = runCatching {
+    val path = Uri.parse(url).path ?: return@runCatching null
+    val retriever = MediaMetadataRetriever()
+    try {
+        retriever.setDataSource(path)
+        val art = retriever.embeddedPicture
+        if (art != null) {
+            BitmapFactory.decodeByteArray(art, 0, art.size)
+        } else {
+            retriever.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+        }
+    } finally {
+        runCatching { retriever.release() }
+    }
+}.getOrNull()
+
+/**
+ * غلاف + زر تشغيل: كل المساحة قابلة للضغط.
+ * يوتيوب: صورة المقطع من i.ytimg.com. ملف محلي: غلاف/إطار من الملف نفسه. صورة: نفسها.
+ */
 @Composable
 private fun CoverWithPlay(url: String, title: String, onPlay: () -> Unit) {
-    var thumb by remember(url) { mutableStateOf("") }
+    var thumb by remember(url) { mutableStateOf<Any?>(null) }
     LaunchedEffect(url) {
         val ref = MediaLinks.classify(url)
-        if (ref != null && ref.needsEmbed && ref.id.isNotBlank()) {
-            // الغلاف يُجلب من يوتيوب مباشرة بلا انتظار بيانات العنوان (أسرع وأبسط).
-            thumb = MediaLinks.thumbUrl(ref.id)
-        } else if (ref?.kind == MediaLinks.Kind.IMAGE) {
-            thumb = url
+        thumb = when {
+            ref != null && ref.needsEmbed && ref.id.isNotBlank() -> MediaLinks.thumbUrl(ref.id)
+            ref?.kind == MediaLinks.Kind.IMAGE -> url
+            ref != null && url.startsWith("file://") -> withContext(Dispatchers.IO) { localPreview(url) }
+            else -> null
         }
     }
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF232323), Color(0xFF0B0B0B))))) {
-        if (thumb.isNotBlank()) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFF232323), Color(0xFF0B0B0B))))
+            .clickable(onClick = onPlay)
+    ) {
+        if (thumb != null) {
             AsyncImage(
                 model = thumb, contentDescription = title, contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -287,7 +326,7 @@ private fun CoverWithPlay(url: String, title: String, onPlay: () -> Unit) {
                 Modifier.size(58.dp).clip(RoundedCornerShape(50)).background(Color(0xCC000000)),
                 contentAlignment = Alignment.Center
             ) {
-                TextButton(onClick = onPlay) { Text("▶", color = Color.White, fontSize = 24.sp) }
+                Text("▶", color = Color.White, fontSize = 24.sp)
             }
             if (title.isNotBlank()) {
                 Text(
@@ -300,15 +339,14 @@ private fun CoverWithPlay(url: String, title: String, onPlay: () -> Unit) {
 }
 
 /**
- * شريط تشغيل مصغّر أسفل المحادثة: يظهر ما دام هناك صوت/فيديو يعمل، فتعرف دائماً ما يُسمع
- * وتتحكم به بضغطة واحدة دون مغادرة المحادثة.
+ * شريط تشغيل مصغّر أسفل المحادثة: يظهر ما دام هناك صوت/فيديو يعمل، فتعرف دائماً ما يُسمع وتتحكم به
+ * بضغطة واحدة دون مغادرة المحادثة.
  */
 @Composable
 internal fun MiniPlayerBar(
     onOpen: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     var state by remember { mutableStateOf(MediaPlayback.state()) }
     DisposableEffect(Unit) {
         val stop = MediaPlayback.observe { state = it }

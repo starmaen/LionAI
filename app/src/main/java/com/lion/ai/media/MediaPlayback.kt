@@ -6,7 +6,10 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -28,6 +31,12 @@ import java.util.concurrent.CopyOnWriteArrayList
  *
  * قيد مقصود: يوتيوب لا يمرّ من هنا (تضمين WebView)، وتشغيله في الخلفية غير مدعوم لأن الصوت
  * يبقى داخل صفحة الويب.
+ *
+ * إصلاحات التشغيل الفعلي (LION-MEDIA-PLAY):
+ *  - بعد خطأ تشغيل أو انتهاء المقطع كان الضغط على ▶ لا يفعل شيئاً (الحالة تبقى «نفس الرابط» فيُستأنف
+ *    مشغّل ميّت). الآن الخطأ/الانتهاء يعيدان التحضير من البداية.
+ *  - مصدر البيانات: User-Agent عادي (بعض الخوادم ترفض ExoPlayer)، وتحويلات http→https، ومهلات.
+ *  - تحديث إشعار الخدمة كل ~5ث بدل كل نصف ثانية.
  */
 object MediaPlayback {
 
@@ -49,12 +58,16 @@ object MediaPlayback {
     }
 
     private const val FLUSH_MS = 400
+    private const val SERVICE_UPDATE_MS = 5_000L
+    private const val USER_AGENT =
+        "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
 
     @Volatile private var player: ExoPlayer? = null
     @Volatile private var app: Context? = null
     @Volatile private var state = State()
     private val listeners = CopyOnWriteArrayList<(State) -> Unit>()
     private var lastFlush = 0L
+    private var lastServiceUpdate = 0L
 
     fun state(): State = state
 
@@ -75,7 +88,14 @@ object MediaPlayback {
     private fun ensure(context: Context): ExoPlayer {
         attach(context)
         player?.let { return it }
-        val created = ExoPlayer.Builder(context.applicationContext).build().apply {
+        val appContext = context.applicationContext
+        val http = DefaultHttpDataSource.Factory()
+            .setUserAgent(USER_AGENT)
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(20_000)
+        val mediaSources = DefaultMediaSourceFactory(DefaultDataSource.Factory(appContext, http))
+        val created = ExoPlayer.Builder(appContext).setMediaSourceFactory(mediaSources).build().apply {
             setHandleAudioBecomingNoisy(true)   // فصل السماعات يوقف الصوت (سلوك متوقع)
             // التركيز الصوتي: الإيقاف المؤقت عند مكالمات/موسيقى تطبيق آخر، واستئناف بعدها —
             // بلا هذا يعمل الصوت فوق موسيقى التطبيقات الأخرى في الخلفية.
@@ -95,14 +115,14 @@ object MediaPlayback {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 flush(force = true)
-                if (isPlaying) MediaPlaybackService.ensureRunning(context.applicationContext, state())
+                if (isPlaying) MediaPlaybackService.ensureRunning(appContext, state())
             }
 
             override fun onPlayerError(error: PlaybackException) {
                 state = state.copy(
                     playing = false,
                     buffering = false,
-                    error = "تعذّر التشغيل (${error.errorCodeName}). جرّب التنزيل ثم التشغيل من المكتبة."
+                    error = "تعذّر التشغيل (${error.errorCodeName}). اضغط ▶ لإعادة المحاولة، أو نزّل الملف ثم شغّله من المكتبة."
                 )
                 flush(force = true)
                 MediaPlaybackService.stop(state())
@@ -124,8 +144,13 @@ object MediaPlayback {
         val plan = MediaEngine.plan(resolved, startSec)
         if (plan.engine != MediaEngine.Kind.EXO) return false
         val exo = ensure(context)
-        if (state.url == plan.url) {
-            // نفس الرابط: استئناف لا إعادة تحميل (يحفظ الموضع والسرعة).
+        // نفس الرابط وسليم: استئناف لا إعادة تحميل (يحفظ الموضع والسرعة).
+        // بعد خطأ أو انتهاء أو إيقاف نهائي لا نستأنف مشغّلاً ميّتاً: نُعيد التحضير من الصفر.
+        val healthy = state.url == plan.url &&
+            exo.playerError == null &&
+            exo.playbackState != Player.STATE_IDLE
+        if (healthy) {
+            if (exo.playbackState == Player.STATE_ENDED) exo.seekTo(0)
             if (!exo.isPlaying) exo.play()
             state = state.copy(title = title.ifBlank { state.title }, error = "")
             flush(force = true)
@@ -142,6 +167,8 @@ object MediaPlayback {
             buffering = true,
             speed = 1f
         )
+        exo.setPlaybackSpeed(1f)
+        exo.volume = 1f
         flush(force = true)
         MediaPlaybackService.ensureRunning(context.applicationContext, state)
         return true
@@ -149,7 +176,20 @@ object MediaPlayback {
 
     fun toggle() {
         val exo = player ?: return
-        if (exo.isPlaying) exo.pause() else exo.play()
+        when {
+            exo.playbackState == Player.STATE_ENDED -> {
+                exo.seekTo(0)
+                exo.play()
+            }
+            exo.playbackState == Player.STATE_IDLE -> {
+                // خطأ سابق أو مشغّل متوقف: نعيد التحضير بدل ضغطة ▶ بلا أثر.
+                state = state.copy(error = "")
+                exo.prepare()
+                exo.play()
+            }
+            exo.playWhenReady -> exo.pause()
+            else -> exo.play()
+        }
         flush(force = true)
     }
 
@@ -238,7 +278,12 @@ object MediaPlayback {
         }
         val snapshot = state
         listeners.forEach { runCatching { it(snapshot) } }
-        MediaPlaybackService.update(snapshot)
+        // الإشعار: فور أي حدث فعلي، وإلا كل ~5ث (كان يُعاد بناؤه مرتين في الثانية أثناء التشغيل).
+        val now = System.currentTimeMillis()
+        if (force || now - lastServiceUpdate >= SERVICE_UPDATE_MS) {
+            lastServiceUpdate = now
+            MediaPlaybackService.update(snapshot)
+        }
     }
 
     // ---------------------------------------------------------------- تنزيل مجزّأ قبل التشغيل

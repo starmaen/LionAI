@@ -122,6 +122,10 @@ dependencies {
     implementation("io.coil-kt:coil-gif:2.7.0")
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-ui:1.4.1")
+    // البث المباشر والقنوات (m3u8) وDASH (mpd): الامتدادان مصنَّفان «فيديو» في MediaLinks،
+    // وبلا هاتين الوحدتين يفشل ExoPlayer بـUnrecognizedInputFormatException ولا يُسمع شيء.
+    implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
+    implementation("androidx.media3:media3-exoplayer-dash:1.4.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")

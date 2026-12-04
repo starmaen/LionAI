@@ -5,8 +5,8 @@ import java.net.URLDecoder
 /**
  * تحليل روابط الوسائط: يوتيوب (فيديو/قائمة/شورتس/بث)، صوت، صور، روابط مباشرة، ومسار مساحة العمل.
  *
- * ملف **نقي** بلا أندرويد، فتُختبر كل قراراته على JVM ويعمل مع كل المزودات (API، نموذج محلي
- * ضعيف، صفحات ويب). هنا تُتخذ مرة واحدة قرارات مثل: أي رابط يُفتح في إطار يوتيوب وأيهما في
+ * ملف **نقي** بلا أندرويد، فتُختبر كل قراراته على JVM ويعمل مع كل المزودات (API أو نموذج محلي
+ * ضعيف أو صفحات ويب). هنا تُتخذ مرة واحدة قرارات مثل: أي رابط يُفتح في إطار يوتيوب وأيهما في
  * مشغّل ملفات، وأين يبدأ التشغيل، وأي امتداد صوت/صورة.
  */
 object MediaLinks {
@@ -128,6 +128,56 @@ object MediaLinks {
     fun playlistEmbedUrl(listId: String, autoplay: Boolean = false): String {
         val base = "https://www.youtube-nocookie.com/embed/videoseries?list=$listId&playsinline=1&rel=0"
         return if (autoplay) "$base&autoplay=1" else base
+    }
+
+    /**
+     * أصل صفحة التضمين. يوتيوب يشترط مُحيلاً (Referer) صالحاً لكل مشغّل مضمّن، وإلا أظهر «خطأ 153»
+     * وبقيت الساحة سوداء. تحميل رابط /embed/ مباشرة بـloadUrl لا يُرسل أي مُحيل،
+     * فنحمّل صفحة محلية بـloadDataWithBaseURL بهذا الأصل.
+     */
+    const val EMBED_BASE = "https://www.youtube.com"
+
+    private val SAFE_EMBED_ID = Regex("[A-Za-z0-9_-]+")
+
+    /** معرّف آمن لحقنه داخل سكربت الصفحة (حروف/أرقام/-/_ فقط)، وإلا "". */
+    fun safeEmbedId(raw: String): String = if (SAFE_EMBED_ID.matches(raw)) raw else ""
+
+    /**
+     * صفحة HTML تضمّن مشغّل يوتيوب عبر IFrame API. تنادي `LionYT.ready(0)` عند جاهزية المشغّل
+     * و`LionYT.error(كود)` عند أي خطأ (101/150/153 = منع التضمين، 100 = محذوف/خاص، -1 = تعذّر تحميل المكتبة)
+     * فيتمكن التطبيق من إظهار سبب الفشل بدل شاشة سوداء صامتة.
+     * المعرّفات تُنقّى قبل الحقن فلا يمكن لرابط خبيث أن ينفّذ كوداً في الصفحة.
+     */
+    fun embedPage(
+        videoId: String,
+        listId: String = "",
+        startSec: Int = 0,
+        autoplay: Boolean = false
+    ): String {
+        val id = safeEmbedId(videoId)
+        val list = safeEmbedId(listId)
+        val vars = buildString {
+            append("playsinline:1,rel:0,modestbranding:1,origin:'").append(EMBED_BASE).append("'")
+            append(",autoplay:").append(if (autoplay) 1 else 0)
+            if (startSec > 0 && id.isNotEmpty()) append(",start:").append(startSec)
+            if (list.isNotEmpty()) append(",listType:'playlist',list:'").append(list).append("'")
+        }
+        val video = if (id.isNotEmpty()) "videoId:'$id'," else ""
+        return """<!DOCTYPE html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>html,body{margin:0;padding:0;height:100%;background:#000;overflow:hidden}#p{width:100%;height:100%}</style>
+</head><body><div id="p"></div>
+<script>
+function lionCall(n,a){try{LionYT[n](a)}catch(e){}}
+var t=document.createElement('script');
+t.src='https://www.youtube.com/iframe_api';
+t.onerror=function(){lionCall('error',-1)};
+document.head.appendChild(t);
+function onYouTubeIframeAPIReady(){
+  new YT.Player('p',{width:'100%',height:'100%',$video playerVars:{$vars},
+    events:{onReady:function(){lionCall('ready',0)},onError:function(e){lionCall('error',e.data)}}});
+}
+</script></body></html>"""
     }
 
     /** هل الرابط مضيف يوتيوب؟ (يُستخدم لالتقاط التنقل داخل المتصفح الداخلي). */
