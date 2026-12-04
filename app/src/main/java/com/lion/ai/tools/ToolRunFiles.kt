@@ -149,6 +149,7 @@ internal suspend fun AiTools.aiRunFiles(
             }
             "image_info" -> ImageTools.info(ctx.context, req(args, "path"))
             "image_read" -> ImageTools.read(ctx, args)
+            "video_read" -> VideoTools.read(ctx, args)
             "pdf_info" -> PdfTools.info(ctx.context, req(args, "path"))
             "pdf_read" -> PdfTools.read(ctx.context, req(args, "path"), args.optString("pages"), int(args, "max_chars", 12000).coerceIn(500, 30_000))
             "pdf_merge" -> {
