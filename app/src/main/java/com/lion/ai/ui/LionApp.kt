@@ -1539,6 +1539,10 @@ fun LionApp() {
                     promptForWeb += pathHint
                 }
             }
+            // صفحات الويب لا تمرّ بتعليمات النظام: نلحق دليل عرض الوسائط عند ذكر الصور/الفيديو أو إرفاق صورة.
+            if (image != null || com.lion.ai.core.MediaGuide.mentionsMedia(prompt)) {
+                promptForWeb += com.lion.ai.core.MediaGuide.TEXT
+            }
             // التحية لا تحتاج سجل الحوار كاملاً؛ نرسل آخر دورين فقط لتقليل الزمن.
             val requestHistory = if (kind == TaskKind.FAST) history.takeLast(2) else history
             // غرفة العمليات بلا أدوات: مقترحات (API والويب) ثم مراجعة ثم قرار واحد. إن فشلت تُكمل الحلقة العادية.
