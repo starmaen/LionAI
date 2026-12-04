@@ -53,7 +53,8 @@ object McpToolIndex {
     private val WRITE_TOKEN = Regex(
         "(write|create|update|delete|del$|remove|destroy|set_|set$|insert|edit|post|put|send|" +
             "run|exec|deploy|kill|modify|move|rename|patch|add|upload|submit|push|append|apply|" +
-            "invoke|cancel|mark|toggle|start|stop|purge|revoke|grant)",
+            "invoke|cancel|mark|toggle|start|stop|purge|revoke|grant|replace|clear|overwrite|" +
+            "truncate|drop|paste|cut$|erase|reset|sync|commit|merge)",
         RegexOption.IGNORE_CASE
     )
 
