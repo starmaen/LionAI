@@ -12,6 +12,35 @@ object MediaGuide {
             "ولا تكتب رابطاً مجرداً بدل الصيغة. إن لم تجد صورة للخبر فقل ذلك بوضوح. " +
             "الصور التي يرفقها المستخدم تصلك مباشرة أو كنص محلَّل؛ لا تقل إنك لا ترى الصور قبل أن تجرب image_read (والفيديو video_read)."
 
+    /** قاعدة الوكيل: الصور والفيديو بلا خطة ولا فحص مساحة عمل ولا file_read. */
+    const val AGENT_RULE =
+        "\n- الوسائط: لطلب قراءة أو وصف أو تحليل صورة/فيديو استدعِ image_read (أو video_read) مباشرة بالمسار ثم أجب في الرد نفسه؛ " +
+            "لا تضع خطة ولا تفحص مساحة العمل ولا تستعمل file_read على الصور والفيديو. للتعديل: image_edit وvideo_trim، وللتوليد image_generate، " +
+            "ولجلب صورة خبر: web_images."
+
+    private val IMAGE_EXT = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "heic", "heif")
+    private val VIDEO_EXT = setOf("mp4", "m4v", "mov", "webm", "mkv", "3gp")
+
+    /** "image" أو "video" أو null حسب امتداد المسار. */
+    fun kindOf(path: String): String? {
+        val ext = path.substringBefore('?').substringAfterLast('.', "").lowercase()
+        return when (ext) {
+            in IMAGE_EXT -> "image"
+            in VIDEO_EXT -> "video"
+            else -> null
+        }
+    }
+
+    private val ACTION = Regex(
+        "(?<![\\p{L}])(?:و|ف)?(?:عدّل|عدل|قص|قصّ|اقتص|دوّر|دور(?=ها|ه)|صغّر|صغر|كبّر|كبر|حوّل|حول(?=ها|ه)|ضع|أضف|اضف|احفظ|ارفع|ادفع|ابنِ|نفّذ|نفذ|" +
+            "أصلح|اصلح|ثبّت|ثبت|لوّن|أزل|ازل|احذف|امسح|اجعل|crop|resize|rotate|edit|convert|add|fix|build|push|save|trim|cut|remove|compress|flip|grayscale)" +
+            "(?:ها|هم|ه|ني)?(?![\\p{L}])",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** هل يطلب المستخدم عملاً (تعديل/تنفيذ) لا مجرد قراءة أو وصف أو شرح للوسائط المرفقة؟ */
+    fun wantsAction(prompt: String): Boolean = ACTION.containsMatchIn(prompt)
+
     private val MEDIA_WORDS = Regex("(صور|صوره|فيديو|مقطع|لقطه|image|photo|picture|video|screenshot)", RegexOption.IGNORE_CASE)
 
     /** هل يتعلق الطلب بوسائط؟ (لإلحاق الدليل بطلبات صفحات الويب فقط عند الحاجة). */

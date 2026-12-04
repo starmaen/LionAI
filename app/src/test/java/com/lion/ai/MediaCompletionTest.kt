@@ -114,3 +114,55 @@ class MediaPresentationTest {
         assertEquals("https://upload.test/t.jpg", r[0].second)
     }
 }
+
+class MediaNoPlanTest {
+    @Test
+    fun readOnlyQuestionsAreNotActions() {
+        listOf("ماذا في هذه الصورة؟", "اقرأ النص في الصورة", "حلل الصورة", "صف لي المقطع", "اشرح لي لقطة الشاشة", "ما هذا؟")
+            .forEach { assertTrue(it, !com.lion.ai.core.MediaGuide.wantsAction(it)) }
+    }
+
+    @Test
+    fun editRequestsAreActions() {
+        listOf("قص الصورة", "صغّر الصورة", "حوّلها إلى png", "أضف نصاً على الصورة", "crop the image", "resize to 800", "ارفع الملف")
+            .forEach { assertTrue(it, com.lion.ai.core.MediaGuide.wantsAction(it)) }
+    }
+
+    @Test
+    fun kindOfByExtension() {
+        assertEquals("image", com.lion.ai.core.MediaGuide.kindOf("uploads/37608.PNG"))
+        assertEquals("video", com.lion.ai.core.MediaGuide.kindOf("uploads/a.mp4?x=1"))
+        assertNull(com.lion.ai.core.MediaGuide.kindOf("uploads/a.txt"))
+    }
+
+    @Test
+    fun resizeKeepsAspectAndClamps() {
+        assertEquals(500 to 250, com.lion.ai.tools.ImageEdit.targetSize(1000, 500, 500, 0, 0))
+        assertEquals(400 to 800, com.lion.ai.tools.ImageEdit.targetSize(1000, 2000, 0, 800, 0))
+        assertEquals(1000 to 500, com.lion.ai.tools.ImageEdit.targetSize(4000, 2000, 0, 0, 1000))
+        assertEquals(100, com.lion.ai.tools.ImageEdit.clampPercent(500))
+    }
+
+    @Test
+    fun trimRangeValidated() {
+        assertEquals(1_000_000L to 3_000_000L, com.lion.ai.tools.VideoEdit.rangeUs(1000, 3000))
+        assertEquals(0L to 0L, com.lion.ai.tools.VideoEdit.rangeUs(0, 0))
+        val bad = runCatching { com.lion.ai.tools.VideoEdit.rangeUs(5000, 1000) }
+        assertTrue(bad.isFailure)
+    }
+
+    @Test
+    fun authFailuresAreClassified() {
+        assertTrue(com.lion.ai.tools.ImageToText.isAuthOrQuotaFailure("⚠️ خطأ 403 Forbidden"))
+        assertTrue(!com.lion.ai.tools.ImageToText.isAuthOrQuotaFailure("⚠️ تعذر الاتصال بالشبكة"))
+    }
+
+    @Test
+    fun keylessPayloadCarriesImagesAsDataUrls() {
+        val img = com.lion.ai.data.ImageAttachment("a.jpg", "image/jpeg", "QUJD")
+        val json = org.json.JSONObject(com.lion.ai.tools.ImageToText.keylessPayload(img, "صف"))
+        val content = json.getJSONArray("messages").getJSONObject(0).getJSONArray("content")
+        assertEquals(2, content.length())
+        assertTrue(content.getJSONObject(1).getJSONObject("image_url").getString("url").startsWith("data:image/jpeg;base64,"))
+    }
+}
