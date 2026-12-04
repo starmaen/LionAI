@@ -203,6 +203,7 @@ import com.lion.ai.core.ContextBuilder
 import com.lion.ai.core.LionLearn
 import com.lion.ai.data.Attachment
 import com.lion.ai.media.MediaLibrary
+import com.lion.ai.media.MediaPlayback
 import com.lion.ai.media.MediaStore
 import com.lion.ai.data.Attachments
 import com.lion.ai.data.ChatMeta
@@ -2725,7 +2726,11 @@ fun LionApp() {
             onOpen = { url ->
                 context.startActivity(Intent(context, ArenaActivity::class.java).putExtra("ARENA_URL", url))
             },
-            onPlayUrl = { url -> MediaScreenHost.play(url) },
+            onPlayUrl = { url ->
+                // تشغيل مباشر: الصوت/الفيديو يبدأ في المشغّل المشترك وتبقى المحادثة مكانها،
+                // ويوتيوب/الصفحات تُفتح في الشاشة الموحّدة. الزمن: استجابة فورية بلا مغادرة.
+                if (!MediaPlayback.play(context, url)) MediaScreenHost.play(url)
+            },
             onOpenLibrary = { showMediaLibrary = true }
         )
     }
@@ -3130,6 +3135,14 @@ fun LionApp() {
                 )
 
                 // المزود العامل: آخر مزود أجاب فعلياً في هذه المحادثة (أو المختار يدوياً).
+                // شريط التشغيل المصغّر: يظهر ما دام صوت/فيديو يعمل، فتتحكم به دون مغادرة المحادثة.
+                MiniPlayerBar(
+                    onOpen = { playingUrl ->
+                        // «فتح» ينقل نفس التشغيل للشاشة الكاملة — الموضع والسرعة محفوظان.
+                        MediaScreenHost.play(playingUrl, MediaPlayback.state().title)
+                    }
+                )
+
                 val lastRoute = LastRoute.get(prefs, currentChat)
                 val lastAnswered = lastRoute?.provider
                 val workingProvider = if (!autoRoute) {

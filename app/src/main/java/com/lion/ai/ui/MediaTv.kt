@@ -113,7 +113,7 @@ object UpNextQueue {
 }
 
 /** عناوين يوتيوب في الذاكرة: لا نعيد الطلب لكل ظهور للبطاقة. */
-private object TvTitles {
+internal object TvTitles {
     private val cache = HashMap<String, MediaBrowser.YouTubeInfo>()
 
     fun peek(id: String): MediaBrowser.YouTubeInfo? = cache[id]
@@ -136,8 +136,6 @@ internal fun TvMediaCard(url: String) {
     val ref = remember(url) { MediaLinks.classify(url) }
     var title by remember(url) { mutableStateOf("") }
     var subtitle by remember(url) { mutableStateOf("") }
-    var thumb by remember(url) { mutableStateOf("") }
-    var status by remember(url) { mutableStateOf("") }
 
     LaunchedEffect(url) {
         when {
@@ -146,7 +144,6 @@ internal fun TvMediaCard(url: String) {
                 subtitle = "يوتيوب"
                 val id = ref.id
                 if (id.isNotBlank()) {
-                    thumb = MediaLinks.thumbUrl(id)
                     val info = TvTitles.peek(id) ?: TvTitles.load(id)
                     title = info.titleOrId
                     if (info.author.isNotBlank()) subtitle = "يوتيوب · ${info.author}"
@@ -157,10 +154,6 @@ internal fun TvMediaCard(url: String) {
             else -> {
                 title = url.substringAfterLast('/').substringBefore('?').ifBlank { "وسيط" }
                 subtitle = ref.kind.label
-                if (ref.kind == MediaLinks.Kind.IMAGE) thumb = url
-                val probe = withContext(Dispatchers.IO) { MediaProbe.check(url) }
-                status = probe.summary().lineSequence().first()
-                if (probe.finalUrl.isNotBlank() && probe.finalUrl != url) thumb = probe.finalUrl.takeIf { probe.isImage }.orEmpty()
             }
         }
     }
@@ -168,71 +161,31 @@ internal fun TvMediaCard(url: String) {
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = Color(0xFF151515),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 5.dp)
+        modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)
     ) {
         Column {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .clickable { MediaScreenHost.play(url, title) }
-                    .background(Brush.verticalGradient(listOf(Color(0xFF232323), Color(0xFF0B0B0B))))
-            ) {
-                if (thumb.isNotBlank()) {
-                    AsyncImage(
-                        model = thumb,
-                        contentDescription = title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-                Box(
-                    Modifier.fillMaxSize().background(
-                        Brush.verticalGradient(listOf(Color(0x33000000), Color(0xD9000000)))
-                    )
+            // مشغّل حقيقي داخل المحادثة: صوت + صورة + حركة + تحكم كامل بلا مغادرة الدردشة.
+            // سابقاً كانت البطاقة غلافاً فقط، والضغط يفتح شاشة كاملة، والصوت يُحرَّر عند المغادرة.
+            InlineMediaPlayer(
+                url = url,
+                title = title,
+                compact = true,
+                onFullScreen = { MediaScreenHost.play(url, title) }
+            )
+            if (subtitle.isNotBlank()) {
+                Text(
+                    subtitle, color = Color(0xFF9A9A9A), fontSize = 9.sp,
+                    modifier = Modifier.padding(horizontal = 10.dp)
                 )
-                Box(
-                    Modifier
-                        .align(Alignment.Center)
-                        .size(56.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(Color(0xCC000000)),
-                    contentAlignment = Alignment.Center
-                ) { Text("▶", color = Color.White, fontSize = 22.sp) }
-                Surface(
-                    color = Color(0xCCB71C1C),
-                    shape = RoundedCornerShape(6.dp),
-                    modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
-                ) {
-                    Text(
-                        "📺 شاشة التلفزيون",
-                        color = Color.White, fontSize = 9.sp,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
-                Column(
-                    Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(10.dp)
-                ) {
-                    Text(
-                        title.ifBlank { "وسيط" },
-                        color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis
-                    )
-                    if (subtitle.isNotBlank()) {
-                        Text(subtitle, color = Color(0xFFB9B9B9), fontSize = 10.sp, maxLines = 1)
-                    }
-                }
             }
             Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { MediaScreenHost.play(url, title) }) {
-                    Text("▶ تشغيل", color = Color(0xFFEDEDED), fontSize = 12.sp)
+                    Text("⛶ شاشة كاملة", color = Color(0xFFEDEDED), fontSize = 11.sp)
                 }
                 TextButton(onClick = {
                     UpNextQueue.add(context, url)
                     Toast.makeText(context, "أُضيف إلى «التالي»", Toast.LENGTH_SHORT).show()
-                }) { Text("⏭ التالي", color = Color(0xFF9A9A9A), fontSize = 12.sp) }
+                }) { Text("⏭ التالي", color = Color(0xFF9A9A9A), fontSize = 11.sp) }
                 if (ref != null && ref.isYouTube && ref.id.isNotBlank()) {
                     TextButton(onClick = {
                         val intent = android.content.Intent(
@@ -240,21 +193,13 @@ internal fun TvMediaCard(url: String) {
                             android.net.Uri.parse(MediaLinks.watchUrl(ref.id, ref.startSec))
                         )
                         runCatching { context.startActivity(intent) }
-                    }) { Text("↗ يوتيوب", color = Color(0xFF9A9A9A), fontSize = 12.sp) }
-                }
-                Spacer(Modifier.weight(1f))
-                if (status.isNotBlank()) {
-                    Text(
-                        status.take(34), color = Color(0xFF7A7A7A), fontSize = 9.sp,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis
-                    )
+                    }) { Text("↗ يوتيوب", color = Color(0xFF9A9A9A), fontSize = 11.sp) }
                 }
             }
         }
     }
 }
 
-/** بطاقة «التالي»: أول العناصر مع تشغيل ومسح. */
 @Composable
 internal fun UpNextCard(onPlay: (String) -> Unit) {
     val context = LocalContext.current

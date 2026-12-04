@@ -46,7 +46,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -66,13 +65,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.lion.ai.media.MediaLinks
+import com.lion.ai.media.MediaPlayback
+import com.lion.ai.media.MediaPlaybackService
 import com.lion.ai.media.MediaLibrary
 import com.lion.ai.media.MediaProbe
 import com.lion.ai.media.MediaStore
@@ -221,6 +219,7 @@ fun MediaPlayerScreen(
                             )
                             MediaScreenMode.DIRECT -> DirectStage(
                                 url = url,
+                                title = title,
                                 resumeMs = resumeMs,
                                 muted = settings.muted,
                                 speed = settings.speed,
@@ -232,6 +231,7 @@ fun MediaPlayerScreen(
                             )
                             MediaScreenMode.AUDIO -> DirectStage(
                                 url = url,
+                                title = title,
                                 resumeMs = resumeMs,
                                 muted = settings.muted,
                                 speed = settings.speed,
@@ -324,7 +324,7 @@ private fun saveToDevice(context: android.content.Context, url: String) {
 // ===== مسرح يوتيوب =====
 
 @Composable
-private fun YouTubeStage(
+internal fun YouTubeStage(
     url: String,
     startSec: Int,
     autoPlay: Boolean,
@@ -479,8 +479,9 @@ private fun YouTubeStage(
 // ===== مسرح الملفات (فيديو/صوت) =====
 
 @Composable
-private fun DirectStage(
+internal fun DirectStage(
     url: String,
+    title: String,
     resumeMs: Long,
     muted: Boolean,
     speed: Float,
@@ -491,140 +492,108 @@ private fun DirectStage(
     onSave: () -> Unit
 ) {
     val context = LocalContext.current
-    val exo = remember(url) {
-        ExoPlayer.Builder(context).build().apply {
-            setMediaItem(MediaItem.fromUri(Uri.parse(url)))
-            volume = if (muted) 0f else 1f
-            if (resumeMs > 0) seekTo(resumeMs)
-            setPlaybackSpeed(speed)
-            prepare()
-            playWhenReady = true
-        }
-    }
-    var position by remember { mutableLongStateOf(0L) }
-    var duration by remember { mutableLongStateOf(0L) }
-    var playing by remember { mutableStateOf(true) }
+    var state by remember { mutableStateOf(MediaPlayback.state()) }
     var errorText by remember { mutableStateOf("") }
-    var speedNow by remember { mutableFloatStateOf(speed) }
-    var isMuted by remember { mutableStateOf(muted) }
-    var repeat by remember { mutableStateOf(false) }
 
-    DisposableEffect(exo) {
-        val listener = object : Player.Listener {
-            override fun onPlaybackStateChanged(state: Int) {
-                duration = exo.duration.coerceAtLeast(0)
-                if (state == Player.STATE_ENDED && repeat) {
-                    exo.seekTo(0)
-                    exo.play()
-                }
+    // الربط بالمشغّل المشترك: التشغيل يستمر بعد مغادرة الشاشة (خدمة أمامية + مشغّل واحد).
+    DisposableEffect(url) {
+        MediaPlaybackService.install(context)
+        val stop = MediaPlayback.observe { st ->
+            state = st
+            if (st.error.isNotBlank() && errorText.isBlank()) {
+                errorText = st.error
+                onError(st.error)
             }
-
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                playing = isPlaying
-            }
-
-            override fun onPlayerError(error: PlaybackException) {
-                errorText = "تعذّر التشغيل: ${error.errorCodeName}. " +
-                    "إن كان الرابط محمياً فاستعمل التنزيل ثم التشغيل من المكتبة."
-                onError(errorText)
-            }
+            if (st.url == url && st.positionMs > 0) onPosition(st.positionMs)
         }
-        exo.addListener(listener)
+        // موضع مستأنَف من الجلسة السابقة — يُطبَّق مرة واحدة عند أول تشغيل.
+        if (resumeMs > 0 && MediaPlayback.state().url != url) {
+            MediaPlayback.play(context, url, title)
+            MediaPlayback.seekTo(resumeMs)
+        }
         onDispose {
-            runCatching { onPosition(exo.currentPosition) }
-            runCatching { exo.removeListener(listener) }
-            runCatching { exo.release() }
+            stop()
+            onPosition(MediaPlayback.state().positionMs)
         }
     }
 
-    LaunchedEffect(exo) {
-        while (true) {
+    LaunchedEffect(state.playing) {
+        while (MediaPlayback.state().active) {
+            MediaPlayback.tick()
             delay(1000)
-            position = exo.currentPosition
-            duration = exo.duration.coerceAtLeast(0)
         }
     }
 
+    val mine = state.url == url
     Column(Modifier.fillMaxSize()) {
         if (errorText.isNotBlank() || probeText.isNotBlank()) {
             Text(
-                (errorText.ifBlank { probeText }),
+                errorText.ifBlank { probeText },
                 color = Color(0xFFEF9A9A), fontSize = 10.sp,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp),
                 maxLines = 2, overflow = TextOverflow.Ellipsis
             )
         }
         Box(Modifier.fillMaxWidth().weight(1f)) {
-            if (!audioOnly) {
+            if (!audioOnly && mine) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
                         PlayerView(ctx).apply {
-                            player = exo
+                            player = MediaPlayback.player()
                             useController = true
-                            setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                            setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                             setBackgroundColor(android.graphics.Color.BLACK)
                         }
                     },
-                    update = { view -> view.player = exo }
+                    update = { view -> view.player = MediaPlayback.player() }
                 )
-            } else {
+            } else if (audioOnly) {
                 AudioArtwork(url = url, modifier = Modifier.fillMaxSize())
+            } else {
+                // لم يبدأ التشغيل بعد: زر واحد صريح بدل صورة جامدة تبدو «واجهة شكلية».
+                Box(Modifier.fillMaxSize().background(Color(0xFF0B0B0B)), contentAlignment = Alignment.Center) {
+                    TextButton(onClick = { MediaPlayback.play(context, url, title, resumeMs.toInt() / 1000) }) {
+                        Text("▶ تشغيل", color = Color(0xFFEDEDED), fontSize = 18.sp)
+                    }
+                }
             }
         }
 
         Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(MediaLinks.clock(position / 1000), color = Color(0xFF9A9A9A), fontSize = 10.sp)
+            Text(MediaLinks.clock(state.positionMs / 1000), color = Color(0xFF9A9A9A), fontSize = 10.sp)
             Slider(
-                value = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f,
+                value = state.progress,
                 onValueChange = { fraction ->
-                    if (duration > 0) {
-                        position = (fraction * duration).toLong()
-                        exo.seekTo(position)
-                    }
+                    if (state.durationMs > 0) MediaPlayback.seekTo((fraction * state.durationMs).toLong())
                 },
                 modifier = Modifier.weight(1f).padding(horizontal = 6.dp)
             )
-            Text(MediaLinks.clock(duration / 1000), color = Color(0xFF9A9A9A), fontSize = 10.sp)
+            Text(MediaLinks.clock(state.durationMs / 1000), color = Color(0xFF9A9A9A), fontSize = 10.sp)
         }
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            TextButton(onClick = { if (playing) exo.pause() else exo.play() }) {
-                Text(if (playing) "⏸" else "▶", color = Color(0xFFEDEDED), fontSize = 15.sp)
-            }
-            TextButton(onClick = { exo.seekTo((exo.currentPosition - 10_000).coerceAtLeast(0)) }) {
-                Text("⏪ 10", color = Color(0xFFEDEDED), fontSize = 11.sp)
-            }
-            TextButton(onClick = { exo.seekTo(exo.currentPosition + 10_000) }) {
-                Text("10 ⏩", color = Color(0xFFEDEDED), fontSize = 11.sp)
-            }
             TextButton(onClick = {
-                speedNow = when {
-                    speedNow < 0.75f -> 1f
-                    speedNow < 1.25f -> 1.5f
-                    speedNow < 1.75f -> 2f
-                    else -> 0.5f
-                }
-                exo.setPlaybackSpeed(speedNow)
-            }) { Text("${speedNow}×", color = Color(0xFFEDEDED), fontSize = 11.sp) }
-            TextButton(onClick = {
-                isMuted = !isMuted
-                exo.volume = if (isMuted) 0f else 1f
-            }) { Text(if (isMuted) "🔇" else "🔊", color = Color(0xFFEDEDED), fontSize = 13.sp) }
-            TextButton(onClick = {
-                repeat = !repeat
-                exo.repeatMode = if (repeat) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-            }) { Text(if (repeat) "🔁" else "➡️", color = Color(0xFFEDEDED), fontSize = 13.sp) }
+                if (!mine) MediaPlayback.play(context, url, title, resumeMs.toInt() / 1000)
+                else MediaPlayback.toggle()
+            }) { Text(if (mine && state.playing) "⏸" else "▶", color = Color(0xFFEDEDED), fontSize = 15.sp) }
+            TextButton(onClick = { MediaPlayback.skip(-10_000) }) { Text("⏪ 10", color = Color(0xFFEDEDED), fontSize = 11.sp) }
+            TextButton(onClick = { MediaPlayback.skip(10_000) }) { Text("10 ⏩", color = Color(0xFFEDEDED), fontSize = 11.sp) }
+            TextButton(onClick = { MediaPlayback.cycleSpeed() }) { Text("${state.speed}×", color = Color(0xFFEDEDED), fontSize = 11.sp) }
+            TextButton(onClick = { MediaPlayback.setMuted(!state.muted) }) {
+                Text(if (state.muted) "🔇" else "🔊", color = Color(0xFFEDEDED), fontSize = 13.sp)
+            }
             TextButton(onClick = onSave) { Text("⬇️ حفظ", color = Color(0xFFB0B0B0), fontSize = 11.sp) }
+            TextButton(onClick = { MediaPlayback.stop() }) { Text("⏹ إيقاف", color = Color(0xFFB0B0B0), fontSize = 11.sp) }
         }
     }
 }
 
 /** غلاف الصوت: صورة مدمجة إن وُجدت، وإلا لوحة أنيقة بالاسم. */
 @Composable
-private fun AudioArtwork(url: String, modifier: Modifier = Modifier) {
+internal fun AudioArtwork(url: String, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val artwork = remember(url) {
         runCatching {
@@ -668,7 +637,7 @@ private fun AudioArtwork(url: String, modifier: Modifier = Modifier) {
 // ===== مسرح الصور =====
 
 @Composable
-private fun ImageStage(url: String, title: String) {
+internal fun ImageStage(url: String, title: String) {
     val context = LocalContext.current
     var scale by remember { mutableFloatStateOf(1f) }
     var offsetX by remember { mutableFloatStateOf(0f) }
@@ -736,7 +705,7 @@ private fun shareImage(context: android.content.Context, url: String) {
 // ===== المتصفح الداخلي =====
 
 @Composable
-private fun BrowserStage(startUrl: String, onOpenLink: (String) -> Unit, onReady: () -> Unit) {
+internal fun BrowserStage(startUrl: String, onOpenLink: (String) -> Unit, onReady: () -> Unit) {
     var holder by remember { mutableStateOf<WebView?>(null) }
     LaunchedEffect(startUrl) {
         onReady()
@@ -784,7 +753,7 @@ private fun BrowserStage(startUrl: String, onOpenLink: (String) -> Unit, onReady
 // ===== ورقة المكتبة داخل الشاشة =====
 
 @Composable
-private fun MediaLibrarySheet(onPick: (MediaLibrary.Entry) -> Unit, onClose: () -> Unit) {
+internal fun MediaLibrarySheet(onPick: (MediaLibrary.Entry) -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
     var entries by remember { mutableStateOf<List<MediaLibrary.Entry>>(emptyList()) }
     var query by remember { mutableStateOf("") }
