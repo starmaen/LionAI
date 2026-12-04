@@ -243,6 +243,7 @@ import com.lion.ai.tools.ToolGroup
 import com.lion.ai.web.WebChatRuntime
 import com.lion.ai.web.WebGateway
 import com.lion.ai.tools.McpGrounding
+import com.lion.ai.tools.McpToolIndex
 import com.lion.ai.web.WebGrounding
 import com.lion.ai.web.WebMirrorFilter
 import com.lion.ai.web.WebSessionMirror
@@ -1449,10 +1450,17 @@ fun LionApp() {
                 "لا تُكرر جواباً سبق أن قدمته حرفياً إلا إذا طلب المستخدم ذلك صراحةً؛ إن كان السؤال يتعلّق " +
                 "بالمهمة السابقة فاستخدم سياقها وأشر إلى ما فعلناه واستخدمه. إن كانت الرسالة الحالية مهمة " +
                 "جديدة تماماً فابدأ بها واعتبر ما سبق سجلاً تاريخياً.\n" else ""
+            // وعي MCP لكل المزودين في المسار المباشر (بلا وكيل): يرى النموذج الخوادم المربوطة
+            // وأدوارها فيعرف أن التأريض يغذّيه منها، ويطلب تفعيل وضع الأدوات عند حاجة تنفيذية.
+            // في وضع الوكيل لا يُحقن: تعليمات الوكيل (AiTools) تحمل الكتلة الكاملة أصلاً.
+            val mcpAwareness = if (!agentRequested) {
+                runCatching { McpToolIndex.awarenessBlock(prefs) }.getOrDefault("")
+            } else ""
             val systemPrompt = basePrompt + modeProfile.promptSuffix + projectBlock +
                 (if (toolGroups.isEmpty()) sessionBlock else "") +
                 answerLengthSuffix() +
                 (if (sources.isNotEmpty()) "\n\n" + LLM_GROUNDED_RULES else "") + githubNote + toolsNote +
+                mcpAwareness +
                 continuityBlock
             val baseLlmPrompt = if (sources.isEmpty()) {
                 prompt

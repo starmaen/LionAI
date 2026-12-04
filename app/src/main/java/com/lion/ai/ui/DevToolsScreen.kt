@@ -628,6 +628,11 @@ private fun ToolAuditTab() {
                         Text(if (entry.ok) "✅" else "❌", fontSize = 14.sp)
                         Spacer(Modifier.width(6.dp))
                         Text(entry.name, color = if (entry.ok) T_GREEN else T_RED, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        // تفصيل mcp_call: الخادم/الأداة وزمن الاستجابة — لتحليل أي خادم قدّم المعلومة فعلاً.
+                        if (entry.detail.isNotBlank()) {
+                            Spacer(Modifier.width(6.dp))
+                            Text(entry.detail, color = T_MUTED, fontSize = 11.sp)
+                        }
                         Spacer(Modifier.weight(1f))
                         Text(formatter.format(java.util.Date(entry.at)), color = T_MUTED, fontSize = 10.sp)
                     }
