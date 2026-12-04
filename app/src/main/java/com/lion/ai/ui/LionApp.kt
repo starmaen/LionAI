@@ -486,6 +486,8 @@ fun LionApp() {
     val webSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showMediaSheet by remember { mutableStateOf(false) }
     var showMediaLibrary by remember { mutableStateOf(false) }
+    // صفحات استوديو الوسائط داخل المحادثة (نافذة فوق الدردشة) — لا نشاط متصفّح منفصل.
+    var webOverlayUrl by remember { mutableStateOf<String?>(null) }
     // الشاشة الموحّدة (تلفزيون): تُفتح من بطاقة في الدردشة أو المكتبة أو ورقة الوسائط.
     var mediaRequest by remember { mutableStateOf<MediaRequest?>(null) }
     val mediaScope = rememberCoroutineScope()
@@ -497,6 +499,7 @@ fun LionApp() {
         onDispose { MediaScreenHost.detach() }
     }
     val mediaSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val mediaLibrarySheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var hubCategory by remember { mutableStateOf<HubCategory?>(null) }
     val hubSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var gatewayMode by remember { mutableStateOf(WebGateway.load(prefs).mode) }
@@ -2508,6 +2511,45 @@ fun LionApp() {
         return
     }
 
+    // مكتبة الوسائط كخيار داخل المحادثة (ورقة سفلية فوق الشاشة الحالية) — لا صفحة مستقلة
+    // تحلّ محلّ الدردشة وتبدو تطبيقاً مرفقاً بلا علاقة بالتطبيق (شكوى المستخدم).
+    // توضع قبل شاشة المشغّل كي تفتح فوقها أيضاً (زر «المكتبة» داخل الشاشة).
+    if (showMediaLibrary) {
+        MediaLibraryPickerSheet(
+            sheetState = mediaLibrarySheetState,
+            onDismiss = { showMediaLibrary = false },
+            onPlay = { playUrl, playTitle ->
+                showMediaLibrary = false
+                val request = MediaScreenRoutes.request(playUrl, playTitle)
+                if (request != null) mediaRequest = request
+                else Toast.makeText(context, "تعذّر فتح هذا الوسيط", Toast.LENGTH_SHORT).show()
+            },
+            onAttach = { path ->
+                // إرفاق للمحادثة: يُدرَج كعلامة [[MEDIA:المسار]] في رسالة المستخدم فيشغّله
+                // أي مزود (ويب أو API) بضغطة داخل الدردشة نفسها.
+                showMediaLibrary = false
+                attachedMedia = (attachedMedia + path).distinct()
+                Toast.makeText(context, "أُضيف إلى رسالتك: " + path.substringAfterLast('/'), Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    // استوديو الوسائط (توليد صور/فيديو/صوت) داخل المحادثة: النتيجة تُدرَج في صندوق الكتابة
+    // بضغطة، فلا يبدو التطبيق مفصولاً إلى نافذة متصفّح غريبة (شكوى المستخدم).
+    val overlayUrl = webOverlayUrl
+    if (overlayUrl != null) {
+        WebOverlayDialog(
+            url = overlayUrl,
+            onDismiss = { webOverlayUrl = null },
+            onInsert = { link ->
+                webOverlayUrl = null
+                val form = insertFormFor(link)
+                input = (input.ifBlank { "" } + (if (input.isBlank()) "" else "\n") + form).trim()
+                Toast.makeText(context, "أُضيف الرابط إلى رسالتك", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
     val tvRequest = mediaRequest
     if (tvRequest != null) {
         MediaPlayerScreen(
@@ -2523,19 +2565,6 @@ fun LionApp() {
                         }
                     }
                 }
-            }
-        )
-        return
-    }
-
-    if (showMediaLibrary) {
-        MediaLibraryScreen(
-            onBack = { showMediaLibrary = false },
-            onPlay = { playUrl, playTitle ->
-                showMediaLibrary = false
-                val request = MediaScreenRoutes.request(playUrl, playTitle)
-                if (request != null) mediaRequest = request
-                else Toast.makeText(context, "تعذّر فتح هذا الوسيط", Toast.LENGTH_SHORT).show()
             }
         )
         return
@@ -2717,10 +2746,9 @@ fun LionApp() {
                     showModelSheet = false
                     syncActiveTab()
                 } else if (info.group == ProviderGroup.MEDIA && info.webviewUrl != null) {
+                    // استوديو وسائط: يفتح داخل المحادثة (نافذة علوية) لا كتطبيق متصفّح منفصل.
                     showModelSheet = false
-                    context.startActivity(
-                        Intent(context, ArenaActivity::class.java).putExtra("ARENA_URL", info.webviewUrl)
-                    )
+                    webOverlayUrl = info.webviewUrl
                 } else {
                     // اختيار المزود الفردي مباشرة؛ لا يمس إعداد الخادم المحلي إطلاقاً.
                     prefs.edit()
@@ -2758,7 +2786,8 @@ fun LionApp() {
             sheetState = mediaSheetState,
             onDismiss = { showMediaSheet = false },
             onOpen = { url ->
-                context.startActivity(Intent(context, ArenaActivity::class.java).putExtra("ARENA_URL", url))
+                // استوديو الوسائط داخل المحادثة — لا نشاط متصفّح منفصل.
+                webOverlayUrl = url
             },
             onPlayUrl = { url ->
                 // تشغيل مباشر: الصوت/الفيديو يبدأ في المشغّل المشترك وتبقى المحادثة مكانها،
@@ -2818,9 +2847,7 @@ fun LionApp() {
             },
             onOpenWeb = { url ->
                 hubCategory = null
-                context.startActivity(
-                    Intent(context, ArenaActivity::class.java).putExtra("ARENA_URL", url)
-                )
+                webOverlayUrl = url
             },
             onGatewayEnabled = { value ->
                 if (value) ServerRegistry.enableFromHub(prefs, ServerRegistry.BUILTIN_GATEWAY)

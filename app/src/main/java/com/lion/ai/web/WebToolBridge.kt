@@ -114,10 +114,14 @@ object WebToolBridge {
         else text.take(FIRST_MAX / 2) + "\n…[اقتُطع الوسط لطول الرسالة]…\n" + text.takeLast(FIRST_MAX / 2)
 
     // LION-TOOL-FIX-3: internal ليتمكن اختبار الاتساق (ToolRegistryConsistencyTest) من التحقق أن كل اسم في القائمة مسجل.
+    // أدوات الوسائط في القائمة نفسها (عرض/بحث/تنزيل/توليد صور) لأن مزودات الويب لا ترى system
+    // لغير الوكيل، وبدونها يعجز المزود عن الصور والصوت رغم اكتمال الأدوات في التطبيق.
     internal val COMMON_TOOLS = listOf(
         "file_tree", "file_read", "file_write", "file_edit", "file_apply_patch", "file_diff", "code_doctor", "gate_run",
         "repo_map", "github_latest_run", "github_repo_overview", "github_list_tree", "github_read_file", "github_search_code",
         "github_push_workspace", "github_dispatch", "github_wait_run", "github_run_logs", "build_diagnose",
+        "media_present", "media_search", "media_fetch", "media_download", "media_library", "media_do",
+        "image_generate", "web_images", "image_read",
         "execute_command", "tools_schema", "tools_groups", "tools_request_access", "mcp_list_tools", "mcp_call"
     )
 

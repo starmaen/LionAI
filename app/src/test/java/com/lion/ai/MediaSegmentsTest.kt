@@ -42,6 +42,40 @@ class MediaSegmentsTest {
     }
 
     @Test
+    fun audioLinkBecomesAudioSegment() {
+        val segs = parseSegments("استمع ![أغنية](https://cdn.test/song.mp3)")
+        assertTrue(segs.any { it is Seg.Audio })
+    }
+
+    @Test
+    fun dataAudioBecomesAudioSegment() {
+        val segs = parseSegments("![](data:audio/mpeg;base64,AAAA)")
+        assertEquals(1, segs.size)
+        assertTrue(segs[0] is Seg.Audio)
+    }
+
+    @Test
+    fun audioMarkerBecomesAudioSegment() {
+        val segs = parseSegments("[[AUDIO:https://cdn.test/track.m4a]]")
+        assertEquals(1, segs.size)
+        assertTrue(segs[0] is Seg.Audio)
+    }
+
+    @Test
+    fun hlsStreamBecomesVideoSegment() {
+        val segs = parseSegments("![](https://cdn.test/live/index.m3u8)")
+        assertEquals(1, segs.size)
+        assertTrue(segs[0] is Seg.Video)
+    }
+
+    @Test
+    fun heicImageBecomesImageSegment() {
+        val segs = parseSegments("![](https://cdn.test/photo.heic)")
+        assertEquals(1, segs.size)
+        assertTrue(segs[0] is Seg.Image)
+    }
+
+    @Test
     fun fileMarkerStillWorks() {
         val segs = parseSegments("[[FILE:out/report.pdf]]")
         assertTrue(segs[0] is Seg.FileRef)

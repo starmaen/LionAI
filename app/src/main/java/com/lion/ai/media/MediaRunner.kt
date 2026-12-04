@@ -101,19 +101,29 @@ object MediaRunner {
     /** المسار النسبي لمساحة العمل (كما تحفظه المكتبة). */
     fun relative(context: Context, file: File): String = runCatching { FileTools.relative(context, file) }.getOrDefault(file.name)
 
-    /** تنزيل رابط مباشر (ليس يوتيوب) داخل media/. */
+    /**
+     * تنزيل رابط مباشر (ليس يوتيوب) داخل media/.
+     * أولاً curl (أسرع مع إعادة المحاولات)، وإن فشل أو غابت الصدفة نستخدم مُنزِّل التطبيق
+     * [com.lion.ai.data.MediaDownloader] (مُحيل متصفح + كوكيز + تحويلات) — كان التنزيل
+     * يفشل بصمت عند غياب curl أو رفض الخادم لأمر الطرفية («تنزيل الفيديو لا يعمل»).
+     */
     fun download(context: Context, url: String, nameHint: String = ""): File? {
         val ext = MediaLinks.extensionOf(url).ifBlank { "bin" }
         val base = nameHint.ifBlank { url.substringAfterLast('/').substringBefore('?') }.ifBlank { "download" }
         val target = uniqueOutput(context, base, ext)
         val result = shell(
             context,
-            "curl -L --fail --max-time 900 --retry 2 -A " + MediaOps.quote("Mozilla/5.0 (Linux; Android) LionAI/1.0") +
+            "curl -L --fail --max-time 900 --retry 2 -A " + MediaOps.quote(BROWSER_UA) +
                 " -o " + MediaOps.quote(target.absolutePath) + " " + MediaOps.quote(url),
             960
         )
-        return if (result.ok && target.length() > 0) target else null
+        if (result.ok && target.length() > 0) return target
+        runCatching { if (target.length() == 0L) target.delete() }
+        return runCatching { com.lion.ai.data.MediaDownloader.toWorkspace(context, url) }.getOrNull()
     }
+
+    private const val BROWSER_UA =
+        "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
 
     /** تنزيل من يوتيوب/استضافة عبر yt-dlp. */
     fun fetchWithYtDlp(context: Context, url: String, audioOnly: Boolean, format: String = ""): File? {

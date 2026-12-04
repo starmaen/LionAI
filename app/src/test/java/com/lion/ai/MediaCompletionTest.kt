@@ -91,6 +91,21 @@ class MediaPresentationTest {
     }
 
     @Test
+    fun bareStreamUrlBecomesVideoSegment() {
+        val segs = com.lion.ai.ui.parseSegments("https://cdn.test/live/index.m3u8")
+        assertTrue(segs.single() is com.lion.ai.ui.Seg.Video)
+    }
+
+    @Test
+    fun insertFormUsesDisplayMarkersForStudioResults() {
+        // نتيجة استوديو الوسائط تُدرَج في صندوق الكتابة بالصيغة التي يرسمها التطبيق.
+        assertEquals("![](https://cdn.test/a.png)", com.lion.ai.ui.insertFormFor("https://cdn.test/a.png"))
+        assertEquals("[[MEDIA:https://cdn.test/a.mp3]]", com.lion.ai.ui.insertFormFor("https://cdn.test/a.mp3"))
+        assertEquals("[[MEDIA:https://cdn.test/a.mp4]]", com.lion.ai.ui.insertFormFor("https://cdn.test/a.mp4"))
+        assertEquals("https://cdn.test/page", com.lion.ai.ui.insertFormFor("https://cdn.test/page"))
+    }
+
+    @Test
     fun mediaWordsDetected() {
         assertTrue(com.lion.ai.core.MediaGuide.mentionsMedia("أرسل لي صورة للخبر"))
         assertTrue(!com.lion.ai.core.MediaGuide.mentionsMedia("اشرح لي الحلقات في كوتلن"))
