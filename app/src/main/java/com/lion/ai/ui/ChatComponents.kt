@@ -144,6 +144,7 @@ import com.lion.ai.agent.ScheduledItem
 import com.lion.ai.agent.TimeFmt
 import com.lion.ai.data.ChatMeta
 import com.lion.ai.data.FileDelivery
+import com.lion.ai.media.MediaLinks
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -234,6 +235,18 @@ private fun extractLinks(text: String): List<String> {
 
 // إزالة كتل الكود من النص للعرض العادي
 
+/**
+ * روابط الوسائط التي وصلت أصلاً بصيغة عرض (علامات [[MEDIA:]] و[[VIDEO:]] و![]()) —
+ * تُرسم بطاقاتها من MessageContent، فلا نكررها أسفل الفقاعة كأزرار فتح خارجي.
+ */
+private fun embeddedMediaUrls(text: String): Set<String> {
+    val out = mutableSetOf<String>()
+    Regex("""\[\[MEDIA:([^\]]+)\]\]""").findAll(text).forEach { out.add(it.groupValues[1].trim()) }
+    Regex("""\[\[VIDEO:([^\]|]+)""").findAll(text).forEach { out.add(it.groupValues[1].trim()) }
+    Regex("""!\[[^\]]*\]\(([^)]+)\)""").findAll(text).forEach { out.add(it.groupValues[1].trim()) }
+    return out
+}
+
 @Composable
 private fun ActionIcon(icon: ImageVector, description: String, onClick: () -> Unit) {
     IconButton(onClick = onClick, modifier = Modifier.size(34.dp)) {
@@ -313,20 +326,30 @@ fun Bubble(
                     )
                 }
 
-                // عرض الروابط في بطاقات منفصلة
+                // عرض الروابط في بطاقات منفصلة — الروابط القابلة للتشغيل (يوتيوب/صوت/فيديو/صورة)
+                // تُرسم كمشغّل حقيقي داخل الدردشة بدل زر يخرج من التطبيق: هذا هو علاج «الأغنية
+                // تُقدَّم كرابط بلا صوت ولا تفاعل».
                 if (links.isNotEmpty()) {
                     Spacer(Modifier.height(6.dp))
+                    val embedded = remember(message.text) { embeddedMediaUrls(message.text) }
                     links.forEach { url ->
-                        TextButton(
-                            onClick = {
-                                runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                                }
-                            },
-                            contentPadding = PaddingValues(0.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(url.removePrefix("https://").removePrefix("http://").removePrefix("www."), color = Color(0xFFEDEDED), fontSize = 11.sp, maxLines = 1)
+                        val alreadyShown = embedded.any { e -> e == url || e.contains(url) || url.contains(e) }
+                        if (alreadyShown) return@forEach
+                        val ref = MediaLinks.classify(url)
+                        when {
+                            ref != null && ref.kind == MediaLinks.Kind.IMAGE -> ImageCard(url)
+                            ref != null && (ref.needsEmbed || ref.isDirect) -> TvMediaCard(url)
+                            else -> TextButton(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                    }
+                                },
+                                contentPadding = PaddingValues(0.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(url.removePrefix("https://").removePrefix("http://").removePrefix("www."), color = Color(0xFFEDEDED), fontSize = 11.sp, maxLines = 1)
+                            }
                         }
                     }
                 }

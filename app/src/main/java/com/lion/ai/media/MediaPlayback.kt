@@ -1,6 +1,8 @@
 package com.lion.ai.media
 
 import android.content.Context
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -75,6 +77,15 @@ object MediaPlayback {
         player?.let { return it }
         val created = ExoPlayer.Builder(context.applicationContext).build().apply {
             setHandleAudioBecomingNoisy(true)   // فصل السماعات يوقف الصوت (سلوك متوقع)
+            // التركيز الصوتي: الإيقاف المؤقت عند مكالمات/موسيقى تطبيق آخر، واستئناف بعدها —
+            // بلا هذا يعمل الصوت فوق موسيقى التطبيقات الأخرى في الخلفية.
+            setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build(),
+                /* handleAudioFocus = */ true
+            )
             playWhenReady = true
         }
         created.addListener(object : Player.Listener {
@@ -107,7 +118,10 @@ object MediaPlayback {
      * @return false إن كان الرابط يحتاج تضميناً (يوتيوب) أو متصفحاً — يُترك للشاشة.
      */
     fun play(context: Context, url: String, title: String = "", startSec: Int = 0): Boolean {
-        val plan = MediaEngine.plan(url, startSec)
+        // حلّ المسارات النسبية (media/song.mp3 وغيرها) إلى file:// قبل أي قرار — بلا هذا
+        // يفشل ExoPlayer بصمت على كل ما تنتجه أدوات الوسائط أو يكتبه المزود من مساحة العمل.
+        val resolved = MediaPaths.resolve(context, url)
+        val plan = MediaEngine.plan(resolved, startSec)
         if (plan.engine != MediaEngine.Kind.EXO) return false
         val exo = ensure(context)
         if (state.url == plan.url) {

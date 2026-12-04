@@ -12,6 +12,20 @@ import java.io.File
 object MediaStash {
     private const val MAX_BYTES = 25 * 1024 * 1024
 
+    @Volatile private var appContext: android.content.Context? = null
+
+    /** يثبّت سياق التطبيق مرة واحدة (يستدعى من onCreate) — بلا هذا لا يوجد مجلد كتابة صالح. */
+    fun attach(context: android.content.Context) {
+        appContext = context.applicationContext
+    }
+
+    /** مجلد الحفظ الفعلي: cacheDir للتطبيق، وjava.io.tmpdir احتياطاً فقط (غير موجود على أندرويد عادة). */
+    private fun baseDir(): File? {
+        appContext?.let { return File(it.cacheDir, "lion-media") }
+        val tmp = System.getProperty("java.io.tmpdir") ?: return null
+        return File(tmp, "lion-media")
+    }
+
     fun extensionFor(mime: String): String = when (mime.lowercase().substringBefore(';').trim()) {
         "image/png" -> "png"
         "image/jpeg", "image/jpg" -> "jpg"
@@ -37,8 +51,9 @@ object MediaStash {
         return runCatching {
             val bytes = Base64.decode(base64, Base64.DEFAULT)
             if (bytes.isEmpty() || bytes.size > MAX_BYTES) return null
-            val base = System.getProperty("java.io.tmpdir") ?: return null
-            val dir = File(base, "lion-media").apply { mkdirs() }
+            // سابقاً كان الاعتماد على java.io.tmpdir الذي يُصبح null على أندرويد، فتضيع صور
+            // المزود المولّدة (b64) صمتاً. الآن الملف في cacheDir دائماً.
+            val dir = baseDir()?.apply { mkdirs() } ?: return null
             val file = File(dir, "gen-${System.currentTimeMillis()}-${bytes.size}.${extensionFor(mime)}")
             file.writeBytes(bytes)
             "file://" + file.absolutePath
