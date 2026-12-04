@@ -2,6 +2,7 @@ package com.lion.ai.tools
 import com.lion.ai.core.ContentGuard
 import com.lion.ai.core.ContextBuilder
 import com.lion.ai.core.UnifiedDiff
+import com.lion.ai.knowledge.ProjectIndex
 import com.lion.ai.data.FileDelivery
 import com.lion.ai.ui.TextEdit
 import com.lion.ai.core.orNullLogged
@@ -55,6 +56,13 @@ internal suspend fun AiTools.aiRunFiles(
                         )
                 }
             }
+            // بحث هجين عربي/إنجليزي يعيد مقاطع مع path:line — البديل الذكي عن file_search للأسئلة
+            // الدلالية («أين يُستخدم…»، «لماذا يفشل…»)، ومصدر المقتطفات التي تُحقن في تعليمات lion-1.
+            "code_search" -> ProjectIndex.search(
+                req(args, "query"),
+                int(args, "top", 6).coerceIn(1, 15),
+                int(args, "max_chars", 4_000).coerceIn(500, 12_000)
+            )
             "repo_map" -> {
                 val all = FileTools.walk(ctx.context, args.optString("path"), 5000).filter { !it.directory && RepoMap.supports(it.path) }
                 if (all.isEmpty()) "لا توجد ملفات شيفرة مدعومة (kt/java/py/js/ts) في هذا المسار." else {

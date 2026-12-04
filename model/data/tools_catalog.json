@@ -1317,6 +1317,18 @@
   "connector": null
  },
  {
+  "name": "code_search",
+  "group": "code",
+  "args": {
+   "query": "أين يُستخدم McpToolIndex",
+   "top": 6,
+   "max_chars": 4000
+  },
+  "description": "بحث دلالي هجين في مساحة العمل: يعيد أفضل المقاطع مع path:line (يفهم العربية والإنجليزية وتطبيع الهمزات و«ال» التعريف، ويطابق أسماء الدوال CamelCase). استخدمه بدل file_search حين تسأل «أين/كيف يُنفَّذ شيء» قبل قراءة الملفات كاملة",
+  "write": false,
+  "connector": null
+ },
+ {
   "name": "code_project_analyze",
   "group": "code",
   "args": {

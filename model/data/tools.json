@@ -23,6 +23,7 @@
  "code_project_analyze",
  "code_review",
  "code_run",
+ "code_search",
  "code_translate",
  "code_translate_save",
  "connector_get",
