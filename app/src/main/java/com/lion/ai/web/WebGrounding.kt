@@ -153,6 +153,7 @@ object WebGrounding {
         val normalized = TextNorm.forMatch(q)
         val technical = TECH_WORDS.containsMatchIn(normalized)
         val android = ANDROID_WORDS.containsMatchIn(normalized)
+        val academic = ResearchKit.looksAcademic(normalized)
         val lang = if (q.any { it in '\u0600'..'\u06FF' }) "ar" else "en"
 
         val wikipedia = async<List<WebSource>>(Dispatchers.IO) {
@@ -182,6 +183,15 @@ object WebGrounding {
         } else {
             null
         }
+        // الأوراق العلمية: arXiv وSemantic Scholar مباشرة عند طلب دراسة/ورقة/مرجع —
+        // بجودة أعلى من نتائج الويب العامة في الأسئلة الأكاديمية، وبلا مفتاح.
+        val papers: Deferred<List<WebSource>>? = if (academic) {
+            async<List<WebSource>>(Dispatchers.IO) {
+                runCatching { ResearchKit.webSources(q) }.getOrDefault(emptyList())
+            }
+        } else {
+            null
+        }
         // خوادم MCP (Context7/DeepWiki/بحث): مصادر إضافية تلقائية لكل المزودات، بمهلة وتبريد داخليين.
         val mcp = async<List<WebSource>>(Dispatchers.IO) {
             runCatching { McpGrounding.sources(q, technical) }.getOrDefault(emptyList())
@@ -193,6 +203,7 @@ object WebGrounding {
             github?.await()?.let { addAll(it) }
             stack?.await()?.let { addAll(it) }
             xda?.await()?.let { addAll(it) }
+            papers?.await()?.let { addAll(it) }
             addAll(mcp.await())
         }
         if (all.isEmpty()) {

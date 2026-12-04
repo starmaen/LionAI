@@ -174,6 +174,7 @@ object AiTools {
         Def("docs_lookup", ToolGroup.WEB, """{"query":"useState compose","url":"","max_chars":6000}""", "توثيق رسمي (Android وKotlin وGradle وMDN وPython وNode وReact وGitHub): يختار الصفحات الأنسب ويستخرج المقاطع"),
         Def("package_info", ToolGroup.WEB, """{"ecosystem":"npm","name":"react"}""", "آخر إصدار مستقر لحزمة من npm أو pypi أو maven بصيغة groupId:artifactId قبل تعديل الاعتماديات"),
                 Def("web_research", ToolGroup.WEB, """{"query":"...","pages":3,"max_chars":3000}""", "بحث عام ثم قراءة أفضل الصفحات كاملة بالتوازي للمسائل التقنية والأخطاء"),
+        Def("research_search", ToolGroup.WEB, """{"query":"transformer attention mechanism","source":"auto|arxiv|scholar|crossref|books|wikidata","limit":5,"lang":"ar"}""", "بحث علمي موثوق بلا مفتاح: أوراق arXiv وSemantic Scholar وCrossref (بـDOI) وكتب Open Library وحقائق Wikidata. استخدمه عند طلب دراسة/ورقة بحثية/كتاب/مرجع أو أي سؤال علمي يحتاج مصادر، ثم أجب مستنداً إلى العناوين والروابط المعادة"),
         Def("dependency_audit", ToolGroup.WEB, """{"path":"","online":true,"max_files":5000}""", "تدقيق الاعتماديات الثابتة ومقارنة النسخ؛ وعند online=true يستعلم OSV عن الثغرات المعروفة ويذكر نسخة الإصلاح"),
 
         // Files

@@ -105,6 +105,34 @@
 - **fallback تلقائي**: إذا رفض المسار الحالي `tools` يعود lion-1 للرد النصي، فيكمل
   `ToolAgent` ببروتوكول `[[TOOL]]{...}[[/TOOL]]` كما هو مصمَّم — لا تتعطّل الجلسة.
 
+## حزمة البحث المعرفي: مكتبة ومراكز بحث داخل التطبيق (`research_search`)
+
+لماذا: التأريض العام (ويكيبيديا + بحث ويب) يكفي للأسئلة اليومية، لكن طلب «ورقة بحثية /
+دراسة / كتاب / مرجع موثوق» كان يعود من محركات الويب العامة بنتائج عامة. الآن lion-1 —
+وبقية المزودات — يملك أداة بحث علمي مباشرة تستدعي **واجهات مجانية بلا مفتاح** للمصادر
+المتخصصة، فتعمل بلا إعدادات ولا حسابات مع أي مزود:
+
+| المصدر | ما يعطيه | الواجهة |
+|---|---|---|
+| arXiv | أوراق العلوم والحوسبة والرياضيات (عنوان، مؤلفون، سنة، ملخص، رابط) | `export.arxiv.org/api` |
+| Semantic Scholar | أوراق متعددة التخصصات مع الاستشهادات | `api.semanticscholar.org/graph/v1/paper/search` |
+| Crossref | أعمال منشورة مع **DOI** | `api.crossref.org/works` |
+| Open Library | كتب ومؤلفون وسنوات نشر | `openlibrary.org/search.json` |
+| Wikidata | حقائق ومنهيات موثقة بأي لغة | `wikidata.org/w/api.php wbsearchentities` |
+
+**كيف يستعمله النموذج:**
+- الأداة: `research_search` (المجموعة WEB) — `{"query":"...","source":"auto|arxiv|scholar|crossref|books|wikidata","limit":5,"lang":"ar"}`.
+- `source=auto` يقرأ طلب المستخدم: سؤال علمي/أكاديمي ← أوراق (arXiv ثم Crossref ثم Scholar)؛
+  غير ذلك ← كتب وحقائق أولى. Semantic Scholar يُقيَّد معدله أحياناً (429) فيُوضع آخراً
+  وفراغه يُتجاهل تلقائياً — لا تفشل الأداة أبداً بسبب مصدر واحد.
+- **تأريض تلقائي بلا أداة**: عند كشف طلب علمي في رسالة المستخدم (`ResearchKit.looksAcademic`)
+  تضيف `WebGrounding` أوراق arXiv وSemantic Scholar إلى مصادر الرد تلقائياً — فحتى رد lion-1
+  على «أخبرني عن دراسات الذكاء الاصطناعي» يخرج مستنداً إلى أوراق حقيقية بعناوينها وروابطها.
+- كل نتيجة تحمل الرابط الأصلي (أو DOI)، والوصف يوجّه النموذج ليستشهد بها في رده.
+- المحلّلات نقية (`parseArxiv` / `parseScholar` / `parseCrossref` / `parseBooks` / `parseWikidata`)
+  ومُختبَرة على JVM بلا شبكة: `ResearchKitTest` (20 اختباراً).
+
+
 ## الاستدلال على الحالة والأخطاء
 
 - `LionEngine.phase`: `LINUX_MISSING` → `SERVER_MISSING` → `MODEL_MISSING` → `READY` →

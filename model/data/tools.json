@@ -206,6 +206,7 @@
  "pipeline_status",
  "read_file",
  "repo_map",
+ "research_search",
  "root_reachability",
  "secret_scan",
  "shell_exec",
