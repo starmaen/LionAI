@@ -1402,6 +1402,14 @@ fun LionApp() {
                     WebGrounding.finalizeSources(mcpSourcesForWeb),
                     devMode = false
                 ) else ""
+            // مزود الويب لا يستلم مقتطفات البحث العامة (تُفسد صفحة محادثته)، لكن الأخبار الحيّة استثناء مقصود:
+            // سؤال خبر/رياضة/سياسة/ثقافة/فن يُجاب من خلاصات حيّة، فتُحقن مع المصدر والوقت وصورة الخبر
+            // حتى لو لم يستدعِ المزود أداة بنفسه (كان يعتذر بأنه لا يملك وصولاً للأخبار).
+            val liveWebBlock = if (answeringViaWeb && image == null && com.lion.ai.web.LiveInfo.isNews(prompt)) {
+                val live = runCatching { com.lion.ai.web.WebNews.search(prompt) }.getOrDefault(emptyList())
+                if (live.isEmpty()) "" else
+                    "\n\n" + com.lion.ai.web.WebNews.DIRECTIVE + "\n" + com.lion.ai.web.WebNews.formatForTool(live)
+            } else ""
             val driveContext = if (image == null && modeProfile.allowTools &&
                 ConnectorAuth.isConnected(prefs, "google_drive")
             ) {
@@ -1500,7 +1508,7 @@ fun LionApp() {
             } else ""
             val llmPrompt = llmPromptBase + opsBrief
             /** ما يُرسل لمزود ويب: رسالة المستخدم (مع نص مرفقه) فقط. */
-            val llmPromptWeb = prompt + mcpWebBlock + opsBrief
+            val llmPromptWeb = prompt + mcpWebBlock + liveWebBlock + opsBrief
             // العقل المركزي يضمن أن لكل مجال مزوداً بديلاً جاهزاً عند فشل المسار الأساسي.
             // في اليدوي: لا يتدخل العقل المركزي إلا إذا فعّل المستخدم «مساعدة العقل المركزي».
             val rescueRoutes = if ((manualMode && RoutePolicy.assistEnabled(prefs)) ||

@@ -583,6 +583,11 @@ object AiTools {
                 "خبر|اخبار|news|article|مقال|مقالات|صحيفه|مجله|تقرير)"
         )
         if (web.containsMatchIn(t)) groups.add(ToolGroup.WEB)
+        // معلومة حيّة بأي صياغة (لا كلمات مفتاحية ضيقة): بحث/جلب/صور الأخبار + عرض الوسائط.
+        if (com.lion.ai.web.LiveInfo.matches(text)) {
+            groups.add(ToolGroup.WEB)
+            groups.add(ToolGroup.MEDIA)
+        }
         val files = Regex(
             "(\\.zip\\b|\\.csv\\b|\\.json\\b|\\.ya?ml\\b|\\.xml\\b|\\.txt\\b|\\.kt\\b|\\.java\\b|\\.py\\b|\\.js\\b|" +
                 "ملف|ملفات|مجلد|مشروع|مساحة العمل|workspace|zip|ضغط|للتنزيل|للتحميل|pdf|docx|xlsx|أرشيف|ارشيف|csv|yaml|xml|احفظ|أحفظ|اكتب ملف|أنشئ ملف|انشئ ملف|اقرأ ملف|قراءة ملف|" +
