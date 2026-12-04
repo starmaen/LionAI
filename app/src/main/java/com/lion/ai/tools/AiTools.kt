@@ -249,6 +249,7 @@ object AiTools {
         // Code
         Def("code_analyze", ToolGroup.CODE, """{"name":"Main.kt","code":"..."}""", "تحليل كود نصي: مقاييس/تعقيد/TODO/اعتماديات"),
         Def("code_analyze_file", ToolGroup.CODE, """{"path":"src/Main.kt"}""", "تحليل ملف من مساحة العمل"),
+        Def("code_search", ToolGroup.CODE, """{"query":"أين يُستخدم McpToolIndex","top":6,"max_chars":4000}""", "بحث دلالي هجين في مساحة العمل: يعيد أفضل المقاطع مع path:line (يفهم العربية والإنجليزية وتطبيع الهمزات و«ال» التعريف، ويطابق أسماء الدوال CamelCase). استخدمه بدل file_search حين تسأل «أين/كيف يُنفَّذ شيء» قبل قراءة الملفات كاملة"),
         Def("code_project_analyze", ToolGroup.CODE, """{"path":"","max_files":80}""", "تحليل مشروع كامل في مساحة العمل"),
         Def("code_patch", ToolGroup.CODE, """{"path":"Main.kt","find":"...","replace":"...","all":false}""", "تعديل دقيق: استبدال نص داخل ملف (مع نسخة احتياطية)", true),
         Def("code_review", ToolGroup.CODE, """{"path":"","max_files":30}""", "مراجعة آلية سريعة للمشروع واكتشاف المخاطر"),
@@ -512,7 +513,7 @@ object AiTools {
     internal val DISCOVERY_NAMES = setOf(
         "tools_schema", "tools_groups", "todo_write",
         "file_read", "read_file", "file_read_many", "file_tree", "file_list", "list_dir",
-        "file_search", "repo_map", "code_analyze_file",
+        "file_search", "repo_map", "code_analyze_file", "code_search",
         "github_repo_overview", "github_list_tree", "github_read_file", "github_list_dir",
         "github_search_code", "github_clone",
         "docs_lookup", "package_info", "web_research",
@@ -1156,6 +1157,7 @@ object AiTools {
         "package_info" to listOf("ecosystem", "name"),
         "web_research" to listOf("query"),
         "file_search" to listOf("query"),
+        "code_search" to listOf("query"),
         "file_read" to listOf("path"),
         "todo_write" to listOf("items"),
         "task_complete" to listOf("items"),

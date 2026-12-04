@@ -196,6 +196,16 @@ internal object LionOne {
      */
     fun factsBlock(): String = LionFacts.promptBlock(routes("").any { it.key == "engine" || it.key == "local" })
 
+    /**
+     * مقاطع مساحة العمل ذات الصلة بالسؤال (path:line + أسطر). تُمرَّر للمحرّك المحلي فقط:
+     * النموذج 1.5B لا يستطيع حمل ملف كامل في 4096 رمز، فيقتبس من مقتطفات مختارة بدل التخمين.
+     * محسوبة على المسار المحلي وحده حتى لا نضيف زمن استرجاع لطلبات البوابة.
+     */
+    fun retrievalBlock(question: String): String = runCatching {
+        if (!routes("").any { it.key == "engine" || it.key == "local" }) return ""
+        com.lion.ai.knowledge.ProjectIndex.contextFor(question)
+    }.getOrDefault("")
+
     fun markGood(r: Route) { lastGood = r.key; badUntil.remove(r.key) }
     fun markBad(r: Route) { badUntil[r.key] = System.currentTimeMillis() + COOLDOWN_MS; if (lastGood == r.key) lastGood = null }
 
@@ -222,7 +232,7 @@ internal fun LlmClient.callLionOne(
     val task = LionOne.task(model, message)
     // معارف تعلّمها Lion-1 من المزودين والمصادر (فارغة إن لم يوجد ما يناسب السؤال).
     val system = LionOne.systemFor(systemPrompt, task) + LionLearn.contextFor(message) +
-        LionOne.factsBlock()
+        LionOne.factsBlock() + LionOne.retrievalBlock(message)
     val errors = mutableListOf<String>()
 
     /** محاولة مسار واحد من مسارات Lion-1 نفسه. يعيد الرد أو null عند الفشل (ويسجّل السبب). */
@@ -357,7 +367,7 @@ internal fun LlmClient.callLionOneTools(
 ): LlmClient.ToolReply {
         val task = LionOne.task(model, message)
     val system = LionOne.systemFor(systemPrompt, task) + LionLearn.contextFor(message) +
-        LionOne.factsBlock() + LionOne.mcpBlock(systemPrompt)
+        LionOne.factsBlock() + LionOne.retrievalBlock(message) + LionOne.mcpBlock(systemPrompt)
     // لا نغادر مسار الأدوات عند تفعيل تفضيل المزودات البعيدة: نجرّب الأدوات الأصلية على كل
     // المسارات بالترتيب (البوابة أولاً حين تكون مفضّلة) ونعيد أول رد يحمل tool_calls حقيقية.
     // الرد النصي من مسار لا يدعم الأدوات يُحفظ احتياطاً ولا يقطع المحاولة على المحرّك المحلي.
