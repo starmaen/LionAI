@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.widget.Toast
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -201,6 +202,8 @@ import com.lion.ai.core.Consensus
 import com.lion.ai.core.ContextBuilder
 import com.lion.ai.core.LionLearn
 import com.lion.ai.data.Attachment
+import com.lion.ai.media.MediaLibrary
+import com.lion.ai.media.MediaStore
 import com.lion.ai.data.Attachments
 import com.lion.ai.data.ChatMeta
 import com.lion.ai.data.ChatRepository
@@ -476,6 +479,17 @@ fun LionApp() {
     var showWebSheet by remember { mutableStateOf(false) }
     val webSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showMediaSheet by remember { mutableStateOf(false) }
+    var showMediaLibrary by remember { mutableStateOf(false) }
+    // الشاشة الموحّدة (تلفزيون): تُفتح من بطاقة في الدردشة أو المكتبة أو ورقة الوسائط.
+    var mediaRequest by remember { mutableStateOf<MediaRequest?>(null) }
+    val mediaScope = rememberCoroutineScope()
+    DisposableEffect(Unit) {
+        MediaScreenHost.attach(
+            open = { request -> mediaRequest = request },
+            openLibrary = { showMediaLibrary = true }
+        )
+        onDispose { MediaScreenHost.detach() }
+    }
     val mediaSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var hubCategory by remember { mutableStateOf<HubCategory?>(null) }
     val hubSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -2459,6 +2473,39 @@ fun LionApp() {
         return
     }
 
+    val tvRequest = mediaRequest
+    if (tvRequest != null) {
+        MediaPlayerScreen(
+            request = tvRequest,
+            onClose = { mediaRequest = null },
+            onOpenLibrary = { showMediaLibrary = true },
+            onRecord = { _, playedUrl, playedTitle ->
+                // تسجيل ما شُغّل من روابط خارجية ليسهل الرجوع إليه من المكتبة.
+                if (playedUrl.startsWith("http")) {
+                    mediaScope.launch(Dispatchers.IO) {
+                        runCatching {
+                            MediaStore.record(context, playedUrl, MediaLibrary.Source.IMPORTED, playedUrl, playedTitle)
+                        }
+                    }
+                }
+            }
+        )
+        return
+    }
+
+    if (showMediaLibrary) {
+        MediaLibraryScreen(
+            onBack = { showMediaLibrary = false },
+            onPlay = { playUrl, playTitle ->
+                showMediaLibrary = false
+                val request = MediaScreenRoutes.request(playUrl, playTitle)
+                if (request != null) mediaRequest = request
+                else Toast.makeText(context, "تعذّر فتح هذا الوسيط", Toast.LENGTH_SHORT).show()
+            }
+        )
+        return
+    }
+
     if (showConnectors) {
         ConnectorsScreen(
             prefs = prefs,
@@ -2677,7 +2724,9 @@ fun LionApp() {
             onDismiss = { showMediaSheet = false },
             onOpen = { url ->
                 context.startActivity(Intent(context, ArenaActivity::class.java).putExtra("ARENA_URL", url))
-            }
+            },
+            onPlayUrl = { url -> MediaScreenHost.play(url) },
+            onOpenLibrary = { showMediaLibrary = true }
         )
     }
 
@@ -2941,6 +2990,10 @@ fun LionApp() {
                     },
                     onDevTools = {
                         showDevTools = true
+                        scope.launch { drawerState.close() }
+                    },
+                    onMediaLibrary = {
+                        showMediaLibrary = true
                         scope.launch { drawerState.close() }
                     },
                     onConnectors = {

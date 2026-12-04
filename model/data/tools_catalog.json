@@ -708,6 +708,130 @@
   "connector": null
  },
  {
+  "name": "media_capabilities",
+  "group": "media",
+  "args": {},
+  "description": "جدول قدرات الوسائط الفعلية على هذا الجهاز (ما يعمل، حالة ffmpeg/yt-dlp، ومعرّفات media_do) — ابدأ به إن لم تتأكد من الأداة المناسبة",
+  "write": false,
+  "connector": null
+ },
+ {
+  "name": "media_library",
+  "group": "media",
+  "args": {
+   "query": "",
+   "kind": "image|video|audio|pdf",
+   "limit": 20
+  },
+  "description": "مكتبة وسائط المستخدم (منزَّل/مولَّد/معدَّل/مستورد) مع المصدر والحجم والمسار؛ تُعرض في المشغّل",
+  "write": false,
+  "connector": null
+ },
+ {
+  "name": "media_present",
+  "group": "media",
+  "args": {
+   "url": "https://youtu.be/VIDEO_ID",
+   "title": ""
+  },
+  "description": "عرض وسيط في شاشة التلفزيون: يوتيوب (watch/youtu.be/shorts/live/قائمة) أو فيديو/صوت/صورة/مسار ملف — يعيد [[MEDIA:..]] قابلة للتكبير وملء الشاشة",
+  "write": false,
+  "connector": null
+ },
+ {
+  "name": "media_search",
+  "group": "media",
+  "args": {
+   "query": "اسم أغنية أو فيلم",
+   "limit": 8
+  },
+  "description": "بحث يوتيوب: يحوّل الاسم إلى روابط حقيقية بعناوينها (yt-dlp يُثبَّت تلقائياً، وبدون أدوات يعرض بحثاً حيّاً) — يعمل مع أي مزود ضعيف",
+  "write": false,
+  "connector": null
+ },
+ {
+  "name": "media_probe",
+  "group": "media",
+  "args": {
+   "url": "https://example.com/clip.mp4"
+  },
+  "description": "فحص رابط قبل العرض: حيّ؟ نوعه الحقيقي؟ يدعم التقديم؟ بث HLS؟ يمنع التضمين؟ بدل مشغّل فارغ يعطيك سبباً صريحاً",
+  "write": false,
+  "connector": null
+ },
+ {
+  "name": "media_info",
+  "group": "media",
+  "args": {
+   "path": "media/song.mp3"
+  },
+  "description": "معلومات وسيط في مساحة العمل: المدة والأبعاد والترميز (ffprobe ثم قراءة أساسية بلا أدوات)",
+  "write": false,
+  "connector": null
+ },
+ {
+  "name": "media_fetch",
+  "group": "media",
+  "args": {
+   "url": "https://youtu.be/VIDEO_ID",
+   "what": "info|audio|video",
+   "format": "mp3"
+  },
+  "description": "يوتيوب: معلومات بلا تنزيل (what=info)، أو تنزيل الأغنية mp3 (what=audio) أو الفيديو mp4 (what=video) إلى media/ مع حفظ المصدر في المكتبة؛ يقبل اسم الأغنية بدل الرابط",
+  "write": true,
+  "connector": null
+ },
+ {
+  "name": "media_download",
+  "group": "media",
+  "args": {
+   "url": "https://example.com/clip.mp4",
+   "name": "clip.mp4"
+  },
+  "description": "تنزيل صوت/فيديو/صورة من رابط مباشر إلى media/ وتسجيله في المكتبة؛ روابط يوتيوب تُحوَّل تلقائياً إلى media_fetch",
+  "write": true,
+  "connector": null
+ },
+ {
+  "name": "media_convert",
+  "group": "media",
+  "args": {
+   "path": "media/clip.mkv",
+   "format": "mp4",
+   "max_side": 720,
+   "bitrate": "",
+   "start_ms": 0,
+   "end_ms": 0,
+   "mute": false
+  },
+  "description": "تحويل/ضغط/تصغير/قص فيديو (mp4/webm/mkv/gif) أو تحويل صيغة صوت بـ ffmpeg (يُثبَّت تلقائياً)؛ النتيجة في media/ والأصل لا يتغيّر",
+  "write": true,
+  "connector": null
+ },
+ {
+  "name": "media_extract_audio",
+  "group": "media",
+  "args": {
+   "path": "media/clip.mp4",
+   "format": "mp3",
+   "bitrate": "192k"
+  },
+  "description": "استخراج الأغنية/الصوت من فيديو إلى mp3/m4a/wav/flac وتشغيله فوراً في المشغّل",
+  "write": true,
+  "connector": null
+ },
+ {
+  "name": "media_do",
+  "group": "media",
+  "args": {
+   "op": "extract_audio",
+   "path": "media/clip.mp4"
+  },
+  "description": "الموجّه الموحّد للمزودات الضعيفة: op من media_capabilities (present/search_youtube/fetch_youtube/download_video/download_audio/convert_video/extract_audio/trim/info/library) مع بقية الوسائط، ويوزّعه على الأداة نفسها بلا نقص قدرات",
+  "write": true,
+  "connector": null
+ },
+ {
   "name": "image_read",
   "group": "files",
   "args": {
@@ -2243,7 +2367,7 @@
   "name": "tools_schema",
   "group": "meta",
   "args": {
-   "group": "github|web|files|database|firebase|code|util|connectors|comms|shell|quality|control|memory|mcp|meta"
+   "group": "github|web|files|media|database|firebase|code|util|connectors|comms|shell|quality|control|memory|mcp|meta"
   },
   "description": "تحميل مخطط أدوات مجموعة لم تظهر في السياق",
   "write": false,

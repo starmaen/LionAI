@@ -20,6 +20,14 @@ object MediaStash {
         "video/mp4" -> "mp4"
         "video/webm" -> "webm"
         "video/quicktime" -> "mov"
+        "video/x-matroska" -> "mkv"
+        "audio/mpeg", "audio/mp3" -> "mp3"
+        "audio/mp4", "audio/m4a", "audio/aac" -> "m4a"
+        "audio/wav", "audio/x-wav" -> "wav"
+        "audio/ogg" -> "ogg"
+        "audio/opus" -> "opus"
+        "audio/flac", "audio/x-flac" -> "flac"
+        "audio/webm" -> "weba"
         else -> "bin"
     }
 

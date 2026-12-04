@@ -1,0 +1,156 @@
+package com.lion.ai.media
+
+import android.content.Context
+import com.lion.ai.tools.FileTools
+import com.lion.ai.tools.ShellResult
+import com.lion.ai.tools.ShellTools
+import java.io.File
+
+/**
+ * مُنفّذ الوسائط: يربط أوامر [MediaOps] النقية بالصدفة المحصورة في [ShellTools] وبمساحة العمل.
+ *
+ * كل تنزيل/تحويل/استخراج يمرّ من هنا، فيُضمن: المسار داخل مساحة العمل، الأداة تُثبَّت تلقائياً،
+ * النتيجة تُسجَّل في المكتبة، والأخطاء تُترجم إلى رسالة عربية قابلة للتنفيذ.
+ */
+object MediaRunner {
+
+    const val FFMPEG = "ffmpeg"
+    const val FFPROBE = "ffprobe"
+    const val YTDLP = "yt-dlp"
+
+    /** مجلد الوسائط داخل مساحة العمل. */
+    fun outputDir(context: Context): File = File(FileTools.root(context), "media").apply { mkdirs() }
+
+    fun workspaceFile(context: Context, path: String): File = FileTools.file(context, path)
+
+    fun has(context: Context, tool: String): Boolean = ShellTools.available(context, tool)
+
+    /** حالة الأدوات الثلاث: (الاسم، جاهزة؟، رسالة). */
+    fun status(context: Context): List<Triple<String, Boolean, String>> = listOf(
+        Triple(FFMPEG, has(context, FFMPEG), "تحويل/ضغط/قص/استخراج الصوت"),
+        Triple(FFPROBE, has(context, FFPROBE) || has(context, FFMPEG), "معلومات الوسائط (يأتي مع ffmpeg)"),
+        Triple(YTDLP, has(context, YTDLP), "تنزيل يوتيوب والصوت")
+    )
+
+    /** مثبّتة بالفعل أو تُثبَّت الآن. */
+    fun ensure(context: Context, tool: String, timeoutSec: Int = 600): Boolean {
+        if (tool == FFPROBE) return ensure(context, FFMPEG, timeoutSec)
+        if (has(context, tool)) return true
+        return install(context, tool, timeoutSec)
+    }
+
+    fun install(context: Context, tool: String, timeoutSec: Int = 600): Boolean {
+        val name = tool.trim().lowercase()
+        return when (name) {
+            FFMPEG, FFPROBE -> ShellTools.install(context, FFMPEG, timeoutSec).ok
+            YTDLP -> {
+                // yt-dlp يُثبَّت بـ pip (أو حزمة النظام إن لم يوجد pip).
+                val pip = ShellTools.install(context, "pip:yt-dlp", timeoutSec.coerceAtLeast(420))
+                if (pip.ok) true else ShellTools.install(context, "yt-dlp", timeoutSec.coerceAtLeast(420)).ok
+            }
+            else -> false
+        }
+    }
+
+    fun installAll(context: Context, onProgress: (String) -> Unit = {}): String = buildString {
+        listOf(FFMPEG, YTDLP).forEach { tool ->
+            onProgress(tool)
+            if (has(context, tool)) {
+                append("✅ $tool مثبتة بالفعل.\n")
+            } else {
+                val ok = install(context, tool)
+                append(if (ok) "✅ ثُبّتت $tool.\n" else "❌ فشل تثبيت $tool — جرّب من أدوات المطوّر أو لاحقاً.\n")
+            }
+        }
+    }.trim()
+
+    private fun shell(context: Context, command: String, timeoutSec: Int): ShellResult =
+        ShellTools.exec(context, command, timeoutSec)
+
+    /**
+     * تشغيل أمر مع تثبيت تلقائي عند «command not found».
+     * [needs] اسم الأداة المطلوبة (ffmpeg/yt-dlp) أو "" إذا كان الأمر بلا أدوات.
+     */
+    fun run(context: Context, command: String, needs: String = "", timeoutSec: Int = 300): ShellResult {
+        if (needs.isNotBlank() && !ensure(context, needs, timeoutSec.coerceAtLeast(420))) {
+            return ShellResult(false, "❌ لم تُثبَّت «$needs». " + MediaOps.missingToolHint(needs), 127, 0)
+        }
+        val first = shell(context, command, timeoutSec)
+        if (first.ok) return first
+        if (needs.isNotBlank() && MediaOps.looksMissingTool(first.output, needs)) {
+            if (ensure(context, needs, timeoutSec.coerceAtLeast(480))) {
+                return shell(context, command, timeoutSec)
+            }
+        }
+        return first
+    }
+
+    /** مسار إخراج جديد داخل media/ لا يصطدم بملف موجود. */
+    fun uniqueOutput(context: Context, baseName: String, extension: String): File {
+        val dir = outputDir(context)
+        val cleanBase = MediaOps.safeName(baseName, "media").substringBeforeLast('.')
+        var candidate = File(dir, "$cleanBase.$extension")
+        var index = 2
+        while (candidate.exists()) {
+            candidate = File(dir, "$cleanBase-$index.$extension")
+            index++
+        }
+        return candidate
+    }
+
+    /** المسار النسبي لمساحة العمل (كما تحفظه المكتبة). */
+    fun relative(context: Context, file: File): String = runCatching { FileTools.relative(context, file) }.getOrDefault(file.name)
+
+    /** تنزيل رابط مباشر (ليس يوتيوب) داخل media/. */
+    fun download(context: Context, url: String, nameHint: String = ""): File? {
+        val ext = MediaLinks.extensionOf(url).ifBlank { "bin" }
+        val base = nameHint.ifBlank { url.substringAfterLast('/').substringBefore('?') }.ifBlank { "download" }
+        val target = uniqueOutput(context, base, ext)
+        val result = shell(
+            context,
+            "curl -L --fail --max-time 900 --retry 2 -A " + MediaOps.quote("Mozilla/5.0 (Linux; Android) LionAI/1.0") +
+                " -o " + MediaOps.quote(target.absolutePath) + " " + MediaOps.quote(url),
+            960
+        )
+        return if (result.ok && target.length() > 0) target else null
+    }
+
+    /** تنزيل من يوتيوب/استضافة عبر yt-dlp. */
+    fun fetchWithYtDlp(context: Context, url: String, audioOnly: Boolean, format: String = ""): File? {
+        val dir = outputDir(context)
+        val ext = MediaOps.extensionFor(format.ifBlank { if (audioOnly) "mp3" else "mp4" }, if (audioOnly) "mp3" else "mp4")
+        val template = File(dir, "%(title).80B.%(ext)s").absolutePath
+        val command = MediaOps.ytDlpCommand(url, template, audioOnly, format)
+        val result = run(context, command, YTDLP, 900)
+        if (!result.ok) return null
+        // أحدث ملف أنشأته الأداة.
+        return dir.listFiles()
+            ?.filter { it.isFile && it.extension.lowercase() == ext }
+            ?.maxByOrNull { it.lastModified() }
+            ?: dir.listFiles()?.filter { it.isFile }?.maxByOrNull { it.lastModified() }
+    }
+
+    /** ymDlp: معلومات فيديو بلا تنزيل (JSON). */
+    fun youtubeInfo(context: Context, url: String): String {
+        val result = run(context, "yt-dlp --no-warnings --no-playlist --dump-single-json " + MediaOps.quote(url), YTDLP, 180)
+        return if (result.ok) result.output else ""
+    }
+
+    /** ffprobe ثم مترجم النظام كاحتياط. */
+    fun info(context: Context, path: String): Map<String, String> {
+        val abs = FileTools.file(context, path).absolutePath
+        if (!File(abs).exists()) return emptyMap()
+        if (ensure(context, FFPROBE, 300)) {
+            val result = shell(context, MediaOps.probeCommand(abs), 120)
+            val parsed = MediaOps.parseProbe(result.output)
+            if (parsed.isNotEmpty()) return parsed
+        }
+        return emptyMap()
+    }
+
+    /** فحص وجود الملف والتأكد أن الحجم > 0 بعد أمر ناجح. */
+    fun verifyOutput(file: File?): Boolean = file != null && file.isFile && file.length() > 0
+
+    const val NO_TOOL_HINT =
+        "لا تتوفر أدوات الوسائط بعد. تُثبَّت تلقائياً عند أول طلب (ffmpeg للتحويل، yt-dlp لتنزيل يوتيوب) — يُفضّل شبكة مستقرة."
+}

@@ -1,0 +1,121 @@
+package com.lion.ai.media
+
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * بوابة الويب لليوتيوب بلا مفاتيح API: بحث + عنوان/مؤلف/مدة الفيديو.
+ *
+ * لماذا: المزود الضعيف لا يملك أدوات، وyt-dlp قد لا يكون مثبتاً. هنا نحصل على عنوان حقيقي
+ * لبطاقة العرض من صفحة يوتيوب نفسها (oEmbed + صفحة النتائج) بلا مفتاح ولا حساب — ويبقى
+ * التنزيل مسؤولية [MediaRunner].
+ */
+object MediaBrowser {
+
+    data class YouTubeInfo(val id: String, val title: String, val author: String = "", val ok: Boolean = false) {
+        val titleOrId: String get() = title.ifBlank { if (id.isNotBlank()) "فيديو يوتيوب ($id)" else "يوتيوب" }
+    }
+
+    data class SearchHit(val id: String, val title: String, val channel: String = "", val duration: String = "") {
+        val url: String get() = MediaLinks.watchUrl(id)
+    }
+
+    private const val UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36"
+
+    private fun fetch(url: String, timeoutMs: Int = 8000): String {
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = timeoutMs
+            readTimeout = timeoutMs
+            setRequestProperty("User-Agent", UA)
+            setRequestProperty("Accept-Language", "ar,en;q=0.8")
+        }
+        return try {
+            connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } catch (e: Exception) {
+            ""
+        } finally {
+            runCatching { connection.disconnect() }
+        }
+    }
+
+    /** عنوان وقناة الفيديو من oEmbed (بلا مفاتيح، خفيف جداً). */
+    fun youTubeInfo(videoId: String): YouTubeInfo {
+        if (videoId.isBlank()) return YouTubeInfo("", "", ok = false)
+        val endpoint = "https://www.youtube.com/oembed?format=json&url=" +
+            java.net.URLEncoder.encode("https://www.youtube.com/watch?v=$videoId", "UTF-8")
+        val body = fetch(endpoint, 6000)
+        if (body.isBlank()) return YouTubeInfo(videoId, "", ok = false)
+        val title = jsonString(body, "title")
+        val author = jsonString(body, "author_name")
+        return YouTubeInfo(videoId, title, author, ok = title.isNotBlank())
+    }
+
+    private fun jsonString(json: String, key: String): String {
+        val marker = "\"$key\""
+        val at = json.indexOf(marker)
+        if (at < 0) return ""
+        val colon = json.indexOf(':', at + marker.length)
+        if (colon < 0) return ""
+        val start = json.indexOf('"', colon + 1)
+        if (start < 0) return ""
+        val builder = StringBuilder()
+        var i = start + 1
+        while (i < json.length) {
+            val c = json[i]
+            when {
+                c == '\\' && i + 1 < json.length -> {
+                    val next = json[i + 1]
+                    if (next == 'u' && i + 5 < json.length) {
+                        val code = json.substring(i + 2, i + 6).toIntOrNull(16)
+                        if (code != null) builder.append(code.toChar())
+                        i += 6
+                    } else {
+                        builder.append(if (next == 'n') '\n' else next)
+                        i += 2
+                    }
+                }
+                c == '"' -> return builder.toString()
+                else -> {
+                    builder.append(c)
+                    i++
+                }
+            }
+        }
+        return builder.toString()
+    }
+
+    /**
+     * بحث سريع في صفحة نتائج يوتيوب: يستخرج معرّفات الفيديو وعناوينها.
+     * يعمل بلا مفتاح ولا أداة، ويُستخدم كاحتياط حين لا يتوفر yt-dlp.
+     */
+    fun search(query: String, limit: Int = 8): List<SearchHit> {
+        val clean = query.trim()
+        if (clean.isEmpty()) return emptyList()
+        val body = fetch(MediaLinks.youTubeSearchUrl(clean), 9000)
+        if (body.isBlank()) return emptyList()
+        val ids = LinkedHashSet<String>()
+        Regex("\"videoId\"\\s*:\\s*\"([A-Za-z0-9_-]{11})\"").findAll(body).forEach { ids += it.groupValues[1] }
+        return ids.take(limit).map { id ->
+            val info = youTubeInfo(id)
+            SearchHit(id, info.titleOrId, info.author)
+        }
+    }
+
+    /** نص جاهز للمزود: نتائج البحث بصيغة تُفتح في المشغّل بضغطة. */
+    fun searchMarkdown(query: String, hits: List<SearchHit>): String = buildString {
+        if (hits.isEmpty()) {
+            append("لم أجد نتائج مؤكدة عن «$query» الآن. جرّب صياغة أخرى أو افتح البحث الحيّ:")
+            append("\n").append(MediaLinks.marker(MediaLinks.youTubeSearchUrl(query)))
+        } else {
+            append("🔎 نتائج «$query» (اضغط/اختر الرابط ليفتح في شاشة التلفزيون):\n")
+            hits.forEachIndexed { index, hit ->
+                append("${index + 1}. ${hit.title}")
+                if (hit.channel.isNotBlank()) append(" — ${hit.channel}")
+                append("\n   ").append(MediaLinks.marker(hit.url)).append("\n")
+            }
+        }
+    }.trim()
+
+    /** بطاقة نتائج حيّة: صفحة بحث يوتيوب داخل المتصفح الداخلي في الشاشة. */
+    fun searchPage(query: String): String = MediaLinks.marker(MediaLinks.youTubeSearchUrl(query))
+}
