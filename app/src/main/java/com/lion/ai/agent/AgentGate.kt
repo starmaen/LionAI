@@ -148,7 +148,7 @@ internal object AgentGate {
         val text = prompt.trim().lowercase()
         if (text.isBlank()) return false
         // المجاملة تُجاب مباشرة حتى لو كانت هناك جلسة عمل مفتوحة.
-        if (isTrivial(text) && !WriteIntent.isContinuation(prompt)) return false
+        if (isTrivial(text) && !WriteIntent.isContinuation(prompt) && !com.lion.ai.web.LiveInfo.matches(prompt)) return false
         val intent = UserIntent.classify(text)
         // سؤال القدرة/الاستفسار («هل تستطيع تنفيذها؟ اجب بنعم أولاً») جوابه كلمة: يُجاب مباشرة
         // حتى لو كانت هناك جلسة عمل مفتوحة، فلا تُشغَّل أدوات التطوير لسؤال لا يحتاجها.
