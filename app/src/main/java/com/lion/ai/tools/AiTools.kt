@@ -456,7 +456,7 @@ object AiTools {
     internal const val TOPK_LIMIT = 60
 
     /** أدوات أساسية تبقى دائماً مهما كان الطلب: الاستدعاء الذاتي والخطة والإنهاء والقراءة والويب. */
-    private val TOPK_ALWAYS = setOf(
+    internal val TOPK_ALWAYS = setOf(
         "tools_schema", "tools_groups", "todo_write", "task_complete",
         "file_read", "file_edit", "list_dir", "repo_map", "web_search", "github_repo_overview",
         "media_present", "media_do", "media_capabilities"
