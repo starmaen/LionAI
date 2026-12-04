@@ -354,7 +354,7 @@ object AiTools {
     Def("file_apply_patch", ToolGroup.FILES, """{"path":"src/Main.kt","patch":"@@ -1,2 +1,2 @@\n ...","backup":true}""", "تطبيق unified diff عند تغييرات متعددة المواضع من مصدر خارجي؛ لتعديل بسيط استخدم file_edit", true),
 
         // Meta / tool discovery
-        Def("tools_schema", ToolGroup.META, """{"group":"github|web|files|database|firebase|code|util|connectors|comms|shell|quality|control|memory|mcp|meta"}""", "تحميل مخطط أدوات مجموعة لم تظهر في السياق"),
+        Def("tools_schema", ToolGroup.META, """{"group":"github|web|files|media|database|firebase|code|util|connectors|comms|shell|quality|control|memory|mcp|meta"}""", "تحميل مخطط أدوات مجموعة لم تظهر في السياق"),
         Def("tools_request_access", ToolGroup.META, """{"resource":"github|files|shell|connector|android permission","reason":"سبب الحاجة للوصول"}""", "طلب الوصول عبر بطاقة القرار؛ لا يمنح صلاحيات تلقائياً"),
         Def("tools_groups", ToolGroup.META, "{}", "حالة مجموعات الأدوات والموصلات والصلاحيات"),
         Def("task_complete", ToolGroup.META, """{"summary":"ملخص بسطرين لما أُنجز","items":[{"text":"البند","status":"done|skipped|failed","evidence":"ملف/أداة/نتيجة تثبت التنفيذ"}]}""", "إنهاء مهمة تنفيذية: استدعِها مرة واحدة في الختام ببنود الطلب وحالة كل بند ودليله؛ لا تُعتبر المهمة منتهية قبلها"),
@@ -791,7 +791,7 @@ object AiTools {
         builder.append("بعد انتهاء الأدوات أجب بالعربية بملخص واضح وخطوات ما فعلته.\n")
         if (ToolGroup.META in groups) {
             builder.append("إذا احتجت أداة غير ظاهرة في القائمة، استدعِ أولاً tools_schema مع اسم المجموعة ")
-                .append("(github/files/code/comms/web/database/util/connectors/meta) ثم استخدم الأدوات التي تعود. ")
+                .append("(github/files/media/code/comms/web/database/util/connectors/meta) ثم استخدم الأدوات التي تعود. ")
                 .append("هذا يسمح بإنجاز مهام غير متوقعة دون تخمين أسماء الأدوات.\n")
         }
         if (ToolGroup.GITHUB in groups) {

@@ -2367,7 +2367,7 @@
   "name": "tools_schema",
   "group": "meta",
   "args": {
-   "group": "github|web|files|database|firebase|code|util|connectors|comms|shell|quality|control|memory|mcp|meta"
+   "group": "github|web|files|media|database|firebase|code|util|connectors|comms|shell|quality|control|memory|mcp|meta"
   },
   "description": "تحميل مخطط أدوات مجموعة لم تظهر في السياق",
   "write": false,
