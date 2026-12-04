@@ -617,6 +617,20 @@
   "connector": null
  },
  {
+  "name": "video_read",
+  "group": "files",
+  "args": {
+   "path": "uploads/clip.mp4",
+   "frames": 5,
+   "mode": "auto",
+   "question": "",
+   "engine": "auto"
+  },
+  "description": "قراءة فيديو من مساحة العمل: يستخرج 1-8 إطارات موزعة على المقطع ويحلّلها كنص (وصف + OCR) فيفهمه أي مزود حتى لو لم يكن يرى الصور؛ الصوت غير مُحلَّل",
+  "write": false,
+  "connector": null
+ },
+ {
   "name": "image_read",
   "group": "files",
   "args": {

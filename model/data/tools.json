@@ -244,6 +244,7 @@
  "util_timestamp",
  "util_url",
  "util_uuid",
+ "video_read",
  "web_api",
  "web_download",
  "web_fetch",

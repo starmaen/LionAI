@@ -28,7 +28,9 @@ data class ImageAttachment(
     val mime: String,
     val base64: String,
     /** صور إضافية مرفقة مع هذه الصورة في الرسالة نفسها (دعم عدة صور). */
-    val more: List<ImageAttachment> = emptyList()
+    val more: List<ImageAttachment> = emptyList(),
+    /** مسار الصورة في مساحة العمل (uploads/..) إن حُفظت، ليقرأها أي مزود عبر image_read. */
+    val path: String? = null
 ) {
     /** كل الصور بالترتيب (هذه ثم الإضافية)، كلٌّ منها بلا `more`. */
     fun all(): List<ImageAttachment> = listOf(copy(more = emptyList())) + more.flatMap { it.all() }
@@ -123,7 +125,8 @@ object Attachments {
             val seconds = durationMs / 1000
             val size = if (width.isNotBlank() && height.isNotBlank()) " | الدقة: ${width}x$height" else ""
             val info = "[فيديو: $name | المدة: ${seconds}ث$size | الإطارات المرفقة: ${frames.size} موزعة بالتساوي على المقطع " +
-                "بالترتيب الزمني. الصور المرفقة هي إطارات من الفيديو لا الفيديو الكامل، والصوت غير مُحلَّل.]"
+                "بالترتيب الزمني. الصور المرفقة هي إطارات من الفيديو لا الفيديو الكامل، والصوت غير مُحلَّل. " +
+                "لتحليل الفيديو بالأدوات استخدم video_read على مسار الملف المحفوظ في uploads/.]"
             Result(Attachment(name, info), null, merged)
         } catch (e: Exception) {
             Result(null, "⚠️ تعذر قراءة الفيديو: ${e.message ?: e.javaClass.simpleName}")

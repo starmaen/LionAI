@@ -910,7 +910,11 @@ fun LionApp() {
                         save.path?.let { savedPaths.add(it) }
                         save.extractedDir?.let { extractedDirs.add(it) }
                         save.error?.let { saveErrors.add(it) }
-                        Attachments.read(context, uri)
+                        val read = Attachments.read(context, uri)
+                        // صورة خالصة محفوظة: نربط مسارها بها ليصل إليها أي مزود عبر image_read (الفيديو له video_read).
+                        if (read.image != null && read.attachment == null && save.path != null) {
+                            read.copy(image = read.image.copy(path = save.path))
+                        } else read
                     }
                 }
                 val documents = results.mapNotNull { it.attachment }
@@ -955,7 +959,12 @@ fun LionApp() {
         if (uri != null) {
             scope.launch {
                 val result = withContext(Dispatchers.IO) {
-                    Attachments.readImage(context, uri)
+                    val read = Attachments.readImage(context, uri)
+                    // حفظ نسخة في مساحة العمل: أدوات أي مزود (image_read) تستطيع الوصول إليها بمسارها.
+                    val savedPath = if (read.image != null) Attachments.saveToWorkspace(context, uri).path else null
+                    if (read.image != null && savedPath != null) {
+                        Attachments.ImageResult(read.image.copy(path = savedPath), null)
+                    } else read
                 }
                 if (result.image != null && editAfterPick) {
                     editAfterPick = false
@@ -1518,6 +1527,16 @@ fun LionApp() {
                     toolStatus.remove(chatId)
                 } else {
                     routesToTry = seeing
+                }
+            }
+            // الصور المحفوظة في مساحة العمل: مسارها في الطلب فيستطيع أي مزود بأدوات قراءتها بـ image_read.
+            if (agentRequested) {
+                val savedImages = image?.all()?.mapNotNull { it.path }.orEmpty()
+                if (savedImages.isNotEmpty()) {
+                    val pathHint = "\n\n[الصور المرفقة محفوظة في مساحة العمل: " + savedImages.joinToString("، ") +
+                        " — اقرأها بأداة image_read عند الحاجة]"
+                    promptForApi += pathHint
+                    promptForWeb += pathHint
                 }
             }
             // التحية لا تحتاج سجل الحوار كاملاً؛ نرسل آخر دورين فقط لتقليل الزمن.

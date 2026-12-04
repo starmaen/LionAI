@@ -3,6 +3,7 @@ package com.lion.ai
 import com.lion.ai.data.Attachments
 import com.lion.ai.data.MediaStash
 import com.lion.ai.tools.MediaGen
+import com.lion.ai.tools.VideoTools
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -56,5 +57,16 @@ class MediaCompletionTest {
         assertEquals(3, Attachments.videoFrameCount(3_000))
         assertEquals(5, Attachments.videoFrameCount(20_000))
         assertEquals(8, Attachments.videoFrameCount(120_000))
+    }
+
+    @Test
+    fun videoFrameTimesAreEvenlySpacedMidpoints() {
+        assertEquals(listOf(0L), VideoTools.frameTimesUs(0, 5))
+        assertEquals(listOf(0L), VideoTools.frameTimesUs(10_000, 1))
+        val t = VideoTools.frameTimesUs(10_000, 5)
+        assertEquals(5, t.size)
+        assertEquals(1_000_000L, t.first())
+        assertEquals(9_000_000L, t.last())
+        assertEquals(8, VideoTools.frameTimesUs(60_000, 99).size)
     }
 }
