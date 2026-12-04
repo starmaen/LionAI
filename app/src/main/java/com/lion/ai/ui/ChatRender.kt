@@ -65,23 +65,26 @@ import com.lion.ai.tools.FileTools
 import com.lion.ai.tools.ShellResult
 
 
-/** أجزاء الرد بالترتيب: نص، كتلة كود، بطاقة ملف، صورة، فيديو. */
+/** أجزاء الرد بالترتيب: نص، كتلة كود، بطاقة ملف، صورة، فيديو، صوت. */
 internal sealed interface Seg {
     data class Text(val text: String) : Seg
     data class Code(val lang: String, val code: String) : Seg
     data class FileRef(val path: String) : Seg
     data class Image(val url: String) : Seg
     data class Video(val url: String) : Seg
+    /** صوت (أغنية/تسجيل/بودكاست): مشغّل صوت حقيقي داخل الدردشة. */
+    data class Audio(val url: String) : Seg
     /** وسيط يُفتح في شاشة التلفزيون الموحّدة (يوتيوب/صوت/بث/ملف). */
     data class Tv(val url: String) : Seg
 }
 
 /**
- * المجموعات: 1-2 كتلة كود، 3 علامة [[FILE:..]]، 4 رابط صورة/فيديو بصيغة ![](..)
- * (http/https وdata:image وdata:video وfile://)، 5 علامة [[VIDEO:..]]، 6 علامة [[MEDIA:..]] لشاشة التلفزيون.
+ * المجموعات: 1-2 كتلة كود، 3 علامة [[FILE:..]]، 4 رابط صورة/فيديو/صوت بصيغة ![](..)
+ * (http/https وdata:image وdata:video وdata:audio وfile://)، 5 علامة [[VIDEO:..]]،
+ * 6 علامة [[AUDIO:..]]، 7 علامة [[MEDIA:..]] لشاشة التلفزيون.
  */
 private val SEG_PATTERN = Regex(
-    "```([\\w+#.-]*)[ \\t]*\\r?\\n([\\s\\S]*?)```|\\[\\[FILE:([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]|!\\[(?:.*?)\\]\\(((?:https?://|data:image/|data:video/|file://)[^\\)]+)\\)|\\[\\[VIDEO:([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]|\\[\\[MEDIA:([^\\]]+)\\]\\]"
+    "```([\\w+#.-]*)[ \\t]*\\r?\\n([\\s\\S]*?)```|\\[\\[FILE:([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]|!\\[(?:.*?)\\]\\(((?:https?://|data:image/|data:video/|data:audio/|file://)[^\\)]+)\\)|\\[\\[VIDEO:([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]|\\[\\[AUDIO:([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]|\\[\\[MEDIA:([^\\]]+)\\]\\]"
 )
 
 internal fun parseSegments(rawText: String): List<Seg> {
@@ -96,16 +99,25 @@ internal fun parseSegments(rawText: String): List<Seg> {
         val filePath = m.groups[3]?.value
         val mediaUrl = m.groups[4]?.value
         val videoUrl = m.groups[5]?.value
-        val tvUrl = m.groups[6]?.value
+        val audioUrl = m.groups[6]?.value
+        val tvUrl = m.groups[7]?.value
         if (tvUrl != null) {
             if (tvUrl.isNotBlank()) out.add(Seg.Tv(tvUrl.trim()))
         } else if (filePath != null) {
             if (filePath.isNotBlank()) out.add(Seg.FileRef(filePath.trim()))
+        } else if (audioUrl != null) {
+            if (audioUrl.isNotBlank()) out.add(Seg.Audio(audioUrl.trim()))
         } else if (videoUrl != null) {
             if (videoUrl.isNotBlank()) out.add(Seg.Video(videoUrl.trim()))
         } else if (mediaUrl != null) {
             val clean = mediaUrl.trim()
-            out.add(if (isVideoUrl(clean)) Seg.Video(clean) else Seg.Image(clean))
+            out.add(
+                when {
+                    isAudioUrl(clean) -> Seg.Audio(clean)
+                    isVideoUrl(clean) -> Seg.Video(clean)
+                    else -> Seg.Image(clean)
+                }
+            )
         } else {
             out.add(Seg.Code(m.groupValues[1].ifBlank { "code" }, m.groupValues[2].trimEnd()))
         }
@@ -483,6 +495,7 @@ internal fun MessageContent(
                 is Seg.FileRef -> FileOrMediaCard(seg.path, context)
                 is Seg.Image -> ImageCard(seg.url)
                 is Seg.Video -> VideoCard(seg.url)
+                is Seg.Audio -> AudioCard(seg.url)
                 is Seg.Tv -> TvMediaCard(seg.url)
             }
         }

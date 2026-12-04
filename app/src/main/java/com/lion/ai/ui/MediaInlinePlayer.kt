@@ -43,6 +43,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.lion.ai.R
@@ -102,16 +104,43 @@ internal fun InlineMediaPlayer(
     }
 
     val isThis = state.url == plan.url
+    // نسبة الفيديو الحقيقية: بدل حشر كل مقطع في 16:9 (تُقصّ الصورة الرأسية وتبدو مشوّهة/غير واضحة)،
+    // يقيس المشغّل أبعاد الفيديو الفعلية وتتكيف البطاقة عليها مع تحجيم fit بلا تشويه.
+    var videoAspect by remember(plan.url) { mutableStateOf(0f) }
+    DisposableEffect(isThis) {
+        val exo = if (isThis) MediaPlayback.player() else null
+        val listener = object : Player.Listener {
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                val w = videoSize.width * videoSize.pixelWidthHeightRatio
+                val h = videoSize.height.toFloat()
+                if (w > 0f && h > 0f) {
+                    val swapped = videoSize.unappliedRotationDegrees % 180 != 0
+                    videoAspect = (if (swapped) h / w else w / h).coerceIn(0.5f, 2.4f)
+                }
+            }
+        }
+        if (exo != null) {
+            exo.addListener(listener)
+            runCatching { listener.onVideoSizeChanged(exo.videoSize) }
+        }
+        onDispose { runCatching { exo?.removeListener(listener) } }
+    }
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = Color(0xFF101010),
         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
     ) {
         Column {
+            val stageRatio = when {
+                plan.engine != MediaEngine.Kind.EXO -> 16f / 9f
+                isAudio -> 16f / 9f
+                videoAspect > 0f -> videoAspect
+                else -> 16f / 9f
+            }
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
+                    .aspectRatio(stageRatio)
                     .background(Color.Black)
             ) {
                 when (plan.engine) {
@@ -315,8 +344,9 @@ private fun CoverWithPlay(url: String, title: String, onPlay: () -> Unit) {
             .clickable(onClick = onPlay)
     ) {
         if (thumb != null) {
+            // Fit لا Crop: الغلاف يظهر كاملاً بلا قصّ أو تمطيط (كان Crop يشوّه إطارات الملفات الرأسية).
             AsyncImage(
-                model = thumb, contentDescription = title, contentScale = ContentScale.Crop,
+                model = thumb, contentDescription = title, contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize()
             )
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x22000000), Color(0xBB000000)))))

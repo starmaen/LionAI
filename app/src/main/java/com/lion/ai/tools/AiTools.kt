@@ -574,7 +574,13 @@ object AiTools {
         if (github.containsMatchIn(t) && githubReady(prefs)) groups.add(ToolGroup.GITHUB)
         val web = Regex(
             "(https?://|www\\.|\\burl\\b|\\bapi\\b|fetch|web|website|" +
-                "رابط|روابط|موقع|صفحة|صفحه|ويب|انترنت|إنترنت|جلب|اجلب|أجلب|حمّل|حمل|نزّل|تنزيل|استخرج|مقتطف|بحث ويب)"
+                "رابط|روابط|موقع|صفحة|صفحه|ويب|انترنت|إنترنت|جلب|اجلب|أجلب|حمّل|حمل|نزّل|تنزيل|استخرج|مقتطف|بحث ويب|" +
+                // صور ومولّدات وصور الأخبار: image_generate وweb_images في مجموعة WEB —
+                // بلاها يعجز المزود عن «صورة مع خبر» رغم اكتمال الأدوات (شكوى المستخدم).
+                // الصيغ بعد تطبيع TextNorm (ة→ه، أ→ا، بلا تشكيل).
+                "صوره|صور|صوري|image|photo|picture|logo|poster|thumbnail|wallpaper|drawing|" +
+                "توليد|generate|ارسم|تصميم|design|" +
+                "خبر|اخبار|news|article|مقال|مقالات|صحيفه|مجله|تقرير)"
         )
         if (web.containsMatchIn(t)) groups.add(ToolGroup.WEB)
         val files = Regex(
@@ -656,6 +662,10 @@ object AiTools {
                 "youtube|youtu\\.be|yt\\b|spotify|anghami|أنغامي|يوتيوب|يوتُوب|" +
                 "أغنية|اغنية|أغاني|اغاني|موشح|نشيد|أنشودة|انشوده|موسيقى|موسيقي|راب|طرب|" +
                 "فيلم|أفلام|افلام|مسلسل|حلقة|مقطع|فيديو|مشهد|بث مباشر|تريلر|" +
+                // صور وعرضها: مجموعة MEDIA تحمل media_present/media_library والمشغّل —
+                // طلب «صورة» كان لا يفتح أي مجموعة أدوات فيفقد المزود القدرة على العرض.
+                // الصيغ بعد تطبيع TextNorm (ة→ه، أ→ا، بلا تشكيل).
+                "صوره|صور|صوري|image|photo|picture|png|jpg|jpeg|webp|avatar|thumbnail|ملصق|sticker|وسائط|media|" +
                 "شغّل|شغل لي|أطلق|اطلق|مشغّل|مشغل الوسائط|استمع|اسمع)"
         )
         if (media.containsMatchIn(t)) groups.add(ToolGroup.MEDIA)

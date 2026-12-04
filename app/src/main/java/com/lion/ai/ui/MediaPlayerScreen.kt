@@ -315,19 +315,18 @@ private fun saveToDevice(context: android.content.Context, url: String) {
             android.widget.Toast.LENGTH_LONG
         ).show()
     } else {
-        // رابط شبكي: نزّله في الخلفية ثم احفظه.
-        val name = url.substringAfterLast('/').substringBefore('?').ifBlank { "media" }
+        // رابط شبكي: الجلب عبر [MediaDownloader] (مُحيل متصفح + كوكيز + تحويلات + سقف فيديو)
+        // ثم الحفظ في التنزيلات — كان openStream() الخام يُرَدّ بـ403 من أغلب خوادم الفيديو.
         android.widget.Toast.makeText(context, "يُنزَّل ثم يُحفظ…", android.widget.Toast.LENGTH_SHORT).show()
         Thread {
-            val target = java.io.File(context.cacheDir, "dl-$name")
-            val ok = runCatching {
-                java.net.URL(url).openStream().use { input ->
-                    target.outputStream().use { output -> input.copyTo(output) }
-                }
-                target.length() > 0
-            }.getOrDefault(false)
-            val saved = if (ok) com.lion.ai.data.FileDelivery.saveFile(context, target) else null
-            if (saved != null) target.delete()
+            val target = com.lion.ai.data.MediaDownloader.toWorkspace(context, url)
+            val saved = target?.let { com.lion.ai.data.FileDelivery.saveFile(context, it) }
+            // النسخة في media/ تبقى ضمن المكتبة (المزودون يرجعون إليها بأدوات الوسائط).
+            android.widget.Toast.makeText(
+                context,
+                saved?.let { "حُفظ في $it" } ?: "تعذّر تنزيل الملف",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
         }.start()
     }
 }
@@ -562,6 +561,9 @@ internal fun DirectStage(
                         PlayerView(ctx).apply {
                             player = MediaPlayback.player()
                             useController = true
+                            // fit صريح: الفيديو يُحجَّم بنسبته الحقيقية داخل المساحة بلا تمطيط أو قصّ
+                            // (كانت الشاشة تبدو «مشوّهة» مع مقاطع لا تناسب 16:9).
+                            resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
                             setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                             setBackgroundColor(android.graphics.Color.BLACK)
                         }

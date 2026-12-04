@@ -19,13 +19,21 @@ import java.net.URL
 import java.net.URLDecoder
 
 /**
- * تنزيل الوسائط (صور/فيديو) القادمة من المزودين:
+ * تنزيل الوسائط (صور/صوت/فيديو) القادمة من المزودين:
  *  - [toWorkspace]: يجلب أي مصدر (http/https أو data: أو file://) إلى مساحة العمل (media/) ليُحفظ أو يُشارك.
  *  - [fromWeb]: يُستدعى من DownloadListener في WebView لحفظ ما تنتجه صفحات المزودين داخل Download/LionAI.
  * [toWorkspace] عملية شبكة/قرص متزامنة: تُستدعى من Dispatchers.IO فقط.
+ *
+ * إصلاح «تنزيل الفيديو لا ينزل ولا يُحمَّل»: كثير من خوادم الوسائط ترفض طلبات «LionAI/1.0» (403)
+ * أو تحوّل عبر بروتوكول آخر لا يتبعه HttpURLConnection تلقائياً، وكان أي ملف يتجاوز 80MB يُحذف
+ * بعد تنزيله كله. الآن: مُحيل متصفح حقيقي + كوكيز الجلسة + تتبّع تحويلات يدوي حتى 5 قفزات
+ * + سقف 512MB يكفي للفيديو العادي.
  */
 object MediaDownloader {
-    private const val MAX_BYTES = 80L * 1024 * 1024
+    private const val MAX_BYTES = 512L * 1024 * 1024
+    private const val MAX_REDIRECTS = 5
+    private const val USER_AGENT =
+        "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
 
     private fun toast(context: Context, text: String) {
         Handler(Looper.getMainLooper()).post { Toast.makeText(context, text, Toast.LENGTH_LONG).show() }
@@ -107,25 +115,43 @@ object MediaDownloader {
     }
 
     private fun download(dir: File, source: String): File? {
-        val conn = URL(source).openConnection() as HttpURLConnection
-        conn.connectTimeout = 15_000
-        conn.readTimeout = 45_000
-        conn.instanceFollowRedirects = true
-        conn.setRequestProperty("User-Agent", "LionAI")
-        try {
-            if (conn.responseCode !in 200..299) return null
-            if (conn.contentLengthLong > MAX_BYTES) return null
-            val ext = MediaStash.extensionFor(conn.contentType.orEmpty()).takeIf { it != "bin" }
-                ?: extFromUrl(source) ?: "bin"
-            val out = File(dir, "media-${System.currentTimeMillis()}.$ext")
-            val ok = conn.inputStream.use { input -> out.outputStream().use { o -> copyLimited(input, o) } }
-            if (!ok) {
-                out.delete()
-                return null
+        // تتبّع التحويلات يدوياً: HttpURLConnection لا يعبر من http إلى https (وسائط كثيرة تحوّل هكذا).
+        var current = source
+        var redirects = 0
+        while (true) {
+            val conn = (URL(current).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 20_000
+                readTimeout = 60_000
+                instanceFollowRedirects = false
+                setRequestProperty("User-Agent", USER_AGENT)
+                setRequestProperty("Accept", "*/*")
+                setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+                CookieManager.getInstance().getCookie(current)?.let { setRequestProperty("Cookie", it) }
             }
-            return out
-        } finally {
-            conn.disconnect()
+            try {
+                val code = conn.responseCode
+                if (code in 301..308) {
+                    val location = conn.getHeaderField("Location") ?: return null
+                    conn.disconnect()
+                    redirects++
+                    if (redirects > MAX_REDIRECTS) return null
+                    current = URL(URL(current), location).toString()
+                    continue
+                }
+                if (code !in 200..299) return null
+                if (conn.contentLengthLong > MAX_BYTES) return null
+                val ext = MediaStash.extensionFor(conn.contentType.orEmpty()).takeIf { it != "bin" }
+                    ?: extFromUrl(current) ?: "bin"
+                val out = File(dir, "media-${System.currentTimeMillis()}.$ext")
+                val ok = conn.inputStream.use { input -> out.outputStream().use { o -> copyLimited(input, o) } }
+                if (!ok) {
+                    out.delete()
+                    return null
+                }
+                return out
+            } finally {
+                conn.disconnect()
+            }
         }
     }
 
@@ -144,6 +170,6 @@ object MediaDownloader {
 
     private fun extFromUrl(url: String): String? {
         val ext = url.substringBefore('?').substringBefore('#').substringAfterLast('.', "").lowercase()
-        return ext.takeIf { it.length in 2..4 && it.all { c -> c.isLetterOrDigit() } }
+        return ext.takeIf { it.length in 2..5 && it.all { c -> c.isLetterOrDigit() } }
     }
 }

@@ -10,10 +10,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -48,14 +50,20 @@ import java.io.File
 
 /** بطاقات عرض الصور والفيديو والصوت في الدردشة: عرض، تكبير، تشغيل، تنزيل، ومشاركة. */
 
-internal val IMAGE_EXTS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp")
-internal val VIDEO_EXTS = setOf("mp4", "webm", "mov", "m4v", "3gp", "mkv")
-internal val AUDIO_EXTS = setOf("mp3", "m4a", "aac", "ogg", "oga", "opus", "wav", "flac", "weba")
+internal val IMAGE_EXTS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "avif")
+internal val VIDEO_EXTS = setOf("mp4", "webm", "mov", "m4v", "3gp", "mkv", "ts", "mts", "m3u8", "mpd", "avi", "wmv", "flv", "vob", "mpg", "mpeg")
+internal val AUDIO_EXTS = setOf("mp3", "m4a", "aac", "ogg", "oga", "opus", "wav", "flac", "weba", "amr", "aiff", "aif")
 
 internal fun isVideoUrl(url: String): Boolean {
     if (url.startsWith("data:video/")) return true
     val ext = url.substringBefore('?').substringBefore('#').substringAfterLast('.', "").lowercase()
     return ext in VIDEO_EXTS
+}
+
+internal fun isAudioUrl(url: String): Boolean {
+    if (url.startsWith("data:audio/")) return true
+    val ext = url.substringBefore('?').substringBefore('#').substringAfterLast('.', "").lowercase()
+    return ext in AUDIO_EXTS
 }
 
 private var sharedLoader: ImageLoader? = null
@@ -129,22 +137,40 @@ internal fun ImageCard(url: String) {
     val loader = remember { mediaImageLoader(context) }
     val model = remember(url) { mediaModel(url) }
     var full by remember { mutableStateOf(false) }
+    var failed by remember(url) { mutableStateOf(false) }
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = Color(0xFF1E1E1E),
         modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)
     ) {
         Column {
-            AsyncImage(
-                model = model,
-                contentDescription = "صورة من المحادثة",
-                imageLoader = loader,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable { full = true },
-                contentScale = ContentScale.FillWidth
-            )
+            if (failed) {
+                // فشل تحميل الصورة (رابط منتهي/محجوب): بطاقة واضحة بدل مربع أسود صامت،
+                // والتنزيل/المشاركة يبقيان متاحين لأن الملف قد يكون سليماً على الخادم.
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("🖼️", fontSize = 22.sp)
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        "تعذّر عرض الصورة — جرّب التنزيل أو افتح الرابط",
+                        color = Color(0xFF9A9A9A), fontSize = 12.sp
+                    )
+                }
+            } else {
+                AsyncImage(
+                    model = model,
+                    contentDescription = "صورة من المحادثة",
+                    imageLoader = loader,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { full = true },
+                    contentScale = ContentScale.FillWidth,
+                    onError = { failed = true }
+                )
+            }
             MediaActions(url)
         }
     }
@@ -186,6 +212,25 @@ internal fun VideoCard(url: String) {
     }
 }
 
+/**
+ * صوت داخل الدردشة: مشغّل صوت حقيقي بغرلاف وتحكم كامل (تشغيل/تقديم/سرعة/كتم) عبر
+ * [InlineMediaPlayer] والمشغّل المشترك — لا شاشة سوداء ولا فتح صفحة منفصلة.
+ * سابقاً لم يكن هناك أي عرض للصوتيات: الروابط الصوتية كانت تُصنيَّف صوراً فتظهر مكسورة.
+ */
+@Composable
+internal fun AudioCard(url: String) {
+    val title = url.substringAfterLast('/').substringBefore('?').ifBlank { "صوت" }
+    Column {
+        InlineMediaPlayer(
+            url = url,
+            title = title,
+            compact = true,
+            onFullScreen = { MediaScreenHost.play(url) }
+        )
+        MediaActions(url)
+    }
+}
+
 /** [[FILE:path]]: الصور والفيديو والصوت تُعرض/تُشغَّل مباشرة، وغيرها بطاقة ملف عادية. */
 @Composable
 internal fun FileOrMediaCard(path: String, context: Context) {
@@ -194,7 +239,7 @@ internal fun FileOrMediaCard(path: String, context: Context) {
     when {
         file != null && ext in IMAGE_EXTS -> ImageCard("file://" + file.absolutePath)
         file != null && ext in VIDEO_EXTS -> VideoCard("file://" + file.absolutePath)
-        file != null && ext in AUDIO_EXTS -> TvMediaCard("file://" + file.absolutePath)
+        file != null && ext in AUDIO_EXTS -> AudioCard("file://" + file.absolutePath)
         else -> FileCard(path, context)
     }
 }

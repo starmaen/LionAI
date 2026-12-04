@@ -9,20 +9,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -55,13 +56,21 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * مكتبة الوسائط: كل ما نزّله أو ولّده أو حوّله المستخدم في مكان واحد قابل للبحث والتصفية.
+ * مكتبة الوسائط كخيار داخل المحادثة — لا صفحة مستقلة تبدو تطبيقاً مرفقاً.
  *
- * وفي أعلاها حالة أدوات الوسائط (ffmpeg / yt-dlp) مع تثبيت بزر واحد، حتى لا تختلف قدرات
- * جهاز عن آخر: من هنا يعرف المستخدم ما ينقصه ويصلحه بضغطة بدل رسائل خطأ غامضة.
+ * تُفتح كورقة سفلية فوق شاشة الدردشة الحالية فتبقى المحادثة مكانها: كل ما نزّله أو ولّده أو
+ * حوّله المستخدم هنا قابل للبحث والتصفية، ولكل عنصر إجراءات: تشغيل في المشغّل المشترك،
+ * **إرفاق للمحادثة** (يُدرج [[MEDIA:المسار]] في رسالة المستخدم فيشغّله أي مزود بضغطة)،
+ * تنزيل، مشاركة، وحذف. وفي أعلاها حالة أدوات الوسائط (ffmpeg / yt-dlp) مع تثبيت بزر واحد.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun MediaLibraryScreen(onBack: () -> Unit, onPlay: (String, String) -> Unit) {
+internal fun MediaLibraryPickerSheet(
+    sheetState: SheetState,
+    onDismiss: () -> Unit,
+    onPlay: (String, String) -> Unit,
+    onAttach: (String) -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var entries by remember { mutableStateOf<List<MediaLibrary.Entry>>(emptyList()) }
@@ -81,21 +90,25 @@ internal fun MediaLibraryScreen(onBack: () -> Unit, onPlay: (String, String) -> 
         MediaLibrary.search(MediaLibrary.ofKind(entries, filter), query)
     }
 
-    Surface(color = Color(0xFF0D0D0D), modifier = Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color(0xFF0D0D0D)
+    ) {
+        Column(Modifier.fillMaxWidth().heightIn(min = 320.dp, max = 680.dp)) {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onBack) { Text("←", color = Color(0xFFEDEDED), fontSize = 18.sp) }
                 Column(Modifier.weight(1f)) {
                     Text("🎬 مكتبة الوسائط", color = Color(0xFFEDEDED), fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        "${entries.size} وسيطاً · ${shown.size} معروض",
+                        "${entries.size} وسيطاً · ${shown.size} معروض · اضغط «إرفاق» ليصلك الملف مع رسالتك",
                         color = Color(0xFF9A9A9A), fontSize = 10.sp
                     )
                 }
                 TextButton(onClick = { tick++ }) { Text("↻", color = Color(0xFFEDEDED), fontSize = 15.sp) }
+                TextButton(onClick = onDismiss) { Text("إغلاق", color = Color(0xFFB0B0B0), fontSize = 11.sp) }
             }
 
             // أدوات الوسائط
@@ -185,19 +198,20 @@ internal fun MediaLibraryScreen(onBack: () -> Unit, onPlay: (String, String) -> 
             HorizontalDivider(color = Color(0xFF262626))
 
             if (shown.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
                     Text(
                         "لا وسائط هنا.\nكل صورة أو صوت أو فيديو ينزّله أو يولّده أو يحوّله التطبيق يُسجَّل هنا تلقائياً.",
                         color = Color(0xFF8A8A8A), fontSize = 11.sp
                     )
                 }
             } else {
-                LazyColumn(Modifier.fillMaxSize()) {
+                LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
                     items(shown, key = { it.path }) { entry ->
                         MediaEntryRow(
                             entry = entry,
                             onPlay = { onPlay(localMediaUrl(context, entry.path), entry.name) },
                             onOrigin = { if (entry.originUrl.isNotBlank()) onPlay(entry.originUrl, entry.name) },
+                            onAttach = { onAttach(entry.path) },
                             onDownload = {
                                 scope.launch {
                                     val saved = withContext(Dispatchers.IO) {
@@ -238,6 +252,7 @@ private fun MediaEntryRow(
     entry: MediaLibrary.Entry,
     onPlay: () -> Unit,
     onOrigin: () -> Unit,
+    onAttach: () -> Unit,
     onDownload: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit
@@ -271,6 +286,7 @@ private fun MediaEntryRow(
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
             TextButton(onClick = onPlay) { Text("▶ تشغيل", color = Color(0xFFEDEDED), fontSize = 10.sp) }
+            TextButton(onClick = onAttach) { Text("📎 إرفاق للمحادثة", color = Color(0xFFFFD54F), fontSize = 10.sp) }
             TextButton(onClick = onDownload) { Text("⬇️ تنزيل", color = Color(0xFFB0B0B0), fontSize = 10.sp) }
             TextButton(onClick = onShare) { Text("🔗 مشاركة", color = Color(0xFFB0B0B0), fontSize = 10.sp) }
             if (entry.originUrl.isNotBlank()) {

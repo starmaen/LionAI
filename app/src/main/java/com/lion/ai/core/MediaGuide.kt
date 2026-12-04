@@ -7,7 +7,8 @@ package com.lion.ai.core
 object MediaGuide {
     const val TEXT =
         "\n\nعرض الوسائط للمستخدم: لعرض صورة اكتب ![وصف قصير](رابط مباشر https://...) في سطر مستقل؛ " +
-            "ولفيديو اكتب [[VIDEO:رابط mp4 أو webm مباشر]]؛ ولملف أو وسيط محفوظ في مساحة العمل اكتب [[FILE:المسار]]. " +
+            "ولفيديو اكتب [[VIDEO:رابط mp4 أو webm مباشر]]؛ ولصوت/أغنية اكتب [[AUDIO:رابط mp3]] أو ![](الرابط)؛ " +
+            "ولملف أو وسيط محفوظ في مساحة العمل اكتب [[FILE:المسار]]. " +
             "استعمل روابط حقيقية وصلتك فقط من الأدوات أو المقتطفات (علامة 🖼 أو أداة web_images)، ولا تخترع رابطاً " +
             "ولا تكتب رابطاً مجرداً بدل الصيغة. إن لم تجد صورة للخبر فقل ذلك بوضوح. " +
             "الصور التي يرفقها المستخدم تصلك مباشرة أو كنص محلَّل؛ لا تقل إنك لا ترى الصور قبل أن تجرب image_read (والفيديو video_read). " +
@@ -55,13 +56,13 @@ object MediaGuide {
     fun mentionsMedia(prompt: String): Boolean = MEDIA_WORDS.containsMatchIn(prompt)
 
     private val BARE = Regex(
-        "(?m)^[ \\t]*(https?://\\S+?\\.(?:png|jpe?g|gif|webp|mp4|webm|m4v|mov)(?:\\?\\S*)?)[ \\t]*$",
+        "(?m)^[ \\t]*(https?://\\S+?\\.(?:png|jpe?g|gif|webp|avif|heic|heif|mp4|webm|m4v|mov|mkv|m3u8|mpd|ts)(?:\\?\\S*)?)[ \\t]*$",
         RegexOption.IGNORE_CASE
     )
 
     /** روابط صوت مجردة (أغنية يعيد المزود رابطها بلا صيغة عرض): تتحول إلى علامة التلفزيون [[MEDIA:]]. */
     private val BARE_AUDIO = Regex(
-        "(?m)^[ \\t]*(https?://\\S+?\\.(?:mp3|m4a|aac|ogg|oga|opus|wav|flac|weba|m3u8)(?:\\?\\S*)?)[ \\t]*$",
+        "(?m)^[ \\t]*(https?://\\S+?\\.(?:mp3|m4a|aac|ogg|oga|opus|wav|flac|weba|amr|aiff?)(?:\\?\\S*)?)[ \\t]*$",
         RegexOption.IGNORE_CASE
     )
 
