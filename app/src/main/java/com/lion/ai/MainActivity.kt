@@ -169,6 +169,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         McpServerControl.autoStart(this) { termuxPermission.launch(McpServerControl.PERMISSION) }
+        // المشغّل المشترك يحتاج سياق التطبيق ليعمل بعد إغلاق الشاشات (إشعار التشغيل).
+        com.lion.ai.media.MediaPlaybackService.install(this)
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
