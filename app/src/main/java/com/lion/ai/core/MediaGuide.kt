@@ -10,13 +10,17 @@ object MediaGuide {
             "ولفيديو اكتب [[VIDEO:رابط mp4 أو webm مباشر]]؛ ولملف أو وسيط محفوظ في مساحة العمل اكتب [[FILE:المسار]]. " +
             "استعمل روابط حقيقية وصلتك فقط من الأدوات أو المقتطفات (علامة 🖼 أو أداة web_images)، ولا تخترع رابطاً " +
             "ولا تكتب رابطاً مجرداً بدل الصيغة. إن لم تجد صورة للخبر فقل ذلك بوضوح. " +
-            "الصور التي يرفقها المستخدم تصلك مباشرة أو كنص محلَّل؛ لا تقل إنك لا ترى الصور قبل أن تجرب image_read (والفيديو video_read)."
+            "الصور التي يرفقها المستخدم تصلك مباشرة أو كنص محلَّل؛ لا تقل إنك لا ترى الصور قبل أن تجرب image_read (والفيديو video_read). " +
+            com.lion.ai.media.MediaLinks.PROMPT_RULE
 
     /** قاعدة الوكيل: الصور والفيديو بلا خطة ولا فحص مساحة عمل ولا file_read. */
     const val AGENT_RULE =
         "\n- الوسائط: لطلب قراءة أو وصف أو تحليل صورة/فيديو استدعِ image_read (أو video_read) مباشرة بالمسار ثم أجب في الرد نفسه؛ " +
             "لا تضع خطة ولا تفحص مساحة العمل ولا تستعمل file_read على الصور والفيديو. للتعديل: image_edit وvideo_trim، وللتوليد image_generate، " +
-            "ولجلب صورة خبر: web_images."
+            "ولجلب صورة خبر: web_images. " +
+            "لأغنية/فيلم/مقطع: media_search ثم media_present (أو اكتب [[MEDIA:الرابط]]) لفتح شاشة التلفزيون؛ " +
+            "ولتنزيل أغنية من يوتيوب: media_fetch what=audio، ولتحويل/ضغط/قص فيديو: media_convert، ولاستخراج الصوت منه: media_extract_audio، " +
+            "ولأي عملية أخرى: media_do. لا تعتذر عن تشغيل وسيط."
 
     private val IMAGE_EXT = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "heic", "heif")
     private val VIDEO_EXT = setOf("mp4", "m4v", "mov", "webm", "mkv", "3gp")
@@ -41,7 +45,11 @@ object MediaGuide {
     /** هل يطلب المستخدم عملاً (تعديل/تنفيذ) لا مجرد قراءة أو وصف أو شرح للوسائط المرفقة؟ */
     fun wantsAction(prompt: String): Boolean = ACTION.containsMatchIn(prompt)
 
-    private val MEDIA_WORDS = Regex("(صور|صوره|فيديو|مقطع|لقطه|image|photo|picture|video|screenshot)", RegexOption.IGNORE_CASE)
+    private val MEDIA_WORDS = Regex(
+        "(صور|صوره|فيديو|مقطع|لقطه|اغنيه|أغنية|اغنية|انشوده|موسيقى|صوت|فيلم|مسلسل|حلقه|مسرحيه|" +
+            "image|photo|picture|video|screenshot|song|music|audio|film|movie|clip|youtube|mp3|mp4)",
+        RegexOption.IGNORE_CASE
+    )
 
     /** هل يتعلق الطلب بوسائط؟ (لإلحاق الدليل بطلبات صفحات الويب فقط عند الحاجة). */
     fun mentionsMedia(prompt: String): Boolean = MEDIA_WORDS.containsMatchIn(prompt)

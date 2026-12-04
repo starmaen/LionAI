@@ -72,14 +72,16 @@ internal sealed interface Seg {
     data class FileRef(val path: String) : Seg
     data class Image(val url: String) : Seg
     data class Video(val url: String) : Seg
+    /** وسيط يُفتح في شاشة التلفزيون الموحّدة (يوتيوب/صوت/بث/ملف). */
+    data class Tv(val url: String) : Seg
 }
 
 /**
  * المجموعات: 1-2 كتلة كود، 3 علامة [[FILE:..]]، 4 رابط صورة/فيديو بصيغة ![](..)
- * (http/https وdata:image وdata:video وfile://)، 5 علامة [[VIDEO:..]].
+ * (http/https وdata:image وdata:video وfile://)، 5 علامة [[VIDEO:..]]، 6 علامة [[MEDIA:..]] لشاشة التلفزيون.
  */
 private val SEG_PATTERN = Regex(
-    "```([\\w+#.-]*)[ \\t]*\\r?\\n([\\s\\S]*?)```|\\[\\[FILE:([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]|!\\[(?:.*?)\\]\\(((?:https?://|data:image/|data:video/|file://)[^\\)]+)\\)|\\[\\[VIDEO:([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]"
+    "```([\\w+#.-]*)[ \\t]*\\r?\\n([\\s\\S]*?)```|\\[\\[FILE:([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]|!\\[(?:.*?)\\]\\(((?:https?://|data:image/|data:video/|file://)[^\\)]+)\\)|\\[\\[VIDEO:([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]|\\[\\[MEDIA:([^\\]]+)\\]\\]"
 )
 
 internal fun parseSegments(rawText: String): List<Seg> {
@@ -94,7 +96,10 @@ internal fun parseSegments(rawText: String): List<Seg> {
         val filePath = m.groups[3]?.value
         val mediaUrl = m.groups[4]?.value
         val videoUrl = m.groups[5]?.value
-        if (filePath != null) {
+        val tvUrl = m.groups[6]?.value
+        if (tvUrl != null) {
+            if (tvUrl.isNotBlank()) out.add(Seg.Tv(tvUrl.trim()))
+        } else if (filePath != null) {
             if (filePath.isNotBlank()) out.add(Seg.FileRef(filePath.trim()))
         } else if (videoUrl != null) {
             if (videoUrl.isNotBlank()) out.add(Seg.Video(videoUrl.trim()))
@@ -478,6 +483,7 @@ internal fun MessageContent(
                 is Seg.FileRef -> FileOrMediaCard(seg.path, context)
                 is Seg.Image -> ImageCard(seg.url)
                 is Seg.Video -> VideoCard(seg.url)
+                is Seg.Tv -> TvMediaCard(seg.url)
             }
         }
         if (askAt >= 0 && (segs.isEmpty() || segs.last() !is Seg.Text)) {

@@ -1,0 +1,850 @@
+package com.lion.ai.ui
+
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.net.Uri
+import android.os.Build
+import android.view.WindowManager
+import android.webkit.WebChromeClient
+import android.webkit.WebChromeClient.CustomViewCallback
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import coil.compose.AsyncImage
+import com.lion.ai.media.MediaLinks
+import com.lion.ai.media.MediaLibrary
+import com.lion.ai.media.MediaProbe
+import com.lion.ai.media.MediaStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * شاشة التلفزيون: مشغّل واحد موحّد لكل أنواع الوسائط.
+ *
+ * المسارح:
+ *  - **يوتيوب**: WebView بتضمين `youtube-nocookie` (بلا كوكيز تتبّع)، مع تكبير حقيقي للتضمين
+ *    (onShowCustomView) ودعم ملء الشاشة، وقوائم تشغيل وبث مباشر.
+ *  - **ملف مباشر (فيديو)**: ExoPlayer داخل PlayerView مع تحكم كامل (تقديم، ±10، سرعة، كتم، تكرار)
+ *    واستئناف من الموضع المحفوظ سابقاً.
+ *  - **صوت**: نفس ExoPlayer مع غلاف وعنوان، ويستمر أثناء التنقل داخل الشاشة.
+ *  - **صورة**: عرض بملء الشاشة مع تكبير/تحريك بإيماءتين وأزرار +/- وحفظ ومشاركة.
+ *  - **متصفح داخلي**: بحث يوتيوب وصفحات المصادر الحيّة، وأي رابط فيديو يُلتقط ليُشغَّل هنا.
+ *
+ * التحكم العام: تصغير/تكبير (صغيرة/عريضة/ملء الشاشة)، رجوع متدرّج، إبقاء الشاشة مضاءة، وتحويل
+ * الشاشة تلقائياً للأفقي في الفيديو (ويُعاد كما كان عند الإغلاق).
+ */
+@Composable
+fun MediaPlayerScreen(
+    request: MediaRequest,
+    onClose: () -> Unit,
+    onOpenLibrary: (() -> Unit)? = null,
+    onRecord: (String, String, String) -> Unit = { _, _, _ -> }
+) {
+    val context = LocalContext.current
+    val activity = context as? Activity
+    var window by remember(request) { mutableStateOf(MediaWindowSize.FULL) }
+    var mode by remember(request) { mutableStateOf(request.mode) }
+    var url by remember(request) { mutableStateOf(request.url) }
+    var title by remember(request) { mutableStateOf(request.title) }
+    var loading by remember { mutableStateOf(true) }
+    var probeText by remember { mutableStateOf("") }
+    var showLibrary by remember { mutableStateOf(false) }
+    var startSec by remember(request) { mutableStateOf(request.startSec) }
+    val scope = rememberCoroutineScope()
+    val settings = remember { MediaStore.playerSettings(context) }
+    val lastPlayed = remember { MediaStore.lastPlayed(context) }
+    val resumeMs = remember(request) {
+        if (settings.resume && lastPlayed.url == request.url) lastPlayed.positionMs else 0L
+    }
+
+    DisposableEffect(mode) {
+        val previous = activity?.requestedOrientation
+        runCatching {
+            activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (mode != MediaScreenMode.IMAGE) {
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            }
+        }
+        onDispose {
+            runCatching {
+                activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                if (previous != null && previous != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
+                    activity?.requestedOrientation = previous
+                }
+            }
+        }
+    }
+
+    BackHandler {
+        when {
+            showLibrary -> showLibrary = false
+            window != MediaWindowSize.SMALL -> window = MediaWindowSize.SMALL
+            else -> onClose()
+        }
+    }
+
+    fun open(next: String, nextTitle: String = "", start: Int = 0) {
+        val resolved = MediaScreenRoutes.request(next, nextTitle, start) ?: return
+        url = resolved.url
+        mode = resolved.mode
+        title = resolved.title
+        startSec = resolved.startSec
+        loading = true
+        probeText = ""
+        showLibrary = false
+        if (resolved.mode == MediaScreenMode.DIRECT || resolved.mode == MediaScreenMode.AUDIO) {
+            scope.launch {
+                val probe = withContext(Dispatchers.IO) { MediaProbe.check(resolved.url) }
+                probeText = probe.summary()
+            }
+        }
+        onRecord(objectUrlForRecord(resolved.url), resolved.url, resolved.title)
+    }
+
+    Surface(color = Color(0xFF070707), modifier = Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            // ==== شريط العنوان والتحكم بالحجم ====
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = onClose) { Text("✕", color = Color(0xFFEDEDED), fontSize = 16.sp) }
+                Column(Modifier.weight(1f).clickable { window = window.next() }) {
+                    Text(
+                        title.ifBlank { url.substringAfterLast('/').ifBlank { "شاشة التلفزيون" } },
+                        color = Color(0xFFEDEDED), fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        "${modeLabel(mode)} · ${window.label} · اضغط للتبديل",
+                        color = Color(0xFF8A8A8A), fontSize = 9.sp, maxLines = 1
+                    )
+                }
+                TextButton(onClick = { window = window.next() }) {
+                    Text(window.icon, color = Color(0xFFEDEDED), fontSize = 16.sp)
+                }
+                if (onOpenLibrary != null) {
+                    TextButton(onClick = { showLibrary = !showLibrary }) {
+                        Text("📂", color = Color(0xFFEDEDED), fontSize = 15.sp)
+                    }
+                }
+                TextButton(onClick = {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                    runCatching { context.startActivity(intent) }
+                }) { Text("↗", color = Color(0xFF8A8A8A), fontSize = 14.sp) }
+            }
+
+            // ==== المسرح ====
+            val stageModifier = when (window) {
+                MediaWindowSize.FULL -> Modifier.fillMaxSize()
+                MediaWindowSize.WIDE -> Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                MediaWindowSize.SMALL -> Modifier.fillMaxWidth().aspectRatio(16f / 9f).fillMaxHeight(0.45f)
+            }
+            Box(Modifier.fillMaxWidth().then(if (window == MediaWindowSize.FULL) Modifier.fillMaxSize() else Modifier)) {
+                if (showLibrary) {
+                    MediaLibrarySheet(
+                        onPick = { entry -> open(entry.path, entry.name) },
+                        onClose = { showLibrary = false }
+                    )
+                } else {
+                    Box(stageModifier.background(Color.Black)) {
+                        when (mode) {
+                            MediaScreenMode.YOUTUBE -> YouTubeStage(
+                                url = url,
+                                startSec = startSec,
+                                autoPlay = request.autoPlay,
+                                onOpenLink = { link -> open(link) },
+                                onReady = { loading = false }
+                            )
+                            MediaScreenMode.DIRECT -> DirectStage(
+                                url = url,
+                                resumeMs = resumeMs,
+                                muted = settings.muted,
+                                speed = settings.speed,
+                                audioOnly = false,
+                                probeText = probeText,
+                                onPosition = { ms -> MediaStore.rememberPosition(context, url, ms) },
+                                onError = { message -> probeText = message },
+                                onSave = { saveToDevice(context, url) }
+                            )
+                            MediaScreenMode.AUDIO -> DirectStage(
+                                url = url,
+                                resumeMs = resumeMs,
+                                muted = settings.muted,
+                                speed = settings.speed,
+                                audioOnly = true,
+                                probeText = probeText,
+                                onPosition = { ms -> MediaStore.rememberPosition(context, url, ms) },
+                                onError = { message -> probeText = message },
+                                onSave = { saveToDevice(context, url) }
+                            )
+                            MediaScreenMode.IMAGE -> ImageStage(url = url, title = title)
+                            MediaScreenMode.BROWSER -> BrowserStage(
+                                startUrl = url,
+                                onOpenLink = { link -> open(link) },
+                                onReady = { loading = false }
+                            )
+                        }
+                        if (loading && mode != MediaScreenMode.BROWSER) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(color = Color(0xFFEDEDED))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ==== بحث/رابط سريع داخل الشاشة (يعمل مع أي مزود) ====
+            var searchText by remember { mutableStateOf("") }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = searchText,
+                    onValueChange = { searchText = it },
+                    singleLine = true,
+                    placeholder = { Text("اسم أغنية/فيلم أو رابط…", color = Color(0xFF6A6A6A), fontSize = 11.sp) },
+                    modifier = Modifier.weight(1f).height(48.dp),
+                    textStyle = TextStyle(color = Color(0xFFEDEDED), fontSize = 11.sp)
+                )
+                Spacer(Modifier.width(6.dp))
+                TextButton(onClick = {
+                    val text = searchText.trim()
+                    if (text.isEmpty()) return@TextButton
+                    if (MediaLinks.classify(text) != null) open(text)
+                    else open(MediaLinks.youTubeSearchUrl(text), text)
+                }) { Text("▶", color = Color(0xFFEDEDED), fontSize = 15.sp) }
+            }
+        }
+    }
+}
+
+private fun modeLabel(mode: MediaScreenMode): String = when (mode) {
+    MediaScreenMode.YOUTUBE -> "يوتيوب"
+    MediaScreenMode.DIRECT -> "فيديو"
+    MediaScreenMode.AUDIO -> "صوت"
+    MediaScreenMode.IMAGE -> "صورة"
+    MediaScreenMode.BROWSER -> "متصفح"
+}
+
+private fun objectUrlForRecord(url: String): String = if (url.contains("://")) url else ""
+
+/** حفظ وسيط في تنزيلات الجهاز (من الشاشة مباشرة). */
+private fun saveToDevice(context: android.content.Context, url: String) {
+    val file = if (url.startsWith("file://")) java.io.File(Uri.parse(url).path ?: "") else null
+    if (file != null && file.isFile) {
+        val saved = com.lion.ai.data.FileDelivery.saveFile(context, file)
+        android.widget.Toast.makeText(
+            context,
+            saved?.let { "حُفظ في $it" } ?: "تعذّر الحفظ",
+            android.widget.Toast.LENGTH_LONG
+        ).show()
+    } else {
+        // رابط شبكي: نزّله في الخلفية ثم احفظه.
+        val name = url.substringAfterLast('/').substringBefore('?').ifBlank { "media" }
+        android.widget.Toast.makeText(context, "يُنزَّل ثم يُحفظ…", android.widget.Toast.LENGTH_SHORT).show()
+        Thread {
+            val target = java.io.File(context.cacheDir, "dl-$name")
+            val ok = runCatching {
+                java.net.URL(url).openStream().use { input ->
+                    target.outputStream().use { output -> input.copyTo(output) }
+                }
+                target.length() > 0
+            }.getOrDefault(false)
+            val saved = if (ok) com.lion.ai.data.FileDelivery.saveFile(context, target) else null
+            if (saved != null) target.delete()
+        }.start()
+    }
+}
+
+// ===== مسرح يوتيوب =====
+
+@Composable
+private fun YouTubeStage(
+    url: String,
+    startSec: Int,
+    autoPlay: Boolean,
+    onOpenLink: (String) -> Unit,
+    onReady: () -> Unit
+) {
+    val context = LocalContext.current
+    val activity = context as? Activity
+    var holder by remember { mutableStateOf<FrameLayout?>(null) }
+    var fullscreenView by remember { mutableStateOf<android.view.View?>(null) }
+    var currentUrl by remember { mutableStateOf("") }
+    val embed = remember(url, startSec) {
+        val id = MediaLinks.youtubeId(url)
+        val list = MediaLinks.playlistId(url)
+        when {
+            id.isNotBlank() && list.isNotBlank() ->
+                MediaLinks.embedUrl(id, startSec, autoPlay) + "&list=$list"
+            id.isNotBlank() -> MediaLinks.embedUrl(id, startSec, autoPlay)
+            list.isNotBlank() -> MediaLinks.playlistEmbedUrl(list, autoPlay)
+            else -> url
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            // لا صوت يبقى يعمل ولا عرض مكبَّر يبقى عالقاً بعد إغلاق الشاشة.
+            fullscreenView?.let { view ->
+                runCatching { (activity?.window?.decorView as? FrameLayout)?.removeView(view) }
+            }
+            runCatching { activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN) }
+        }
+    }
+
+    LaunchedEffect(embed) { onReady() }
+
+    Box(Modifier.fillMaxSize()) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                FrameLayout(ctx).apply {
+                    holder = this
+                    val web = WebView(ctx).apply {
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.mediaPlaybackRequiresUserGesture = false
+                        settings.loadsImagesAutomatically = true
+                        setBackgroundColor(android.graphics.Color.BLACK)
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onShowCustomView(view: android.view.View?, callback: CustomViewCallback?) {
+                                if (view == null) return
+                                val decor = activity?.window?.decorView as? FrameLayout ?: return
+                                fullscreenView = view
+                                view.layoutParams = FrameLayout.LayoutParams(
+                                    FrameLayout.LayoutParams.MATCH_PARENT,
+                                    FrameLayout.LayoutParams.MATCH_PARENT
+                                )
+                                decor.addView(view)
+                                runCatching {
+                                    activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                                }
+                                callback?.onCustomViewHidden()
+                            }
+
+                            override fun onHideCustomView() {
+                                fullscreenView?.let { view ->
+                                    runCatching { (activity?.window?.decorView as? FrameLayout)?.removeView(view) }
+                                }
+                                fullscreenView = null
+                                runCatching {
+                                    activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                                }
+                            }
+                        }
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                val target = request?.url?.toString().orEmpty()
+                                if (target.isBlank()) return false
+                                if (target.startsWith("intent:") || target.startsWith("vnd.youtube") || target.startsWith("market:")) {
+                                    return true
+                                }
+                                // التنقل إلى فيديو آخر داخل الشاشة يبقى هنا (بلا فتح متصفح خارجي).
+                                if (MediaLinks.youtubeId(target).isNotBlank() || MediaLinks.playlistId(target).isNotBlank()) {
+                                    view?.loadUrl(embed(target))
+                                    return true
+                                }
+                                if (!MediaLinks.isYouTubeHost(target)) {
+                                    onOpenLink(target)
+                                    return true
+                                }
+                                return false
+                            }
+
+                            private fun embed(target: String): String {
+                                val id = MediaLinks.youtubeId(target)
+                                return when {
+                                    id.isNotBlank() -> MediaLinks.embedUrl(id, MediaLinks.startSeconds(target), true)
+                                    MediaLinks.playlistId(target).isNotBlank() -> MediaLinks.playlistEmbedUrl(MediaLinks.playlistId(target), true)
+                                    else -> target
+                                }
+                            }
+
+                            @Deprecated("Deprecated in Java")
+                            override fun shouldOverrideUrlLoading(view: WebView?, target: String?): Boolean {
+                                val link = target.orEmpty()
+                                if (MediaLinks.youtubeId(link).isNotBlank()) {
+                                    view?.loadUrl(MediaLinks.embedUrl(MediaLinks.youtubeId(link), MediaLinks.startSeconds(link), true))
+                                    return true
+                                }
+                                return false
+                            }
+
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                super.onPageFinished(view, url)
+                                currentUrl = url.orEmpty()
+                                // إخفاء الهيكل العلوي لتجربة أقرب لشاشة تلفزيون.
+                                view?.evaluateJavascript(
+                                    "(function(){try{var s=document.createElement('style');" +
+                                        "s.innerHTML='.ytp-chrome-top,.ytp-watermark,.ytp-share-button{opacity:0 !important}';" +
+                                        "document.head.appendChild(s);}catch(e){}})();",
+                                    null
+                                )
+                            }
+                        }
+                        currentUrl = embed
+                        loadUrl(embed)
+                    }
+                    addView(web)
+                }
+            },
+            update = { frame ->
+                // إعادة التحميل عند تغيّر الرابط دون إعادة بناء الـWebView (يحفظ الحالة).
+                val web = frame.getChildAt(0) as? WebView ?: return@AndroidView
+                if (currentUrl != embed && embed.isNotBlank()) web.loadUrl(embed)
+            }
+        )
+    }
+
+    DisposableEffect(holder) {
+        onDispose {
+            runCatching {
+                val frame = holder ?: return@runCatching
+                val web = frame.getChildAt(0) as? WebView
+                web?.loadUrl("about:blank")
+                web?.stopLoading()
+                frame.removeAllViews()
+                web?.destroy()
+            }
+        }
+    }
+}
+
+// ===== مسرح الملفات (فيديو/صوت) =====
+
+@Composable
+private fun DirectStage(
+    url: String,
+    resumeMs: Long,
+    muted: Boolean,
+    speed: Float,
+    audioOnly: Boolean,
+    probeText: String,
+    onPosition: (Long) -> Unit,
+    onError: (String) -> Unit,
+    onSave: () -> Unit
+) {
+    val context = LocalContext.current
+    val exo = remember(url) {
+        ExoPlayer.Builder(context).build().apply {
+            setMediaItem(MediaItem.fromUri(Uri.parse(url)))
+            volume = if (muted) 0f else 1f
+            if (resumeMs > 0) seekTo(resumeMs)
+            setPlaybackSpeed(speed)
+            prepare()
+            playWhenReady = true
+        }
+    }
+    var position by remember { mutableLongStateOf(0L) }
+    var duration by remember { mutableLongStateOf(0L) }
+    var playing by remember { mutableStateOf(true) }
+    var errorText by remember { mutableStateOf("") }
+    var speedNow by remember { mutableFloatStateOf(speed) }
+    var isMuted by remember { mutableStateOf(muted) }
+    var repeat by remember { mutableStateOf(false) }
+
+    DisposableEffect(exo) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                duration = exo.duration.coerceAtLeast(0)
+                if (state == Player.STATE_ENDED && repeat) {
+                    exo.seekTo(0)
+                    exo.play()
+                }
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                playing = isPlaying
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                errorText = "تعذّر التشغيل: ${error.errorCodeName}. " +
+                    "إن كان الرابط محمياً فاستعمل التنزيل ثم التشغيل من المكتبة."
+                onError(errorText)
+            }
+        }
+        exo.addListener(listener)
+        onDispose {
+            runCatching { onPosition(exo.currentPosition) }
+            runCatching { exo.removeListener(listener) }
+            runCatching { exo.release() }
+        }
+    }
+
+    LaunchedEffect(exo) {
+        while (true) {
+            delay(1000)
+            position = exo.currentPosition
+            duration = exo.duration.coerceAtLeast(0)
+        }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        if (errorText.isNotBlank() || probeText.isNotBlank()) {
+            Text(
+                (errorText.ifBlank { probeText }),
+                color = Color(0xFFEF9A9A), fontSize = 10.sp,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp),
+                maxLines = 2, overflow = TextOverflow.Ellipsis
+            )
+        }
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            if (!audioOnly) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx ->
+                        PlayerView(ctx).apply {
+                            player = exo
+                            useController = true
+                            setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                            setBackgroundColor(android.graphics.Color.BLACK)
+                        }
+                    },
+                    update = { view -> view.player = exo }
+                )
+            } else {
+                AudioArtwork(url = url, modifier = Modifier.fillMaxSize())
+            }
+        }
+
+        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(MediaLinks.clock(position / 1000), color = Color(0xFF9A9A9A), fontSize = 10.sp)
+            Slider(
+                value = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f,
+                onValueChange = { fraction ->
+                    if (duration > 0) {
+                        position = (fraction * duration).toLong()
+                        exo.seekTo(position)
+                    }
+                },
+                modifier = Modifier.weight(1f).padding(horizontal = 6.dp)
+            )
+            Text(MediaLinks.clock(duration / 1000), color = Color(0xFF9A9A9A), fontSize = 10.sp)
+        }
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(onClick = { if (playing) exo.pause() else exo.play() }) {
+                Text(if (playing) "⏸" else "▶", color = Color(0xFFEDEDED), fontSize = 15.sp)
+            }
+            TextButton(onClick = { exo.seekTo((exo.currentPosition - 10_000).coerceAtLeast(0)) }) {
+                Text("⏪ 10", color = Color(0xFFEDEDED), fontSize = 11.sp)
+            }
+            TextButton(onClick = { exo.seekTo(exo.currentPosition + 10_000) }) {
+                Text("10 ⏩", color = Color(0xFFEDEDED), fontSize = 11.sp)
+            }
+            TextButton(onClick = {
+                speedNow = when {
+                    speedNow < 0.75f -> 1f
+                    speedNow < 1.25f -> 1.5f
+                    speedNow < 1.75f -> 2f
+                    else -> 0.5f
+                }
+                exo.setPlaybackSpeed(speedNow)
+            }) { Text("${speedNow}×", color = Color(0xFFEDEDED), fontSize = 11.sp) }
+            TextButton(onClick = {
+                isMuted = !isMuted
+                exo.volume = if (isMuted) 0f else 1f
+            }) { Text(if (isMuted) "🔇" else "🔊", color = Color(0xFFEDEDED), fontSize = 13.sp) }
+            TextButton(onClick = {
+                repeat = !repeat
+                exo.repeatMode = if (repeat) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+            }) { Text(if (repeat) "🔁" else "➡️", color = Color(0xFFEDEDED), fontSize = 13.sp) }
+            TextButton(onClick = onSave) { Text("⬇️ حفظ", color = Color(0xFFB0B0B0), fontSize = 11.sp) }
+        }
+    }
+}
+
+/** غلاف الصوت: صورة مدمجة إن وُجدت، وإلا لوحة أنيقة بالاسم. */
+@Composable
+private fun AudioArtwork(url: String, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val artwork = remember(url) {
+        runCatching {
+            val file = if (url.startsWith("file://")) java.io.File(Uri.parse(url).path ?: "") else null
+            if (file == null || !file.isFile) return@runCatching null
+            val retriever = android.media.MediaMetadataRetriever()
+            retriever.setDataSource(file.absolutePath)
+            val bytes = retriever.embeddedPicture
+            retriever.release()
+            bytes
+        }.getOrNull()
+    }
+    Box(
+        modifier.background(Brush.verticalGradient(listOf(Color(0xFF1C1C1C), Color(0xFF080808)))),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            if (artwork != null) {
+                AsyncImage(
+                    model = artwork,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(150.dp).clip(RoundedCornerShape(14.dp))
+                )
+            } else {
+                Box(
+                    Modifier.size(120.dp).clip(RoundedCornerShape(50)).background(Color(0xFF262626)),
+                    contentAlignment = Alignment.Center
+                ) { Text("🎵", fontSize = 46.sp) }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                url.substringAfterLast('/').substringBefore('?').ifBlank { "صوت" },
+                color = Color(0xFFEDEDED), fontSize = 12.sp, maxLines = 2,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 20.dp)
+            )
+        }
+    }
+}
+
+// ===== مسرح الصور =====
+
+@Composable
+private fun ImageStage(url: String, title: String) {
+    val context = LocalContext.current
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offsetX by remember { mutableFloatStateOf(0f) }
+    var offsetY by remember { mutableFloatStateOf(0f) }
+    val scope = rememberCoroutineScope()
+
+    Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+        AsyncImage(
+            model = url,
+            contentDescription = title,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer(
+                    scaleX = scale,
+                    scaleY = scale,
+                    translationX = offsetX,
+                    translationY = offsetY
+                )
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        scale = (scale * zoom).coerceIn(1f, 6f)
+                        if (scale > 1f) {
+                            offsetX += pan.x
+                            offsetY += pan.y
+                        } else {
+                            offsetX = 0f
+                            offsetY = 0f
+                        }
+                    }
+                }
+        )
+        Column(Modifier.align(Alignment.BottomCenter)) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = { scale = (scale - 0.5f).coerceAtLeast(1f) }) {
+                    Text("−", color = Color(0xFFEDEDED), fontSize = 18.sp)
+                }
+                TextButton(onClick = { scale = (scale + 0.5f).coerceAtMost(6f) }) {
+                    Text("＋", color = Color(0xFFEDEDED), fontSize = 16.sp)
+                }
+                TextButton(onClick = { scale = 1f; offsetX = 0f; offsetY = 0f }) {
+                    Text("ملاءمة", color = Color(0xFFB0B0B0), fontSize = 11.sp)
+                }
+                TextButton(onClick = { saveToDevice(context, url) }) {
+                    Text("⬇️ حفظ", color = Color(0xFFB0B0B0), fontSize = 11.sp)
+                }
+                TextButton(onClick = { scope.launch(Dispatchers.IO) { shareImage(context, url) } }) {
+                    Text("🔗 مشاركة", color = Color(0xFFB0B0B0), fontSize = 11.sp)
+                }
+            }
+        }
+    }
+}
+
+private fun shareImage(context: android.content.Context, url: String) {
+    runCatching {
+        val file = if (url.startsWith("file://")) java.io.File(Uri.parse(url).path ?: "") else null
+        if (file != null) com.lion.ai.data.FileDelivery.share(context, file)
+    }
+}
+
+// ===== المتصفح الداخلي =====
+
+@Composable
+private fun BrowserStage(startUrl: String, onOpenLink: (String) -> Unit, onReady: () -> Unit) {
+    var holder by remember { mutableStateOf<WebView?>(null) }
+    LaunchedEffect(startUrl) {
+        onReady()
+        val web = holder
+        if (web != null && web.url != startUrl) web.loadUrl(startUrl)
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching {
+                holder?.loadUrl("about:blank")
+                holder?.stopLoading()
+                holder?.removeAllViews()
+                holder?.destroy()
+            }
+        }
+    }
+    AndroidView(
+        modifier = Modifier.fillMaxSize(),
+        factory = { ctx ->
+            WebView(ctx).apply {
+                holder = this
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                settings.mediaPlaybackRequiresUserGesture = false
+                setBackgroundColor(android.graphics.Color.BLACK)
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                        val target = request?.url?.toString().orEmpty()
+                        if (target.isBlank()) return false
+                        val ref = MediaLinks.classify(target)
+                        return if (ref != null && (ref.needsEmbed || ref.isDirect || ref.kind == MediaLinks.Kind.IMAGE)) {
+                            onOpenLink(target)
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                }
+                loadUrl(startUrl)
+            }
+        }
+    )
+}
+
+// ===== ورقة المكتبة داخل الشاشة =====
+
+@Composable
+private fun MediaLibrarySheet(onPick: (MediaLibrary.Entry) -> Unit, onClose: () -> Unit) {
+    val context = LocalContext.current
+    var entries by remember { mutableStateOf<List<MediaLibrary.Entry>>(emptyList()) }
+    var query by remember { mutableStateOf("") }
+    var kind by remember { mutableStateOf<MediaLibrary.Kind?>(null) }
+    LaunchedEffect(Unit) {
+        entries = withContext(Dispatchers.IO) { MediaStore.syncFromDisk(context) }
+    }
+    val shown = remember(entries, query, kind) { MediaLibrary.search(MediaLibrary.ofKind(entries, kind), query) }
+    Column(Modifier.fillMaxSize().background(Color(0xFF101010)).padding(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("📂 مكتبة الوسائط", color = Color(0xFFEDEDED), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = onClose) { Text("إغلاق", color = Color(0xFFB0B0B0), fontSize = 11.sp) }
+        }
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            QuickChip("الكل", kind == null) { kind = null }
+            MediaLibrary.Kind.values().forEach { k ->
+                QuickChip("${k.icon} ${k.label}", kind == k) { kind = k }
+            }
+        }
+        LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+            items(shown, key = { it.path }) { entry ->
+                Row(
+                    Modifier.fillMaxWidth().clickable { onPick(entry) }.padding(vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(entry.kindOf.icon, fontSize = 15.sp)
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            entry.name, color = Color(0xFFEDEDED), fontSize = 12.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            "${entry.source.icon} ${entry.source.label} · ${MediaLibrary.humanSize(entry.bytes)}",
+                            color = Color(0xFF8A8A8A), fontSize = 9.sp, maxLines = 1
+                        )
+                    }
+                    Text("▶", color = Color(0xFFEDEDED), fontSize = 13.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Surface(
+        color = if (selected) Color(0xFFEDEDED) else Color(0xFF232323),
+        shape = RoundedCornerShape(20.dp),
+        modifier = Modifier.clickable { onClick() }
+    ) {
+        Text(
+            label,
+            color = if (selected) Color(0xFF0D0D0D) else Color(0xFFD0D0D0),
+            fontSize = 10.sp,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+        )
+    }
+}

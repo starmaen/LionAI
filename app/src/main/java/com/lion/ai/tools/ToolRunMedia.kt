@@ -1,0 +1,470 @@
+package com.lion.ai.tools
+
+import com.lion.ai.media.MediaBrowser
+import com.lion.ai.media.MediaKit
+import com.lion.ai.media.MediaLibrary
+import com.lion.ai.media.MediaLinks
+import com.lion.ai.media.MediaOps
+import com.lion.ai.media.MediaProbe
+import com.lion.ai.media.MediaRunner
+import com.lion.ai.media.MediaStore
+import org.json.JSONObject
+
+/**
+ * أدوات الوسائط التي يراها كل مزود (API قوي، نموذج محلي ضعيف، صفحة ويب).
+ *
+ * المبدأ: أداة واحدة لكل نيّة بديهية (اعرض/ابحث/نزّل/حوّل/استخرج/معلومات/مكتبة) + موجّه واحد
+ * [media_do] يقبل أسماء بديهية ويعيد توزيعها على نفس الدوال التنفيذية، فلا يفقد مزود ضعيف
+ * قدرة لأن اسم الأداة طويل أو غير محفوظ.
+ *
+ * كل نتيجة تُصاغ بالعربية وتُرفق بعلامة [[MEDIA:..]] ليفتح التطبيق شاشة التلفزيون مباشرة.
+ */
+internal suspend fun AiTools.aiRunMedia(ctx: ToolContext, name: String, args: JSONObject): String? = when (name) {
+    "media_capabilities" -> mediaCapabilities(ctx)
+    "media_library" -> mediaLibrary(ctx, args)
+    "media_present" -> mediaPresent(ctx, args)
+    "media_search" -> mediaSearch(ctx, args)
+    "media_probe" -> mediaProbe(ctx, args)
+    "media_info" -> mediaInfo(ctx, args)
+    "media_fetch" -> mediaFetch(ctx, args)
+    "media_download" -> mediaDownload(ctx, args)
+    "media_convert" -> mediaConvert(ctx, args)
+    "media_extract_audio" -> mediaExtractAudio(ctx, args)
+    "media_do" -> mediaDo(ctx, args)
+    else -> null
+}
+
+// ===== القدرات والمكتبة =====
+
+private fun mediaCapabilities(ctx: ToolContext): String = buildString {
+    val tools = AiTools.knownToolNames()
+    val status = runCatching { MediaRunner.status(ctx.context) }.getOrDefault(emptyList())
+    val library = runCatching { MediaStore.library(ctx.context) }.getOrDefault(emptyList())
+    append("🎬 قدرات الوسائط على هذا الجهاز\n")
+    append(MediaKit.promptTable(tools).trim().removePrefix("🎬 عمليات الوسائط المتاحة (media_do يقبل أي معرّف منها حقل op):").trim())
+    append("\n\nالأدوات الخارجية:\n")
+    status.forEach { (tool, ready, use) ->
+        append("· $tool: ${if (ready) "✅ جاهزة" else "⬇️ تُثبَّت تلقائياً عند أول طلب"} — $use\n")
+    }
+    if (status.isEmpty()) append("· لم أستطع قراءة حالة الأدوات الآن (تُثبَّت عند أول استعمال).\n")
+    append("\nمساحة العمل: media/ · العناصر المحفوظة: ${library.size}\n")
+    append("الصيغة الموحّدة للعرض: [[MEDIA:رابط]] أو media_present، والمكتبة: media_library.")
+    if (!ctx.allowWrite) append("\n⚠️ الكتابة غير مسموحة في هذه الجلسة: العرض والفحص يعملان، والتنزيل/التحويل سيُرفض.")
+}.trim()
+
+private fun mediaLibrary(ctx: ToolContext, args: JSONObject): String {
+    val query = args.optString("query").trim()
+    val kindArg = args.optString("kind").trim().lowercase()
+    val limit = (args.optInt("limit", 20)).coerceIn(1, 60)
+    val entries = runCatching { MediaStore.syncFromDisk(ctx.context) }.getOrDefault(emptyList())
+    val kind = MediaLibrary.Kind.values().firstOrNull { it.id == kindArg }
+    val filtered = MediaLibrary.search(MediaLibrary.ofKind(entries, kind), query).take(limit)
+    return MediaLibrary.render(filtered).take(6000)
+}
+
+// ===== العرض =====
+
+private fun mediaPresent(ctx: ToolContext, args: JSONObject): String {
+    val raw = args.optString("url").ifBlank { args.optString("path") }.trim()
+    if (raw.isEmpty()) throw IllegalArgumentException("أرسل رابطاً أو مساراً في المعامل url.")
+    val title = args.optString("title").trim()
+
+    // مسار داخل مساحة العمل؟ اعرضه كملف محلي (يُشغَّل من القرص بلا شبكة).
+    if (raw.startsWith("/") || raw.startsWith("media/") || raw.startsWith("uploads/") ||
+        (!raw.contains("://") && MediaLinks.extensionOf(raw).isNotBlank() && MediaLibrary.isMediaPath(raw))
+    ) {
+        val file = runCatching { AiTools.resolveWorkspace(ctx, raw) }.getOrNull()
+        if (file != null && file.isFile) {
+            val relative = runCatching { FileTools.relative(ctx.context, file) }.getOrDefault(raw)
+            val info = runCatching { MediaRunner.info(ctx.context, relative) }.getOrDefault(emptyMap())
+            runCatching {
+                MediaStore.record(ctx.context, relative, MediaLibrary.Source.IMPORTED, note = title, details = MediaOps.describeProbe(info))
+            }
+            val kind = MediaLibrary.Kind.of(file.extension)
+            return buildString {
+                append("▶️ ${kind.icon} ${file.name} — ${MediaLibrary.humanSize(file.length())}")
+                val described = MediaOps.describeProbe(info)
+                if (described.isNotBlank()) append("\n$described")
+                append("\n").append(MediaLinks.marker(relative))
+                append("\n(شاشة التلفزيون: تكبير لملء الشاشة، تقديم، سرعة، حفظ/مشاركة)")
+            }
+        }
+    }
+
+    val ref = MediaLinks.classify(raw)
+    if (ref == null) {
+        // نص ليس رابطاً: أعد بحثاً حياً داخل المتصفح الداخلي.
+        return MediaBrowser.searchMarkdown(raw, runCatching { MediaBrowser.search(raw, 6) }.getOrDefault(emptyList()))
+    }
+    if (ref.needsEmbed) {
+        val id = MediaLinks.youtubeId(raw)
+        val list = MediaLinks.playlistId(raw)
+        val info = if (id.isNotBlank()) runCatching { MediaBrowser.youTubeInfo(id) }.getOrDefault(MediaBrowser.YouTubeInfo(id, "")) else null
+        return buildString {
+            append("▶️ يوتيوب: ").append(title.ifBlank { info?.titleOrId ?: "فيديو" })
+            if (info != null && info.author.isNotBlank()) append(" — ${info.author}")
+            if (ref.startSec > 0) append("\nيبدأ من ${MediaLinks.clock(ref.startSec.toLong())}")
+            if (list.isNotBlank() && id.isBlank()) append("\nقائمة تشغيل: $list")
+            append("\n").append(MediaLinks.marker(raw))
+            append("\n(يعمل داخل شاشة التلفزيون بلا مغادرة التطبيق)")
+        }
+    }
+    // رابط مباشر: افحصه أولاً حتى لا يُفتح مشغّل فارغ.
+    val probe = runCatching { MediaProbe.check(raw) }.getOrDefault(MediaProbe.Result(raw, MediaProbe.Status.UNKNOWN))
+    return buildString {
+        append("▶️ ").append(title.ifBlank { raw.substringAfterLast('/').substringBefore('?').ifBlank { "وسيط" } })
+        append("\n").append(probe.summary())
+        append("\n").append(MediaLinks.marker(raw))
+        if (!probe.ok) append("\nإن لم يعمل التشغيل المباشر فاستعمل media_download ثم شغّل الملف المحلي.")
+    }
+}
+
+// ===== البحث =====
+
+private fun mediaSearch(ctx: ToolContext, args: JSONObject): String {
+    val query = args.optString("query").trim().ifBlank { args.optString("q").trim() }
+    if (query.isEmpty()) throw IllegalArgumentException("المعامل query مطلوب (اسم الأغنية/الفيلم/الفيديو).")
+    val limit = (args.optInt("limit", 8)).coerceIn(1, 15)
+
+    // 1) yt-dlp: نتائج دقيقة بروابط وتفاصيل.
+    val ytdlp = runCatching {
+        val command = "yt-dlp --flat-playlist --no-warnings --dump-single-json " +
+            MediaOps.quote("ytsearch$limit:$query")
+        MediaRunner.run(ctx.context, command, MediaRunner.YTDLP, 480)
+    }.getOrNull()
+    if (ytdlp != null && ytdlp.ok) {
+        val hits = parseSearchEntries(ytdlp.output)
+        if (hits.isNotEmpty()) return formatHits(query, hits.take(limit), source = "yt-dlp")
+    }
+
+    // 2) احتياط بلا أدوات: صفحة نتائج يوتيوب + oEmbed للعناوين.
+    val hits = runCatching { MediaBrowser.search(query, limit) }
+        .getOrDefault(emptyList())
+        .map { SearchHit(it.id, it.url, it.title, it.channel, 0) }
+    if (hits.isNotEmpty()) return formatHits(query, hits, source = "بحث يوتيوب مباشر")
+
+    // 3) الملاذ الأخير: بطاقة بحث حيّة تُفتح في المتصفح الداخلي.
+    return buildString {
+        append("🔎 لم أستطع جلب نتائج مؤكدة الآن (شبكة أو أدوات غير جاهزة).\n")
+        append("افتح البحث الحيّ من هنا واختر النتيجة التي تريدها:\n")
+        append(MediaBrowser.searchPage(query))
+        append("\n").append(MediaOps.missingToolHint(MediaRunner.YTDLP, "البحث الحيّ أعلاه يعمل فوراً."))
+    }
+}
+
+private data class SearchHit(val id: String, val url: String, val title: String, val channel: String, val seconds: Long)
+
+private fun formatHits(query: String, hits: List<SearchHit>, source: String): String = buildString {
+    append("🔎 نتائج «$query» ($source):\n")
+    hits.forEachIndexed { index, hit ->
+        append("${index + 1}. ${hit.title}")
+        if (hit.channel.isNotBlank()) append(" — ${hit.channel}")
+        if (hit.seconds > 0) append(" · ${MediaLinks.clock(hit.seconds)}")
+        append("\n   ").append(MediaLinks.marker(hit.url)).append("\n")
+    }
+    append("لتشغيل الأغنية كملف صوت: media_fetch بالمعامل what=audio، وللفيديو: what=video.")
+}
+
+/** يقرأ مخرجات `yt-dlp --dump-single-json ytsearchN:` (JSON واحد بكل النتائج). */
+private fun parseSearchEntries(output: String): List<SearchHit> {
+    val json = output.trim().let { if (it.startsWith("{")) it else it.substringAfter('{', "").let { rest -> if (rest.isBlank()) "" else "{$rest" } }
+    if (json.isBlank()) return emptyList()
+    val root = runCatching { JSONObject(json) }.getOrNull() ?: return emptyList()
+    val entries = root.optJSONArray("entries") ?: return emptyList()
+    val hits = mutableListOf<SearchHit>()
+    for (i in 0 until entries.length()) {
+        val item = entries.optJSONObject(i) ?: continue
+        val id = item.optString("id").ifBlank { MediaLinks.youtubeId(item.optString("url")) }
+        val url = item.optString("url").ifBlank { if (id.isNotBlank()) MediaLinks.watchUrl(id) else "" }
+        if (url.isBlank()) continue
+        hits += SearchHit(
+            id = id,
+            url = if (url.startsWith("http")) url else "https://www.youtube.com/watch?v=$url",
+            title = item.optString("title").ifBlank { item.optString("fulltitle") }.ifBlank { "فيديو يوتيوب" },
+            channel = item.optString("uploader").ifBlank { item.optString("channel") },
+            seconds = item.optDouble("duration", 0.0).toLong()
+        )
+    }
+    return hits
+}
+
+// ===== الفحص والمعلومات =====
+
+private fun mediaProbe(ctx: ToolContext, args: JSONObject): String {
+    val raw = args.optString("url").ifBlank { args.optString("path") }.trim()
+    if (raw.isEmpty()) throw IllegalArgumentException("المعامل url مطلوب.")
+    if (!raw.contains("://")) {
+        val file = runCatching { AiTools.resolveWorkspace(ctx, raw) }.getOrNull()
+            ?: throw IllegalArgumentException("ملف غير موجود: $raw")
+        val probe = MediaProbe.checkFile(file, raw)
+        return probe.summary() + "\nالمسار: " + runCatching { FileTools.relative(ctx.context, file) }.getOrDefault(raw)
+    }
+    val ref = MediaLinks.classify(raw)
+    if (ref?.needsEmbed == true) {
+        val id = MediaLinks.youtubeId(raw)
+        val info = runCatching { MediaBrowser.youTubeInfo(id) }.getOrDefault(MediaBrowser.YouTubeInfo(id, ""))
+        return buildString {
+            append("✅ رابط يوتيوب صالح")
+            if (info.title.isNotBlank()) append(" — ${info.title}")
+            if (info.author.isNotBlank()) append(" · ${info.author}")
+            append("\nيُعرض في إطار يوتيوب داخل شاشة التلفزيون (youtube-nocookie).")
+            if (MediaLinks.playlistId(raw).isNotBlank()) append(" · قائمة: ${MediaLinks.playlistId(raw)}")
+        }
+    }
+    return MediaProbe.check(raw).summary()
+}
+
+private fun mediaInfo(ctx: ToolContext, args: JSONObject): String {
+    val raw = args.optString("path").ifBlank { args.optString("url") }.trim()
+    if (raw.isEmpty()) throw IllegalArgumentException("المعامل path مطلوب.")
+    if (raw.startsWith("http://") || raw.startsWith("https://")) {
+        return mediaProbe(ctx, JSONObject().put("url", raw))
+    }
+    val file = runCatching { AiTools.resolveWorkspace(ctx, raw) }.getOrNull()
+        ?: throw IllegalArgumentException("ملف غير موجود: $raw")
+    val relative = runCatching { FileTools.relative(ctx.context, file) }.getOrDefault(raw)
+    val probe = runCatching { MediaRunner.info(ctx.context, relative) }.getOrDefault(emptyMap())
+    val described = MediaOps.describeProbe(probe)
+    return buildString {
+        append("${MediaLibrary.Kind.of(file.extension).icon} ${file.name}\n")
+        append("الحجم: ${MediaLibrary.humanSize(file.length())}\n")
+        append("النوع: ${MediaProbe.mimeFor(file.name)}\n")
+        if (described.isNotBlank()) append("التفاصيل: $described\n") else append("(تفاصيل الترميز تحتاج ffprobe — تُثبَّت تلقائياً؛ المعلومات الأساسية أعلاه دقيقة.)\n")
+        append("المسار: $relative\n")
+        append("للعرض: ").append(MediaLinks.marker(relative))
+    }
+}
+
+// ===== التنزيل =====
+
+private fun mediaDownload(ctx: ToolContext, args: JSONObject): String {
+    val raw = args.optString("url").trim()
+    if (raw.isEmpty()) throw IllegalArgumentException("المعامل url مطلوب.")
+    if (!ctx.allowWrite) return "⚠️ التنزيل يحتاج السماح بالكتابة. فعّل «السماح بالكتابة» ثم أعد المحاولة."
+    val nameArg = args.optString("name").trim()
+
+    if (MediaLinks.classify(raw)?.needsEmbed == true) {
+        // يوتيوب: مسار yt-dlp نفسه.
+        return fetchYouTube(ctx, raw, if (args.optBoolean("audio_only", false)) "audio" else "video", args)
+    }
+
+    val file = runCatching { MediaRunner.download(ctx.context, raw, nameArg) }.getOrNull()
+        ?: return "❌ فشل تنزيل الرابط. تحقّق من صحته أو جرّب media_probe أولاً.\n$raw"
+    val relative = MediaRunner.relative(ctx.context, file)
+    MediaStore.record(
+        ctx.context, relative, MediaLibrary.Source.DOWNLOADED, originUrl = raw,
+        note = nameArg, details = MediaLibrary.humanSize(file.length())
+    )
+    return buildString {
+        append("✅ نُزّل: ${file.name} (${MediaLibrary.humanSize(file.length())})\n")
+        append("في المكتبة: $relative\n")
+        append("للعرض الآن: ").append(MediaLinks.marker(relative)).append("\n")
+        append("وللتحويل/الضغط: media_convert بالمسار $relative")
+    }
+}
+
+/** تنزيل/معلومات يوتيوب + حفظ في المكتبة. */
+private fun mediaFetch(ctx: ToolContext, args: JSONObject): String {
+    val raw = args.optString("url").ifBlank { args.optString("query") }.trim()
+    if (raw.isEmpty()) throw IllegalArgumentException("المعامل url مطلوب (أو query للبحث ثم التنزيل).")
+    val what = args.optString("what", "info").trim().lowercase()
+
+    // اسم بدل رابط: ابحث واختر الأول.
+    if (MediaLinks.classify(raw)?.needsEmbed != true) {
+        if (raw.startsWith("http")) {
+            if (what == "info") return mediaProbe(ctx, JSONObject().put("url", raw))
+            return mediaDownload(ctx, args)
+        }
+        val hits = parseSearchEntries(
+            runCatching {
+                MediaRunner.run(
+                    ctx.context,
+                    "yt-dlp --flat-playlist --no-warnings --dump-single-json " + MediaOps.quote("ytsearch1:$raw"),
+                    MediaRunner.YTDLP, 480
+                ).output
+            }.getOrDefault("")
+        )
+        val first = hits.firstOrNull()
+            ?: MediaBrowser.search(raw, 1).firstOrNull()?.let { SearchHit(it.id, it.url, it.title, it.channel, 0) }
+            ?: return "لم أجد «$raw». جرّب media_search لترى النتائج واختر رابطاً."
+        return if (what == "info") {
+            "▶️ ${first.title}\n${first.url}\n" + MediaLinks.marker(first.url) +
+                "\n(للتنزيل: media_fetch بالمعامل what=audio أو video على الرابط نفسه)"
+        } else {
+            fetchYouTube(ctx, first.url, what, args)
+        }
+    }
+    return fetchYouTube(ctx, raw, what, args)
+}
+
+private fun fetchYouTube(ctx: ToolContext, url: String, what: String, args: JSONObject): String {
+    val id = MediaLinks.youtubeId(url)
+    if (what == "info" || what == "meta") {
+        val info = if (id.isNotBlank()) runCatching { MediaBrowser.youTubeInfo(id) }.getOrDefault(MediaBrowser.YouTubeInfo(id, "")) else MediaBrowser.YouTubeInfo("", "")
+        return buildString {
+            append("▶️ ${info.titleOrId}")
+            if (info.author.isNotBlank()) append(" — ${info.author}")
+            append("\n$url\n").append(MediaLinks.marker(url))
+            append("\n(للتنزيل: what=audio للأغنية mp3 أو what=video للفيديو mp4)")
+        }
+    }
+    if (!ctx.allowWrite) return "⚠️ التنزيل يحتاج السماح بالكتابة."
+    val audioOnly = what == "audio" || what == "song" || what == "mp3"
+    val format = args.optString("format").trim()
+    val file = runCatching { MediaRunner.fetchWithYtDlp(ctx.context, url, audioOnly, format) }.getOrNull()
+        ?: return buildString {
+            append("❌ تعذّر التنزيل الآن. ")
+            append(MediaOps.missingToolHint(MediaRunner.YTDLP, "تشغيل الفيديو مباشرة في شاشة التلفزيون عبر media_present."))
+            append("\n").append(MediaLinks.marker(url))
+            append("\n").append("toolchain_install {\"package\":\"yt-dlp\"}")
+        }.trim()
+    val relative = MediaRunner.relative(ctx.context, file)
+    val info = runCatching { MediaRunner.info(ctx.context, relative) }.getOrDefault(emptyMap())
+    MediaStore.record(
+        ctx.context, relative, MediaLibrary.Source.DOWNLOADED,
+        originUrl = url, note = if (id.isNotBlank()) "يوتيوب $id" else "", details = MediaOps.describeProbe(info)
+    )
+    return buildString {
+        append(if (audioOnly) "🎵 نُزّلت الأغنية: " else "🎞️ نُزّل الفيديو: ").append(file.name)
+        append(" (").append(MediaLibrary.humanSize(file.length())).append(")\n")
+        val described = MediaOps.describeProbe(info)
+        if (described.isNotBlank()) append("$described\n")
+        append("المكتبة: $relative\n")
+        append("للتشغيل: ").append(MediaLinks.marker(relative))
+        if (audioOnly) append("\n(للاستماع المستمر وللحفظ في التنزيلات: من مكتبة الوسائط)")
+    }
+}
+
+// ===== التحويل والاستخراج =====
+
+private fun mediaConvert(ctx: ToolContext, args: JSONObject): String {
+    val raw = args.optString("path").ifBlank { args.optString("url") }.trim()
+    if (raw.isEmpty()) throw IllegalArgumentException("المعامل path مطلوب (ملف داخل مساحة العمل).")
+    if (!ctx.allowWrite) return "⚠️ التحويل يحتاج السماح بالكتابة."
+    val format = args.optString("format").trim().ifBlank { "mp4" }
+    val maxSide = args.optInt("max_side", 0).coerceIn(0, 4320)
+    val bitrate = args.optString("bitrate").trim()
+    val startMs = args.optLong("start_ms", 0L).coerceAtLeast(0)
+    val endMs = args.optLong("end_ms", 0L).coerceAtLeast(0)
+    val mute = args.optBoolean("mute", false)
+
+    if (raw.startsWith("http://") || raw.startsWith("https://")) {
+        return "النزيل أولاً إلى مساحة العمل ثم التحويل:\n" + mediaDownload(ctx, args)
+    }
+    val input = runCatching { AiTools.resolveWorkspace(ctx, raw) }.getOrNull()
+        ?: return "❌ الملف غير موجود: $raw"
+    if (!input.isFile) return "❌ ليس ملفاً: $raw"
+
+    val ext = MediaOps.extensionFor(format, "mp4")
+    val base = input.nameWithoutExtension + if (startMs > 0 || endMs > 0) "-trim" else "-$ext"
+    val output = MediaRunner.uniqueOutput(ctx.context, base, ext)
+    val command = if (MediaOps.isAudioFormat(ext) && MediaOps.isAudioFormat(input.extension)) {
+        MediaOps.extractAudioCommandClean(input.absolutePath, output.absolutePath, ext, MediaOps.normalizeBitrate(bitrate))
+    } else {
+        MediaOps.convertCommand(
+            input.absolutePath, output.absolutePath, ext,
+            maxSide = maxSide, bitrate = bitrate, startMs = startMs, endMs = endMs, mute = mute
+        )
+    }
+    val result = MediaRunner.run(ctx.context, command, MediaRunner.FFMPEG, 900)
+    if (!result.ok || !MediaRunner.verifyOutput(output)) {
+        return buildString {
+            append("❌ فشل التحويل.\n")
+            append(result.output.takeLast(1200)).append("\n")
+            if (MediaOps.looksMissingTool(result.output, "ffmpeg")) append(MediaOps.missingToolHint("ffmpeg"))
+            append("toolchain_install {\"package\":\"ffmpeg\"}")
+        }
+    }
+    val relative = MediaRunner.relative(ctx.context, output)
+    MediaStore.record(
+        ctx.context, relative, MediaLibrary.Source.EDITED, originUrl = raw,
+        note = "تحويل إلى $ext" +
+            (if (maxSide > 0) " · أقصى ضلع $maxSide" else "") +
+            (if (mute) " · بلا صوت" else ""),
+        details = MediaLibrary.humanSize(output.length())
+    )
+    return buildString {
+        append("✅ حُوّل إلى $ext: ${output.name} (").append(MediaLibrary.humanSize(output.length())).append(")\n")
+        append("الأصل لم يتغيّر: $raw\n")
+        append("النتيجة في المكتبة: $relative\n")
+        append("للتشغيل: ").append(MediaLinks.marker(relative))
+    }
+}
+
+private fun mediaExtractAudio(ctx: ToolContext, args: JSONObject): String {
+    val raw = args.optString("path").ifBlank { args.optString("url") }.trim()
+    if (raw.isEmpty()) throw IllegalArgumentException("المعامل path مطلوب (فيديو داخل مساحة العمل).")
+    val format = MediaOps.extensionFor(args.optString("format").trim().ifBlank { "mp3" }, "mp3")
+    if (MediaOps.isAudioFormat(raw.substringAfterLast('.', ""))) {
+        return "الملف صوتي أصلاً: $raw\n" + MediaLinks.marker(raw)
+    }
+    return mediaConvert(
+        ctx,
+        JSONObject()
+            .put("path", raw)
+            .put("format", format)
+            .put("bitrate", MediaOps.normalizeBitrate(args.optString("bitrate").trim()))
+    )
+}
+
+// ===== الموجّه الموحّد =====
+
+/**
+ * media_do: يقبل أسماء بديهية (play/download/song/search/info/compress…) ويعيد التوزيع على نفس
+ * الدوال أعلاه. هذا ما يجعل القدرات متساوية للمزود الضعيف الذي لا يحفظ أسماء طويلة.
+ */
+private fun mediaDo(ctx: ToolContext, args: JSONObject): String {
+    val opRaw = args.optString("op").ifBlank { args.optString("action") }.trim()
+    if (opRaw.isEmpty()) {
+        return buildString {
+            append("حدّد op. المتاح:\n")
+            append(MediaKit.Op.values().joinToString("\n") { "· ${it.id} — ${it.label}" })
+            append("\n\u2028مثال: {\"op\":\"extract_audio\",\"path\":\"uploads/clip.mp4\"}")
+        }
+    }
+    val target = args.optString("url").ifBlank { args.optString("path") }.ifBlank { args.optString("query") }.trim()
+    val alias = opRaw.lowercase().replace('-', '_').replace(' ', '_')
+
+    fun with(field: String, value: String): JSONObject = JSONObject(args.toString()).put(field, value)
+
+    val op = MediaKit.op(alias)
+    if (op != null) {
+        return when (op) {
+            MediaKit.Op.PRESENT -> mediaPresent(ctx, with("url", target))
+            MediaKit.Op.SEARCH -> mediaSearch(ctx, with("query", target))
+            MediaKit.Op.FETCH_YOUTUBE -> mediaFetch(ctx, with("url", target).put("what", "info"))
+            MediaKit.Op.DOWNLOAD_VIDEO -> mediaFetch(ctx, with("url", target).put("what", "video"))
+            MediaKit.Op.DOWNLOAD_AUDIO -> mediaFetch(ctx, with("url", target).put("what", "audio"))
+            MediaKit.Op.EXTRACT_AUDIO -> mediaExtractAudio(ctx, with("path", target))
+            MediaKit.Op.CONVERT_VIDEO, MediaKit.Op.CONVERT_AUDIO, MediaKit.Op.TRIM ->
+                mediaConvert(ctx, with("path", target))
+            MediaKit.Op.INFO -> if (target.startsWith("http")) mediaProbe(ctx, with("url", target)) else mediaInfo(ctx, with("path", target))
+            MediaKit.Op.LIBRARY -> mediaLibrary(ctx, args)
+            MediaKit.Op.CAPABILITIES -> mediaCapabilities(ctx)
+            MediaKit.Op.GENERATE_IMAGE, MediaKit.Op.EDIT_IMAGE, MediaKit.Op.READ_IMAGE, MediaKit.Op.READ_VIDEO ->
+                "هذه العملية أداة مستقلة: استعمل " + (MediaKit.toolFor(op, AiTools.knownToolNames()) ?: op.id) + " مباشرة (نفس المعاملات: path/prompt)."
+            MediaKit.Op.ROUTE -> "استعمل معرّفاً محدّداً بدل do: مثلاً present أو download_audio."
+        }
+    }
+
+    // أسماء بديهية إضافية (عربية وإنجليزية) تُوزَّع على نفس الدوال.
+    return when (alias) {
+        "play", "show", "watch", "open", "tv", "present", "اعرض", "شغل", "شغّل" -> mediaPresent(ctx, with("url", target))
+        "search", "find", "بحث", "ابحث", "search_youtube" -> mediaSearch(ctx, with("query", target))
+        "download", "save", "نزل", "نزّل", "تحميل" -> mediaDownload(ctx, with("url", target))
+        "song", "music", "mp3", "audio", "اغنية", "أغنية", "صوت", "music_download" ->
+            mediaFetch(ctx, with("url", target).put("what", "audio"))
+        "video", "film", "movie", "فيديو", "فيلم" -> mediaFetch(ctx, with("url", target).put("what", "video"))
+        "info", "meta", "معلومات", "بيانات" ->
+            if (target.startsWith("http")) mediaProbe(ctx, with("url", target)) else mediaInfo(ctx, with("path", target))
+        "compress", "reduce", "resize", "convert", "encode", "ضغط", "حول", "حوّل", "صغر" -> mediaConvert(ctx, with("path", target))
+        "trim", "cut", "قص", "اقتطع" -> mediaConvert(ctx, with("path", target))
+        "extract", "extract_audio", "audio_from_video", "استخرج", "استخراج" -> mediaExtractAudio(ctx, with("path", target))
+        "list", "library", "مكتبة", "المكتبة" -> mediaLibrary(ctx, args)
+        "capabilities", "help", "قدرات", "مساعدة" -> mediaCapabilities(ctx)
+        else -> buildString {
+            append("لم أعرف العملية «$opRaw». المتاح:\n")
+            append(MediaKit.Op.values().joinToString("\n") { "· ${it.id} — ${it.label}" })
+        }
+    }
+}

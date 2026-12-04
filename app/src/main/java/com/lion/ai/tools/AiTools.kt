@@ -54,6 +54,7 @@ enum class ToolGroup(val id: String, val label: String, val icon: String) {
     GITHUB("github", "GitHub", "🐙"),
     WEB("web", "الويب", "🌐"),
     FILES("files", "الملفات", "📁"),
+    MEDIA("media", "الوسائط", "🎬"),
     DATABASE("database", "قواعد البيانات", "🗄️"),
     FIREBASE("firebase", "Firebase", "🔥"),
     CODE("code", "محلل الكود", "🔍"),
@@ -186,6 +187,19 @@ object AiTools {
         Def("video_read", ToolGroup.FILES, """{"path":"uploads/clip.mp4","frames":5,"mode":"auto","question":"","engine":"auto"}""", "قراءة فيديو من مساحة العمل: يستخرج 1-8 إطارات موزعة على المقطع ويحلّلها كنص (وصف + OCR) فيفهمه أي مزود حتى لو لم يكن يرى الصور؛ الصوت غير مُحلَّل"),
         Def("image_edit", ToolGroup.FILES, """{"path":"uploads/photo.jpg","ops":[{"op":"resize","max_side":1024},{"op":"crop","x":0,"y":0,"width":500,"height":500},{"op":"rotate","degrees":90},{"op":"flip","axis":"h"},{"op":"grayscale"},{"op":"brightness","value":20},{"op":"contrast","value":10},{"op":"text","text":"Lion AI","x":20,"y":60,"size":48,"color":"#FFFFFF"}],"output":{"format":"jpg","quality":90}}""", "تعديل صورة من مساحة العمل بسلسلة عمليات (resize/crop/rotate/flip/grayscale/brightness/contrast/text) أو تحويل صيغتها (jpg/png/webp)؛ تحفظ النتيجة في media/ وتعرضها في الدردشة والأصل لا يتغيّر"),
         Def("video_trim", ToolGroup.FILES, """{"path":"uploads/clip.mp4","start_ms":0,"end_ms":10000}""", "قص مقطع من فيديو بلا إعادة ترميز (start_ms/end_ms، وend_ms=0 حتى النهاية) وحفظه في media/ وعرضه في الدردشة؛ القص يبدأ من أقرب إطار مفتاحي والأصل لا يتغيّر"),
+        // ===== الوسائط الشاملة: عرض/بحث/تنزيل/تحويل/استخراج/مكتبة (تعمل مع أي مزود) =====
+        Def("media_capabilities", ToolGroup.MEDIA, "{}", "جدول قدرات الوسائط الفعلية على هذا الجهاز (ما يعمل، حالة ffmpeg/yt-dlp، ومعرّفات media_do) — ابدأ به إن لم تتأكد من الأداة المناسبة"),
+        Def("media_library", ToolGroup.MEDIA, """{"query":"","kind":"image|video|audio|pdf","limit":20}""", "مكتبة وسائط المستخدم (منزَّل/مولَّد/معدَّل/مستورد) مع المصدر والحجم والمسار؛ تُعرض في المشغّل"),
+        Def("media_present", ToolGroup.MEDIA, """{"url":"https://youtu.be/VIDEO_ID","title":""}""", "عرض وسيط في شاشة التلفزيون: يوتيوب (watch/youtu.be/shorts/live/قائمة) أو فيديو/صوت/صورة/مسار ملف — يعيد [[MEDIA:..]] قابلة للتكبير وملء الشاشة"),
+        Def("media_search", ToolGroup.MEDIA, """{"query":"اسم أغنية أو فيلم","limit":8}""", "بحث يوتيوب: يحوّل الاسم إلى روابط حقيقية بعناوينها (yt-dlp يُثبَّت تلقائياً، وبدون أدوات يعرض بحثاً حيّاً) — يعمل مع أي مزود ضعيف"),
+        Def("media_probe", ToolGroup.MEDIA, """{"url":"https://example.com/clip.mp4"}""", "فحص رابط قبل العرض: حيّ؟ نوعه الحقيقي؟ يدعم التقديم؟ بث HLS؟ يمنع التضمين؟ بدل مشغّل فارغ يعطيك سبباً صريحاً"),
+        Def("media_info", ToolGroup.MEDIA, """{"path":"media/song.mp3"}""", "معلومات وسيط في مساحة العمل: المدة والأبعاد والترميز (ffprobe ثم قراءة أساسية بلا أدوات)"),
+        Def("media_fetch", ToolGroup.MEDIA, """{"url":"https://youtu.be/VIDEO_ID","what":"info|audio|video","format":"mp3"}""", "يوتيوب: معلومات بلا تنزيل (what=info)، أو تنزيل الأغنية mp3 (what=audio) أو الفيديو mp4 (what=video) إلى media/ مع حفظ المصدر في المكتبة؛ يقبل اسم الأغنية بدل الرابط", true),
+        Def("media_download", ToolGroup.MEDIA, """{"url":"https://example.com/clip.mp4","name":"clip.mp4"}""", "تنزيل صوت/فيديو/صورة من رابط مباشر إلى media/ وتسجيله في المكتبة؛ روابط يوتيوب تُحوَّل تلقائياً إلى media_fetch", true),
+        Def("media_convert", ToolGroup.MEDIA, """{"path":"media/clip.mkv","format":"mp4","max_side":720,"bitrate":"","start_ms":0,"end_ms":0,"mute":false}""", "تحويل/ضغط/تصغير/قص فيديو (mp4/webm/mkv/gif) أو تحويل صيغة صوت بـ ffmpeg (يُثبَّت تلقائياً)؛ النتيجة في media/ والأصل لا يتغيّر", true),
+        Def("media_extract_audio", ToolGroup.MEDIA, """{"path":"media/clip.mp4","format":"mp3","bitrate":"192k"}""", "استخراج الأغنية/الصوت من فيديو إلى mp3/m4a/wav/flac وتشغيله فوراً في المشغّل", true),
+        Def("media_do", ToolGroup.MEDIA, """{"op":"extract_audio","path":"media/clip.mp4"}""", "الموجّه الموحّد للمزودات الضعيفة: op من media_capabilities (present/search_youtube/fetch_youtube/download_video/download_audio/convert_video/extract_audio/trim/info/library) مع بقية الوسائط، ويوزّعه على الأداة نفسها بلا نقص قدرات", true),
+
         Def("image_read", ToolGroup.FILES, """{"path":"uploads/screenshot.png","mode":"auto","question":"","more":[],"pages":"1","engine":"auto","max_chars":12000}""", "قراءة وتحليل صورة (أو صفحات PDF ممسوحة) بأي صيغة وإرجاعها كنص حتى لو كان مزودك لا يرى الصور: mode=auto|ocr|describe|ui|table|error؛ more=صور إضافية (حتى 6)؛ question لتركيز التحليل؛ engine=auto|vision|local"),
         Def("pdf_info", ToolGroup.FILES, """{"path":"uploads/a.pdf"}""", "عدد صفحات PDF وبياناته"),
         Def("pdf_read", ToolGroup.FILES, """{"path":"uploads/a.pdf","pages":"1-5","max_chars":12000}""", "قراءة نص PDF (كل الصفحات أو نطاق)"),
@@ -444,7 +458,8 @@ object AiTools {
     /** أدوات أساسية تبقى دائماً مهما كان الطلب: الاستدعاء الذاتي والخطة والإنهاء والقراءة والويب. */
     private val TOPK_ALWAYS = setOf(
         "tools_schema", "tools_groups", "todo_write", "task_complete",
-        "file_read", "file_edit", "list_dir", "repo_map", "web_search", "github_repo_overview"
+        "file_read", "file_edit", "list_dir", "repo_map", "web_search", "github_repo_overview",
+        "media_present", "media_do", "media_capabilities"
     )
 
     /**
@@ -500,11 +515,14 @@ object AiTools {
         "file_search", "repo_map", "code_analyze_file",
         "github_repo_overview", "github_list_tree", "github_read_file", "github_list_dir",
         "github_search_code", "github_clone",
-        "docs_lookup", "package_info", "web_research"
+        "docs_lookup", "package_info", "web_research",
+        "media_capabilities", "media_library", "media_probe", "media_info", "media_search", "media_present"
     )
 
     /** مجموعات دورة تطوير الكود: أدوات الكتابة فيها تُعدّ تعديلاً؛ كتابة الاتصالات/الموصلات مرافقة لا تنقل المرحلة. */
-    internal val DEV_PHASE_GROUPS = setOf(ToolGroup.FILES, ToolGroup.SHELL, ToolGroup.CODE, ToolGroup.QUALITY, ToolGroup.CONTROL, ToolGroup.UTIL)
+    internal val DEV_PHASE_GROUPS = setOf(
+        ToolGroup.FILES, ToolGroup.SHELL, ToolGroup.CODE, ToolGroup.QUALITY, ToolGroup.CONTROL, ToolGroup.UTIL, ToolGroup.MEDIA
+    )
 
     /** مرحلة الأداة: النشر ← التحقق ← الاستكشاف، ثم أداة كتابة في دورة الكود = تعديل، والباقي مرافق. */
     /** أسماء أدوات مرحلة معيّنة ضمن مجموعات محددة (مستوى مختصر للتعليمات عند ضيق السياق). */
@@ -1225,6 +1243,15 @@ object AiTools {
         "memory_save" to listOf("title", "body"),
         "memory_delete" to listOf("id"),
         "execute_command" to listOf("command"),
+        "media_present" to listOf("url"),
+        "media_search" to listOf("query"),
+        "media_probe" to listOf("url"),
+        "media_info" to listOf("path"),
+        "media_fetch" to listOf("url"),
+        "media_download" to listOf("url"),
+        "media_convert" to listOf("path"),
+        "media_extract_audio" to listOf("path"),
+        "media_do" to listOf("op"),
         "shell_exec" to listOf("command"),
         "shell_which" to listOf("name"),
         "android_install_run" to listOf("apk"),
@@ -1613,6 +1640,7 @@ object AiTools {
         aiRunConnectors(ctx, name, args)?.let { return it }
         aiRunData(ctx, name, args)?.let { return it }
         aiRunFiles(ctx, name, args)?.let { return it }
+        aiRunMedia(ctx, name, args)?.let { return it }
         aiRunGithub(ctx, name, args)?.let { return it }
         aiRunWebDocs(ctx, name, args)?.let { return it }
         return when (name) {

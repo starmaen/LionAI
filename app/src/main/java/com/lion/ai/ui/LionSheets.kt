@@ -452,62 +452,162 @@ Column(
 internal fun MediaPickerSheet(
     sheetState: SheetState,
     onDismiss: () -> Unit,
-    onOpen: (String) -> Unit
+    onOpen: (String) -> Unit,
+    onPlayUrl: (String) -> Unit = {},
+    onOpenLibrary: () -> Unit = {}
 ) {
-ModalBottomSheet(
-onDismissRequest = onDismiss,
-sheetState = sheetState,
-containerColor = Color(0xFF1A1A1A)
-        ) {
-Column(
-    modifier = Modifier
-        .fillMaxWidth()
-        .verticalScroll(rememberScrollState())
-        .padding(bottom = 12.dp)
-) {
-    Text(
-        "استوديو الوسائط المجاني (بدون مفتاح)",
-        color = Color(0xFFEDEDED),
-        fontSize = 18.sp,
-        fontWeight = FontWeight.Bold,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-    )
-    val mediaSections = listOf(
-        "توليد وتعديل الصور" to "image",
-        "فيديو وأنيميشن" to "video",
-        "صوت وموسيقى" to "audio"
-    )
-    mediaSections.forEach { (sectionTitle, cat) ->
-        val items = PROVIDERS.filter { it.category == cat }
-        if (items.isNotEmpty()) {
-            Text(
-                sectionTitle,
-                color = Color(0xFFEDEDED),
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-            )
-            items.forEach { info ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onDismiss(); info.webviewUrl?.let(onOpen) }
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("▫️", fontSize = 16.sp)
-                    Spacer(Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(info.label, color = Color.White, fontSize = 14.sp)
-                        Text(info.tagline, color = Color(0xFF9A9A9A), fontSize = 11.sp, maxLines = 1)
-                    }
-                }
-            }
-            HorizontalDivider(color = Color(0xFF2A2A2A))
+    val context = LocalContext.current
+    var query by remember { mutableStateOf("") }
+    var entries by remember { mutableStateOf<List<com.lion.ai.media.MediaLibrary.Entry>>(emptyList()) }
+
+    // أحدث ما في المكتبة يُعرض هنا مباشرة: التشغيل بضغطة واحدة.
+    LaunchedEffect(Unit) {
+        entries = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            com.lion.ai.media.MediaStore.syncFromDisk(context)
         }
     }
-}
+    val hits = remember(entries, query) {
+        com.lion.ai.media.MediaLibrary.search(entries, query).take(12)
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color(0xFF1A1A1A)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 16.dp)
+        ) {
+            Text(
+                "🎬 شاشة الوسائط",
+                color = Color(0xFFEDEDED),
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+            )
+            Text(
+                "شغّل أغنية أو فيلماً أو مقطعاً في مشغّل كامل (تكبير/ملء شاشة/تنزيل)، واستعرض ما حفظته.",
+                color = Color(0xFF9A9A9A), fontSize = 10.sp,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                androidx.compose.material3.OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    placeholder = {
+                        Text("اسم أغنية/فيلم أو رابط يوتيوب…", color = Color(0xFF7A7A7A), fontSize = 11.sp)
+                    },
+                    modifier = Modifier.weight(1f).height(52.dp),
+                    textStyle = androidx.compose.ui.text.TextStyle(color = Color(0xFFEDEDED), fontSize = 11.sp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Button(
+                    onClick = {
+                        val text = query.trim()
+                        if (text.isEmpty()) return@Button
+                        onDismiss()
+                        onPlayUrl(
+                            if (com.lion.ai.media.MediaLinks.classify(text) != null) text
+                            else com.lion.ai.media.MediaLinks.youTubeSearchUrl(text)
+                        )
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEDEDED)),
+                    shape = RoundedCornerShape(10.dp)
+                ) { Text("تشغيل", color = Color(0xFF0D0D0D), fontSize = 11.sp) }
+            }
+
+            Text(
+                "مكتبتك (${entries.size})",
+                color = Color(0xFFEDEDED), fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 3.dp)
+            )
+            if (entries.isEmpty()) {
+                Text(
+                    "لا وسائط محفوظة بعد — نزّل أو ولّد أو حوّل شيئاً فسيظهر هنا تلقائياً.",
+                    color = Color(0xFF9A9A9A), fontSize = 10.sp,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 3.dp)
+                )
+            } else {
+                hits.forEach { entry ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onDismiss(); onPlayUrl(entry.path) }
+                            .padding(horizontal = 16.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(entry.kindOf.icon, fontSize = 15.sp)
+                        Spacer(Modifier.width(9.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                entry.name, color = Color.White, fontSize = 12.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                "${entry.source.icon} ${entry.source.label} · " +
+                                    com.lion.ai.media.MediaLibrary.humanSize(entry.bytes) +
+                                    if (entry.details.isNotBlank()) " · ${entry.details}" else "",
+                                color = Color(0xFF9A9A9A), fontSize = 9.sp, maxLines = 1
+                            )
+                        }
+                        Text("▶", color = Color(0xFFEDEDED), fontSize = 13.sp)
+                    }
+                    HorizontalDivider(color = Color(0xFF262626))
+                }
+            }
+            if (entries.isNotEmpty()) {
+                TextButton(
+                    onClick = { onDismiss(); onOpenLibrary() },
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                ) { Text("فتح المكتبة كاملة", color = Color(0xFFEDEDED), fontSize = 11.sp) }
+            }
+
+            Text(
+                "استوديو الوسائط المجاني (بدون مفتاح)",
+                color = Color(0xFFEDEDED), fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+            )
+            listOf(
+                "توليد وتعديل الصور" to "image",
+                "فيديو وأنيميشن" to "video",
+                "صوت وموسيقى" to "audio"
+            ).forEach { (sectionTitle, category) ->
+                val items = PROVIDERS.filter { it.category == category }
+                if (items.isNotEmpty()) {
+                    Text(
+                        sectionTitle, color = Color(0xFF9A9A9A), fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 3.dp)
+                    )
+                    items.forEach { info ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onDismiss(); info.webviewUrl?.let(onOpen) }
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("▫️", fontSize = 14.sp)
+                            Spacer(Modifier.width(9.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(info.label, color = Color.White, fontSize = 12.sp)
+                                Text(info.tagline, color = Color(0xFF9A9A9A), fontSize = 9.sp, maxLines = 1)
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = Color(0xFF2A2A2A))
+                }
+            }
         }
+    }
 }
 
 

@@ -1,0 +1,213 @@
+package com.lion.ai.media
+
+import java.net.URLDecoder
+
+/**
+ * تحليل روابط الوسائط: يوتيوب (فيديو/قائمة/شورتس/بث)، صوت، صور، روابط مباشرة، ومسار مساحة العمل.
+ *
+ * ملف **نقي** بلا أندرويد، فتُختبر كل قراراته على JVM ويعمل مع كل المزودات (API، نموذج محلي
+ * ضعيف، صفحات ويب). هنا تُتخذ مرة واحدة قرارات مثل: أي رابط يُفتح في إطار يوتيوب وأيهما في
+ * مشغّل ملفات، وأين يبدأ التشغيل، وأي امتداد صوت/صورة.
+ */
+object MediaLinks {
+
+    enum class Kind(val label: String, val icon: String) {
+        YOUTUBE("يوتيوب", "▶️"),
+        YOUTUBE_PLAYLIST("قائمة يوتيوب", "📃"),
+        YOUTUBE_LIVE("بث يوتيوب", "🔴"),
+        VIDEO("فيديو", "🎞️"),
+        AUDIO("صوت", "🎵"),
+        IMAGE("صورة", "🖼️"),
+        PAGE("صفحة", "🌐")
+    }
+
+    data class Ref(
+        val kind: Kind,
+        val url: String,
+        val id: String = "",
+        val startSec: Int = 0
+    ) {
+        val isYouTube: Boolean get() = kind == Kind.YOUTUBE || kind == Kind.YOUTUBE_LIVE
+        val isPlaylist: Boolean get() = kind == Kind.YOUTUBE_PLAYLIST
+        val needsEmbed: Boolean get() = isYouTube || isPlaylist
+        val isDirect: Boolean get() = kind == Kind.VIDEO || kind == Kind.AUDIO
+    }
+
+    val IMAGE_EXT = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "avif")
+    val VIDEO_EXT = setOf("mp4", "webm", "mov", "m4v", "3gp", "mkv", "ts", "m3u8", "mpd")
+    val AUDIO_EXT = setOf("mp3", "m4a", "aac", "ogg", "oga", "opus", "wav", "flac", "weba", "amr")
+
+    /** علامة العرض التي يفهمها الراسم في الدردشة فتفتح شاشة التلفزيون. */
+    const val MARKER_OPEN = "[[MEDIA:"
+
+    fun marker(url: String): String = MARKER_OPEN + url.trim() + "]]"
+
+    private val YT_HOSTS = setOf(
+        "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
+        "youtu.be", "youtube-nocookie.com", "www.youtube-nocookie.com"
+    )
+
+    fun extensionOf(url: String): String =
+        url.trim().substringBefore('?').substringBefore('#')
+            .substringAfterLast('/').substringAfterLast('.', "").lowercase()
+
+    private fun hostOf(url: String): String = runCatching {
+        val withoutScheme = url.substringAfter("://")
+        withoutScheme.substringBefore('/').substringBefore('?').lowercase().removePrefix("www.")
+    }.getOrDefault("")
+
+    private fun queryParam(url: String, key: String): String? = runCatching {
+        val query = url.substringAfter('?', "").substringBefore('#')
+        if (query.isBlank()) return@runCatching null
+        query.split('&').forEach { pair ->
+            val k = pair.substringBefore('=')
+            if (k == key) return@runCatching URLDecoder.decode(pair.substringAfter('=', ""), "UTF-8")
+        }
+        null
+    }.getOrNull()
+
+    /** معرّف فيديو يوتيوب من watch/youtu.be/shorts/live/embed، أو "" . */
+    fun youtubeId(url: String): String {
+        val clean = url.trim()
+        if (clean.isEmpty()) return ""
+        val rawHost = clean.substringAfter("://").substringBefore('/').lowercase()
+        if (rawHost !in YT_HOSTS && rawHost.removePrefix("www.") !in YT_HOSTS) return ""
+        if (rawHost.endsWith("youtu.be")) {
+            val id = clean.substringAfter("youtu.be/").substringBefore('?').substringBefore('/')
+            return if (isVideoId(id)) id else ""
+        }
+        queryParam(clean, "v")?.let { if (isVideoId(it)) return it }
+        listOf("/shorts/", "/embed/", "/live/", "/v/").forEach { prefix ->
+            val at = clean.indexOf(prefix)
+            if (at >= 0) {
+                val id = clean.substring(at + prefix.length).substringBefore('?').substringBefore('&').substringBefore('/')
+                if (isVideoId(id)) return id
+            }
+        }
+        return ""
+    }
+
+    fun isVideoId(id: String): Boolean =
+        id.length == 11 && id.all { it.isLetterOrDigit() || it == '-' || it == '_' }
+
+    /** ثواني البدء من ?t= / ?start= / #t= بأشكاله (90 / 1m30s / 2h1m). */
+    fun startSeconds(url: String): Int {
+        val raw = queryParam(url, "t") ?: queryParam(url, "start")
+            ?: url.substringAfter("#t=", "").substringBefore('&').takeIf { it.isNotBlank() }
+            ?: return 0
+        return parseClock(raw)
+    }
+
+    fun parseClock(raw: String): Int {
+        val text = raw.trim().lowercase()
+        if (text.isEmpty()) return 0
+        if (text.all { it.isDigit() }) return text.toIntOrNull() ?: 0
+        var total = 0
+        val hours = Regex("(\\d+)h").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        val minutes = Regex("(\\d+)m").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        val seconds = Regex("(\\d+)s").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        total = hours * 3600 + minutes * 60 + seconds
+        return total.coerceAtLeast(0)
+    }
+
+    fun playlistId(url: String): String =
+        queryParam(url, "list")?.takeIf { it.isNotBlank() } ?: ""
+
+    fun youTubeSearchUrl(query: String): String =
+        "https://www.youtube.com/results?search_query=" +
+            java.net.URLEncoder.encode(query.trim(), "UTF-8")
+
+    fun watchUrl(videoId: String, startSec: Int = 0): String =
+        "https://www.youtube.com/watch?v=$videoId" + if (startSec > 0) "&t=${startSec}s" else ""
+
+    fun thumbUrl(videoId: String): String =
+        if (videoId.isBlank()) "" else "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+
+    /** رابط التضمين بلا كوكيز (سياسة الخصوصية) مع بداية التشغيل. */
+    fun embedUrl(videoId: String, startSec: Int = 0, autoplay: Boolean = false): String {
+        val base = "https://www.youtube-nocookie.com/embed/$videoId?playsinline=1&rel=0&modestbranding=1"
+        val withTime = if (startSec > 0) "$base&start=$startSec" else base
+        return if (autoplay) "$withTime&autoplay=1" else withTime
+    }
+
+    fun playlistEmbedUrl(listId: String, autoplay: Boolean = false): String {
+        val base = "https://www.youtube-nocookie.com/embed/videoseries?list=$listId&playsinline=1&rel=0"
+        return if (autoplay) "$base&autoplay=1" else base
+    }
+
+    /** هل الرابط مضيف يوتيوب؟ (يُستخدم لالتقاط التنقل داخل المتصفح الداخلي). */
+    fun isYouTubeHost(url: String): Boolean {
+        val host = url.substringAfter("://").substringBefore('/').lowercase().removePrefix("www.")
+        return host in YT_HOSTS || host.endsWith(".youtube.com")
+    }
+
+    /** التصنيف الكامل. يعيد null للنص غير الرابطي. */
+    fun classify(url: String): Ref? {
+        val clean = url.trim()
+        if (clean.isEmpty()) return null
+        if (clean.startsWith("file://")) {
+            val ext = extensionOf(clean)
+            val kind = when (ext) {
+                in IMAGE_EXT -> Kind.IMAGE
+                in AUDIO_EXT -> Kind.AUDIO
+                in VIDEO_EXT -> Kind.VIDEO
+                else -> return null
+            }
+            return Ref(kind, clean)
+        }
+        // مسار مساحة عمل نسبي (media/song.mp3)
+        if (!clean.contains("://")) {
+            val ext = extensionOf(clean)
+            val kind = when (ext) {
+                in IMAGE_EXT -> Kind.IMAGE
+                in AUDIO_EXT -> Kind.AUDIO
+                in VIDEO_EXT -> Kind.VIDEO
+                else -> return null
+            }
+            return Ref(kind, clean)
+        }
+        if (!clean.startsWith("http://") && !clean.startsWith("https://")) return null
+
+        val videoId = youtubeId(clean)
+        val list = playlistId(clean)
+        if (videoId.isNotBlank()) {
+            val live = clean.contains("/live/")
+            return Ref(if (live) Kind.YOUTUBE_LIVE else Kind.YOUTUBE, clean, videoId, startSeconds(clean))
+        }
+        if (isYouTubeHost(clean)) {
+            if (list.isNotBlank()) return Ref(Kind.YOUTUBE_PLAYLIST, clean, list)
+            return Ref(Kind.PAGE, clean)
+        }
+        return when (extensionOf(clean)) {
+            in IMAGE_EXT -> Ref(Kind.IMAGE, clean)
+            in AUDIO_EXT -> Ref(Kind.AUDIO, clean, startSec = startSeconds(clean))
+            in VIDEO_EXT -> Ref(Kind.VIDEO, clean, startSec = startSeconds(clean))
+            else -> Ref(Kind.PAGE, clean)
+        }
+    }
+
+    /** هل يبدو النص رابطاً مباشراً قابلاً للتنزيل؟ */
+    fun looksDownloadable(url: String): Boolean {
+        val ref = classify(url) ?: return false
+        return ref.kind == Kind.VIDEO || ref.kind == Kind.AUDIO || ref.kind == Kind.IMAGE || ref.needsEmbed
+    }
+
+    /** نص وصفي قصير للمشغّل: 3:41 */
+    fun clock(totalSec: Long): String {
+        val s = totalSec.coerceAtLeast(0)
+        val h = s / 3600
+        val m = (s % 3600) / 60
+        val sec = s % 60
+        return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
+    }
+
+    /**
+     * قاعدة تُلحق بتعليمات كل مزود (API أو محلي أو صفحة ويب) حتى لا يعتذر عن التشغيل.
+     * صغيرة عن قصد: المزود الضعيف يحفظ سطراً واحداً.
+     */
+    const val PROMPT_RULE =
+        "\n\n🎬 الوسائط: لتشغيل أغنية أو فيلم أو مقطع أو يوتيوب اكتب [[MEDIA:الرابط]] في سطر مستقل " +
+            "(يقبل youtu.be و/watch و/shorts و/live والقوائم)، أو نادِ media_present. " +
+            "للبحث عن رابط: media_search. لتنزيل صوت: media_fetch what=audio. لتحويل/ضغط/قص فيديو: media_convert. " +
+            "لمعلومات أي وسيط: media_info. لكل عمليات الوسائط هناك media_do الموجّه. لا تعتذر عن تشغيل وسيط."
+}
