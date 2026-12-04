@@ -585,13 +585,13 @@ object AiTools {
                 "خبر|اخبار|news|article|مقال|مقالات|صحيفه|مجله|تقرير)"
         )
         if (web.containsMatchIn(t)) groups.add(ToolGroup.WEB)
-        val media = Regex(
+        val mediaExtra = Regex(
             "(صوت|صوتيه|صوتي|فيديو|يوتيوب|youtube|youtu\\.be|audio|video|media|tts|stt|whisper|ffmpeg|" +
                 "موسيقى|اغنيه|تحويل|استخراج|تفريغ|ترجمه صوتيه|توليد صوره|ارسم|ولّد|ولد)"
         )
-        if (media.containsMatchIn(t)) groups.add(ToolGroup.MEDIA)
-        val mcp = Regex("(\\bmcp\\b|context7|deepwiki|\\bexa\\b|jina|keenable|parallel|خادم mcp|خوادم mcp)")
-        if (mcp.containsMatchIn(t)) groups.add(ToolGroup.MCP)
+        if (mediaExtra.containsMatchIn(t)) groups.add(ToolGroup.MEDIA)
+        val mcpExtra = Regex("(\\bmcp\\b|context7|deepwiki|\\bexa\\b|jina|keenable|parallel|خادم mcp|خوادم mcp)")
+        if (mcpExtra.containsMatchIn(t)) groups.add(ToolGroup.MCP)
         val files = Regex(
             "(\\.zip\\b|\\.csv\\b|\\.json\\b|\\.ya?ml\\b|\\.xml\\b|\\.txt\\b|\\.kt\\b|\\.java\\b|\\.py\\b|\\.js\\b|" +
                 "ملف|ملفات|مجلد|مشروع|مساحة العمل|workspace|zip|ضغط|للتنزيل|للتحميل|pdf|docx|xlsx|أرشيف|ارشيف|csv|yaml|xml|احفظ|أحفظ|اكتب ملف|أنشئ ملف|انشئ ملف|اقرأ ملف|قراءة ملف|" +
