@@ -70,3 +70,47 @@ class MediaCompletionTest {
         assertEquals(8, VideoTools.frameTimesUs(60_000, 99).size)
     }
 }
+
+class MediaPresentationTest {
+    @Test
+    fun bareImageUrlOnItsOwnLineBecomesImageSegment() {
+        val segs = com.lion.ai.ui.parseSegments("الخبر:\nhttps://cdn.test/a/photo.jpg?w=800\nانتهى")
+        assertTrue(segs.any { it is com.lion.ai.ui.Seg.Image })
+    }
+
+    @Test
+    fun inlineUrlInsideSentenceIsLeftAlone() {
+        val text = "الصورة هنا https://cdn.test/photo.jpg في الجملة"
+        assertEquals(text, com.lion.ai.core.MediaGuide.normalizeBareMedia(text))
+    }
+
+    @Test
+    fun bareVideoUrlBecomesVideoSegment() {
+        val segs = com.lion.ai.ui.parseSegments("https://cdn.test/clip.mp4")
+        assertTrue(segs.single() is com.lion.ai.ui.Seg.Video)
+    }
+
+    @Test
+    fun mediaWordsDetected() {
+        assertTrue(com.lion.ai.core.MediaGuide.mentionsMedia("أرسل لي صورة للخبر"))
+        assertTrue(!com.lion.ai.core.MediaGuide.mentionsMedia("اشرح لي الحلقات في كوتلن"))
+    }
+
+    @Test
+    fun socialImageComesFirstAndJunkIsDropped() {
+        val picked = com.lion.ai.tools.WebImages.pick(
+            mapOf("og:image" to "https://n.test/hero.jpg"),
+            listOf("https://n.test/logo.png", "https://n.test/sprite.png", "https://n.test/body.jpg", "https://n.test/hero.jpg")
+        )
+        assertEquals(listOf("https://n.test/hero.jpg", "https://n.test/body.jpg"), picked)
+    }
+
+    @Test
+    fun commonsResponseParsesRasterImagesOnly() {
+        val json = """{"query":{"pages":{"1":{"title":"File:Damascus skyline.jpg","imageinfo":[{"mime":"image/jpeg","thumburl":"https://upload.test/t.jpg","url":"https://upload.test/o.jpg"}]},"2":{"title":"File:Doc.pdf","imageinfo":[{"mime":"application/pdf","url":"https://upload.test/d.pdf"}]}}}}"""
+        val r = com.lion.ai.tools.WebImages.parseCommons(json)
+        assertEquals(1, r.size)
+        assertEquals("Damascus skyline", r[0].first)
+        assertEquals("https://upload.test/t.jpg", r[0].second)
+    }
+}

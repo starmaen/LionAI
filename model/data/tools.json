@@ -248,6 +248,7 @@
  "web_api",
  "web_download",
  "web_fetch",
+ "web_images",
  "web_research",
  "web_search",
  "whatsapp_download",

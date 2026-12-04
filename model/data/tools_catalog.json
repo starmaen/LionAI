@@ -452,6 +452,17 @@
   "connector": null
  },
  {
+  "name": "web_images",
+  "group": "web",
+  "args": {
+   "url": "https://site.com/news-article",
+   "query": ""
+  },
+  "description": "روابط صور حقيقية لعرضها في الرد: url لصفحة خبر (صورة الخبر الرئيسية) أو query لبحث صور حرة؛ تعيد أسطر ![..](..) جاهزة للصق فتظهر للمستخدم",
+  "write": false,
+  "connector": null
+ },
+ {
   "name": "web_api",
   "group": "web",
   "args": {

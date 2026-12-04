@@ -1,5 +1,6 @@
 package com.lion.ai.providers
 import com.lion.ai.core.Glyphs
+import com.lion.ai.core.MediaGuide
 internal const val LLM_USER_AGENT = "LionAI/1.6 (Android)"
 
 internal const val LLM_CONNECT_TIMEOUT = 10_000
@@ -47,7 +48,8 @@ internal const val LLM_SYSTEM_PROMPT =
             "وكن دقيقاً ومباشراً. عند كتابة الكود استخدم كتل Markdown مع تحديد اللغة، " +
             "واشرح الخطوات باختصار. لا تخترع معلومات؛ إن لم تكن متأكداً فقل ذلك. " +
             "قد تتضمن المحادثة ردوداً سابقة من نماذج أخرى؛ تابع الحوار بسلاسة كأنه واحد ولا تذكر ذلك إلا إن سُئلت." +
-            Glyphs.EXPRESSION_GUIDE
+            Glyphs.EXPRESSION_GUIDE +
+            MediaGuide.TEXT
 
 /** وضع الرد السريع: تحية أو سؤال سطحي قصير، بلا أدوات ولا بحث ولا استدلال عميق. */
 internal val LLM_FAST_PROMPT = LLM_SYSTEM_PROMPT + "\n\n" + """

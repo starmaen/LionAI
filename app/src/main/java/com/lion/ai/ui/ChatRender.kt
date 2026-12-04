@@ -82,7 +82,8 @@ private val SEG_PATTERN = Regex(
     "```([\\w+#.-]*)[ \\t]*\\r?\\n([\\s\\S]*?)```|\\[\\[FILE:([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]|!\\[(?:.*?)\\]\\(((?:https?://|data:image/|data:video/|file://)[^\\)]+)\\)|\\[\\[VIDEO:([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]"
 )
 
-internal fun parseSegments(text: String): List<Seg> {
+internal fun parseSegments(rawText: String): List<Seg> {
+    val text = com.lion.ai.core.MediaGuide.normalizeBareMedia(rawText)
     val out = mutableListOf<Seg>()
     var cursor = 0
     SEG_PATTERN.findAll(text).forEach { m ->
