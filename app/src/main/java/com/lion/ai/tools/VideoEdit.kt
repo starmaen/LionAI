@@ -39,7 +39,7 @@ object VideoEdit {
         var started = false
         try {
             extractor.setDataSource(file.absolutePath)
-            muxer = MediaMuxer(out.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG4)
+            muxer = MediaMuxer(out.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             val trackMap = HashMap<Int, Int>()
             var bufSize = 1 shl 20
             for (i in 0 until extractor.trackCount) {
