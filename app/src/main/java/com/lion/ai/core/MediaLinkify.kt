@@ -36,7 +36,8 @@ internal object MediaLinkify {
         }
     }
 
-    private val FENCE = Regex("```[\\s\\S]*?```")
+    /** مناطق محمية لا تُحوَّل: كتل الكود وعلامات [[VIDEO:..]] و[[MEDIA:..]] و[[AUDIO:..]] و[[FILE:..]] الجاهزة. */
+    private val FENCE = Regex("```[\\s\\S]*?```|\\[\\[[A-Z]+:[^\\]]*\\]\\]")
     private val MD_LINK = Regex("(?<!!)\\[([^\\]\\n]*)\\]\\((https?://(?:[^()\\s]|\\([^()\\s]*\\))+)\\)")
     private val IMG_TAG = Regex("<img\\b[^>]*?\\bsrc=[\"'](https?://[^\"']+)[\"'][^>]*>", RegexOption.IGNORE_CASE)
     private val BARE_URL = Regex("(?<![(\\[\\]\"'=<>/])(https?://[^\\s<>()\\[\\]\"']+)")

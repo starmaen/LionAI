@@ -59,6 +59,12 @@ class MediaLinkifyTest {
         assertTrue(images(text).isEmpty())
     }
 
+    @Test fun readyMadeMarkersAreNotRewritten() {
+        listOf("[[VIDEO:https://a.com/x.webm]]", "[[MEDIA:https://a.com/s.mp4]]", "[[AUDIO:https://a.com/s.mp3]]").forEach {
+            assertEquals(it, MediaLinkify.apply(it))
+        }
+    }
+
     @Test fun applyIsIdempotent() {
         val once = MediaLinkify.apply("[a](https://example.com/p.jpg) و https://example.com/q.png")
         assertEquals(once, MediaLinkify.apply(once))
