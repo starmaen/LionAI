@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.widget.Toast
 import android.view.LayoutInflater
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -31,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,6 +57,7 @@ import com.lion.ai.media.MediaPlayback
 import com.lion.ai.media.MediaPlaybackService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -91,6 +94,8 @@ internal fun InlineMediaPlayer(
     var embedStarted by remember(plan.url) { mutableStateOf(false) }
     // حجم العرض يختاره المستخدم: صغير / عادي / كبير (يبقى للبطاقة).
     var sizeMode by remember(plan.url) { mutableStateOf(1) }
+    val saveScope = rememberCoroutineScope()
+    var saving by remember(plan.url) { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         MediaPlaybackService.install(context)
@@ -213,6 +218,23 @@ internal fun InlineMediaPlayer(
                                 "⤢ " + listOf("صغير", "عادي", "كبير")[sizeMode],
                                 color = Color.White, fontSize = 10.sp
                             )
+                        }
+                        TextButton(onClick = {
+                            if (!saving) {
+                                saving = true
+                                Toast.makeText(context, "يُنزَّل ثم يُحفظ على الهاتف…", Toast.LENGTH_SHORT).show()
+                                saveScope.launch {
+                                    val saved = saveMediaToPhone(context, plan.url)
+                                    saving = false
+                                    Toast.makeText(
+                                        context,
+                                        saved?.let { "حُفظ في $it" } ?: "تعذّر الحفظ — تأكد من تثبيت yt-dlp والشبكة",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            }
+                        }) {
+                            Text(if (saving) "… جارٍ" else "⬇ حفظ", color = Color.White, fontSize = 10.sp)
                         }
                         TextButton(onClick = onFullScreen) {
                             Text("⛶ كامل", color = Color.White, fontSize = 10.sp)

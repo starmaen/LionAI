@@ -1,5 +1,6 @@
 package com.lion.ai.tools
 
+import com.lion.ai.data.FileDelivery
 import com.lion.ai.media.MediaBrowser
 import com.lion.ai.media.MediaKit
 import com.lion.ai.media.MediaLibrary
@@ -237,6 +238,33 @@ private fun mediaInfo(ctx: ToolContext, args: JSONObject): String {
 
 // ===== التنزيل =====
 
+/**
+ * نسخ ملف من مساحة عمل التطبيق (الخاصة) إلى ذاكرة الهاتف العامة Download/LionAI ليظهر في تطبيق الملفات والمعرض.
+ * يُنفَّذ تلقائياً بعد كل تنزيل ما لم يُمرَّر save_to_device=false.
+ */
+private fun savedToDeviceLine(ctx: ToolContext, file: java.io.File, args: JSONObject): String {
+    if (!args.optBoolean("save_to_device", true)) return ""
+    val saved = runCatching { FileDelivery.saveFile(ctx.context, file) }.getOrNull()
+    return if (saved != null) {
+        "\n📲 حُفظ على ذاكرة الهاتف: $saved (تطبيق الملفات ← Download ← LionAI)"
+    } else {
+        "\n⚠️ نُزّل داخل التطبيق لكن تعذّر نسخه لذاكرة الهاتف؛ استعمل «⬇️ تنزيل» من مكتبة الوسائط أو media_do op=save_to_device."
+    }
+}
+
+/** media_do op=save_to_device: ملف في المكتبة/مساحة العمل ← ذاكرة الهاتف؛ ورابط ← تنزيل ثم حفظ. */
+private fun mediaSaveToDevice(ctx: ToolContext, args: JSONObject, target: String): String {
+    if (target.isEmpty()) throw IllegalArgumentException("حدّد path (ملف في المكتبة) أو url (رابط).")
+    if (target.startsWith("http://") || target.startsWith("https://")) {
+        return mediaDownload(ctx, JSONObject(args.toString()).put("url", target).put("save_to_device", true))
+    }
+    if (!ctx.allowWrite) return "⚠️ الحفظ على الهاتف يحتاج السماح بالكتابة. فعّل «السماح بالكتابة» ثم أعد المحاولة."
+    val file = runCatching { AiTools.resolveWorkspace(ctx, target) }.getOrNull()?.takeIf { it.isFile }
+        ?: return "❌ لا يوجد ملف بهذا المسار: $target. اعرض مكتبة الوسائط بـ media_library للحصول على المسار الصحيح."
+    val line = savedToDeviceLine(ctx, file, JSONObject().put("save_to_device", true)).trim()
+    return "${file.name} (${MediaLibrary.humanSize(file.length())})\n$line"
+}
+
 private fun mediaDownload(ctx: ToolContext, args: JSONObject): String {
     val raw = args.optString("url").trim()
     if (raw.isEmpty()) throw IllegalArgumentException("المعامل url مطلوب.")
@@ -257,7 +285,8 @@ private fun mediaDownload(ctx: ToolContext, args: JSONObject): String {
     )
     return buildString {
         append("✅ نُزّل: ${file.name} (${MediaLibrary.humanSize(file.length())})\n")
-        append("في المكتبة: $relative\n")
+        append("في المكتبة: $relative")
+        append(savedToDeviceLine(ctx, file, args)).append("\n")
         append("للعرض الآن: ").append(MediaLinks.marker(relative)).append("\n")
         append("وللتحويل/الضغط: media_convert بالمسار $relative")
     }
@@ -329,9 +358,9 @@ private fun fetchYouTube(ctx: ToolContext, url: String, what: String, args: JSON
         append(" (").append(MediaLibrary.humanSize(file.length())).append(")\n")
         val described = MediaOps.describeProbe(info)
         if (described.isNotBlank()) append("$described\n")
-        append("المكتبة: $relative\n")
+        append("المكتبة: $relative")
+        append(savedToDeviceLine(ctx, file, args)).append("\n")
         append("للتشغيل: ").append(MediaLinks.marker(relative))
-        if (audioOnly) append("\n(للاستماع المستمر وللحفظ في التنزيلات: من مكتبة الوسائط)")
     }
 }
 
@@ -451,7 +480,9 @@ private fun mediaDo(ctx: ToolContext, args: JSONObject): String {
     return when (alias) {
         "play", "show", "watch", "open", "tv", "present", "اعرض", "شغل", "شغّل" -> mediaPresent(ctx, with("url", target))
         "search", "find", "بحث", "ابحث", "search_youtube" -> mediaSearch(ctx, with("query", target))
-        "download", "save", "نزل", "نزّل", "تحميل" -> mediaDownload(ctx, with("url", target))
+        "save_to_device", "to_phone", "export", "احفظ_في_الهاتف", "حفظ_في_الهاتف" -> mediaSaveToDevice(ctx, args, target)
+        "download", "save", "نزل", "نزّل", "تحميل" ->
+            if (target.startsWith("http")) mediaDownload(ctx, with("url", target)) else mediaSaveToDevice(ctx, args, target)
         "song", "music", "mp3", "audio", "اغنية", "أغنية", "صوت", "music_download" ->
             mediaFetch(ctx, with("url", target).put("what", "audio"))
         "video", "film", "movie", "فيديو", "فيلم" -> mediaFetch(ctx, with("url", target).put("what", "video"))
