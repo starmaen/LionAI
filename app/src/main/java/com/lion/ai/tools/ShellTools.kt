@@ -26,7 +26,9 @@ object ShellTools {
         "pip3", "pkg", "apt", "apt-get", "which", "command",
         "make", "cmake", "clang", "clang++", "go", "cargo", "rustc", "php", "ruby", "sqlite3", "shellcheck",
         "patch", "diff", "wget", "tree", "fd", "openssl", "ruff", "flake8", "black", "mypy", "pytest",
-        "eslint", "prettier", "tsc", "curl", "ssh", "opencode"
+        "eslint", "prettier", "tsc", "curl", "ssh", "opencode",
+        // أدوات الوسائط: كانت غائبة فكانت كل أوامر ffmpeg/yt-dlp تُرفض بـ«الأمر غير مسموح» حتى بعد التثبيت.
+        "ffmpeg", "ffprobe", "yt-dlp"
     )
 
     /** حزم مسموح تثبيتها فقط (لا يُمرَّر اسم الحزمة من النموذج مباشرة إلى الصدفة). */
@@ -58,6 +60,7 @@ object ShellTools {
         "zip" to listOf("zip"),
         "tar" to listOf("tar"),
         "ffmpeg" to listOf("ffmpeg"),
+        "yt-dlp" to listOf("yt-dlp"),
         "build-essential" to listOf("build-essential"),
         "openssh" to listOf("openssh"),
         // أدوات تطوير اختيارية (المفتاح = اسم الأمر الذي يُفحص وجوده)
@@ -80,7 +83,7 @@ object ShellTools {
         "adb" to listOf("android-tools")
     )
     /** أدوات مسموح استيرادها عبر pip/npm من الإنترنت (اختيارياً): الاسم يجب أن يكون في القائمة. */
-    private val PIP_TOOLS = setOf("ruff", "flake8", "black", "mypy", "pytest", "pylint", "bandit")
+    private val PIP_TOOLS = setOf("ruff", "flake8", "black", "mypy", "pytest", "pylint", "bandit", "yt-dlp")
     private val NPM_TOOLS = setOf("typescript", "eslint", "prettier", "tsx", "jshint")
     private val BLOCKED = listOf(
         Regex("(^|\\s)(sudo|su|mount|umount|reboot|shutdown|mkfs|dd|iptables|setenforce)(\\s|$)"),
@@ -371,7 +374,7 @@ object ShellTools {
             if (name !in allowed) {
                 return ShellResult(false, "⛔ أداة غير مسموحة: $name. المسموح ($kind): " + allowed.sorted().joinToString("، "), 126, 0)
             }
-            val command = if (kind == "pip") "pip install --user $name" else "npm install -g $name"
+            val command = if (kind == "pip") "pip install --user --break-system-packages $name" else "npm install -g $name"
             val result = exec(context, command, timeoutSec)
             return result.copy(output = "=== $kind ===\n" + result.output.takeLast(12_000))
         }

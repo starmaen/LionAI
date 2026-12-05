@@ -219,8 +219,9 @@ fun MediaPlayerScreen(
                 } else {
                     Box(stageModifier.background(Color.Black)) {
                         when (mode) {
-                            MediaScreenMode.YOUTUBE -> YouTubeStage(
+                            MediaScreenMode.YOUTUBE -> YouTubeSmartStage(
                                 url = url,
+                                title = title,
                                 startSec = startSec,
                                 autoPlay = request.autoPlay,
                                 onOpenLink = { link -> open(link) },
@@ -339,7 +340,9 @@ internal fun YouTubeStage(
     startSec: Int,
     autoPlay: Boolean,
     onOpenLink: (String) -> Unit,
-    onReady: () -> Unit
+    onReady: () -> Unit,
+    /** إن مُرِّر: يتولى المستدعي الفشل (تحويل تلقائي للتشغيل المباشر) ولا تُعرض لوحة الخطأ هنا. */
+    onFailed: ((Int) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -379,6 +382,7 @@ internal fun YouTubeStage(
     }
     // مؤقّت كشف الصمت: إن لم يرد مشغّل يوتيوب بنجاح ولا بخطأ خلال 10 ثوانٍ (سكربت محجوب، WebView قديم، الشبكة)
     // نُظهر ذلك صراحةً بدل شاشة سوداء بلا رسالة.
+    LaunchedEffect(ytError) { if (ytError != 0) onFailed?.invoke(ytError) }
     LaunchedEffect(requested) {
         ytReady = false
         kotlinx.coroutines.delay(10_000)
@@ -510,7 +514,7 @@ internal fun YouTubeStage(
                 }
             }
         )
-        if (ytError != 0) {
+        if (ytError != 0 && onFailed == null) {
             val reason = when (ytError) {
                 101, 150, 153 -> "صاحب الفيديو يمنع تشغيله داخل التطبيقات"
                 100 -> "الفيديو محذوف أو خاص"

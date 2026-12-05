@@ -135,6 +135,7 @@ object MediaPlayback {
                 // ثم تشغيله محلياً، بدل ترك مشغّل بشريط خطأ.
                 val failedUrl = state.url
                 if ((failedUrl.startsWith("http://") || failedUrl.startsWith("https://")) &&
+                    !MediaLinks.isYouTubeHost(failedUrl) &&
                     failedUrl.substringBefore('?').substringAfterLast('.', "").lowercase() !in setOf("m3u8", "mpd", "ts") &&
                     fallbackTried.add(failedUrl)
                 ) {
@@ -200,6 +201,33 @@ object MediaPlayback {
         state = State(
             title = title.ifBlank { plan.url.substringAfterLast('/') },
             url = plan.url,
+            playing = true,
+            buffering = true,
+            speed = 1f
+        )
+        exo.setPlaybackSpeed(1f)
+        exo.volume = 1f
+        flush(force = true)
+        MediaPlaybackService.ensureRunning(context.applicationContext, state)
+        return true
+    }
+
+    /**
+     * يشغّل بثاً مباشراً مستخرجاً من صفحة (يوتيوب عبر yt-dlp) ويُسجَّل باسم [key] (رابط الصفحة الأصلي)
+     * ليتعرّف عليه الكرت نفسه ويعرض الفيديو الحيّ مع الشريط المصغّر والخلفية.
+     */
+    fun playStream(context: Context, key: String, streamUrl: String, title: String = "", startSec: Int = 0): Boolean {
+        val exo = ensure(context)
+        val item = androidx.media3.common.MediaItem.Builder().setUri(streamUrl).apply {
+            if (streamUrl.contains("m3u8")) setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8)
+        }.build()
+        exo.setMediaItem(item)
+        if (startSec > 0) exo.seekTo(startSec * 1000L)
+        exo.prepare()
+        exo.playWhenReady = true
+        state = State(
+            title = title.ifBlank { key },
+            url = key,
             playing = true,
             buffering = true,
             speed = 1f
