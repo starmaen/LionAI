@@ -345,7 +345,6 @@ internal fun YouTubeStage(
     val activity = context as? Activity
     var holder by remember { mutableStateOf<FrameLayout?>(null) }
     var fullscreenView by remember { mutableStateOf<android.view.View?>(null) }
-    var currentUrl by remember { mutableStateOf("") }
     val embed = remember(url, startSec) {
         val id = MediaLinks.youtubeId(url)
         val list = MediaLinks.playlistId(url)
@@ -400,7 +399,9 @@ internal fun YouTubeStage(
                     val web = WebView(ctx).apply {
                         addJavascriptInterface(object {
                             @android.webkit.JavascriptInterface
-                            fun ready(code: Int) {}
+                            fun ready(code: Int) {
+                                android.os.Handler(android.os.Looper.getMainLooper()).post { ytError = code }
+                            }
 
                             @android.webkit.JavascriptInterface
                             fun error(code: Int) {
@@ -459,15 +460,6 @@ internal fun YouTubeStage(
                                 return false
                             }
 
-                            private fun embed(target: String): String {
-                                val id = MediaLinks.youtubeId(target)
-                                return when {
-                                    id.isNotBlank() -> MediaLinks.embedUrl(id, MediaLinks.startSeconds(target), true)
-                                    MediaLinks.playlistId(target).isNotBlank() -> MediaLinks.playlistEmbedUrl(MediaLinks.playlistId(target), true)
-                                    else -> target
-                                }
-                            }
-
                             @Deprecated("Deprecated in Java")
                             override fun shouldOverrideUrlLoading(view: WebView?, target: String?): Boolean {
                                 val link = target.orEmpty()
@@ -480,7 +472,6 @@ internal fun YouTubeStage(
 
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
-                                currentUrl = url.orEmpty()
                                 // إخفاء الهيكل العلوي لتجربة أقرب لشاشة تلفزيون.
                                 view?.evaluateJavascript(
                                     "(function(){try{var s=document.createElement('style');" +
