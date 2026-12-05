@@ -284,6 +284,7 @@ internal object LionLearn {
         val picked = (pool.drop(start) + pool.take(start)).take(MAX_PAGES_PER_RUN)
         for (url in picked) {
             val page = runCatching { fetchPage(url) }.getOrNull() ?: continue
+            runCatching { com.lion.ai.knowledge.LionKb.get()?.ingest(url, page.first, page.second, "docs") }
             for (p in passages(page.second).take(MAX_PASSAGES_PER_PAGE)) {
                 val q = page.first + " — " + p.take(110)
                 if (store.add(q, p, hostOf(url), "source")) added++

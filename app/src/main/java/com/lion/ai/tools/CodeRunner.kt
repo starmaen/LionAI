@@ -77,6 +77,43 @@ object CodeRunner {
         return LinuxEnv.run(context, "$command ${shQuote(guest)}", 20, FileTools.root(context))
     }
 
+    /**
+     * فحص صياغة لمقتطف كود دون تنفيذه (node --check / sh -n / ast.parse / JSON).
+     * يعيد null إن كانت اللغة غير قابلة للفحص هنا أو بيئة Linux/المفسّر غير متوفرة — فلا يُعدّ ذلك نجاحاً ولا فشلاً.
+     */
+    fun checkSnippet(context: Context, language: String, code: String): ShellResult? {
+        val lang = language.trim().lowercase()
+        if (code.isBlank() || code.length > 200_000) return null
+        if (lang == "json") {
+            return try {
+                val t = code.trim()
+                if (t.startsWith("[")) org.json.JSONArray(t) else org.json.JSONObject(t)
+                ShellResult(true, "JSON قابل للتحليل", 0, 0)
+            } catch (e: org.json.JSONException) {
+                ShellResult(false, "JSON غير صالح: ${e.message}", 1, 0)
+            }
+        }
+        val (ext, command) = when (lang) {
+            "js", "javascript", "node", "mjs" -> "js" to "node --check"
+            "sh", "bash", "shell" -> "sh" to "/bin/busybox sh -n"
+            "py", "python", "python3" -> "py" to "python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())'"
+            else -> return null
+        }
+        if (!LinuxEnv.ready(context)) return null
+        if (ext == "py" && !LinuxEnv.run(context, "command -v python3", 10).ok) return null
+        if (ext == "js" && !LinuxEnv.run(context, "command -v node", 10).ok) return null
+        val name = ".lion-chk-${UUID.randomUUID().toString().replace("-", "")}.$ext"
+        val file = File(FileTools.root(context), name)
+        return try {
+            file.writeText(code)
+            LinuxEnv.run(context, "$command /workspace/$name", 20, FileTools.root(context))
+        } catch (e: Exception) {
+            null
+        } finally {
+            runCatching { file.delete() }
+        }
+    }
+
     fun run(context: Context, language: String, code: String, timeoutSec: Int = 30): ShellResult {
         val plan = plan(language) ?: return ShellResult(
             false, "التشغيل مدعوم لـ JavaScript/TypeScript وShell/Bash وSQL/SQLite.", 126, 0
