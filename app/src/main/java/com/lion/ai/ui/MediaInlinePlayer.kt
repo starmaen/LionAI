@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -72,7 +74,9 @@ import kotlinx.coroutines.withContext
  *     (المدمج في الملف إن وُجد).
  *  3. الفيديو المباشر يُرسم على TextureView (انظر lion_texture_player.xml) لأن SurfaceView داخل قائمة
  *     قابلة للتمرير يظهر أسود أو يختفي.
- *  4. لا شيء يفتح شاشة كاملة تلقائياً: المشاهدة تتم داخل الدردشة، و«كامل» زر اختياري فقط.
+ *  4. لا شيء يفتح شاشة كاملة تلقائياً: المشاهدة تتم داخل الدردشة، و«كامل» خيار اختياري فقط.
+ *  5. (LION-MEDIA-GEAR) صندوق «حجم / حفظ / كامل» كان يغطي أعلى الفيديو دائماً؛ صار مطويّاً
+ *     داخل زر إعدادات صغير ⚙ بزاوية الفيديو، وتظهر خياراته في قائمة منسدلة عند الضغط عليه.
  *
  * التشغيل يمرّ عبر [MediaPlayback] المشترك + [MediaPlaybackService]، فيستمر بالخلفية
  * ويظهر عنصر تحكم مصغّر أسفل الشاشة ([MiniPlayerBar]) بعد التمرير بعيداً.
@@ -94,6 +98,8 @@ internal fun InlineMediaPlayer(
     var embedStarted by remember(plan.url) { mutableStateOf(false) }
     // حجم العرض يختاره المستخدم: صغير / عادي / كبير (يبقى للبطاقة).
     var sizeMode by remember(plan.url) { mutableStateOf(1) }
+    // قائمة الإعدادات المنسدلة (⚙): تحوي الحجم والحفظ والشاشة الكاملة بدل صندوق دائم فوق الفيديو.
+    var menuOpen by remember(plan.url) { mutableStateOf(false) }
     val saveScope = rememberCoroutineScope()
     var saving by remember(plan.url) { mutableStateOf(false) }
 
@@ -208,37 +214,50 @@ internal fun InlineMediaPlayer(
                             .fillMaxWidth().padding(6.dp), maxLines = 2
                     )
                 }
-                Surface(
-                    color = Color(0xAA000000), shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = { sizeMode = (sizeMode + 1) % 3 }) {
-                            Text(
-                                "⤢ " + listOf("صغير", "عادي", "كبير")[sizeMode],
-                                color = Color.White, fontSize = 10.sp
-                            )
-                        }
-                        TextButton(onClick = {
-                            if (!saving) {
-                                saving = true
-                                Toast.makeText(context, "يُنزَّل ثم يُحفظ على الهاتف…", Toast.LENGTH_SHORT).show()
-                                saveScope.launch {
-                                    val saved = saveMediaToPhone(context, plan.url)
-                                    saving = false
-                                    Toast.makeText(
-                                        context,
-                                        saved?.let { "حُفظ في $it" } ?: "تعذّر الحفظ — تأكد من تثبيت yt-dlp والشبكة",
-                                        Toast.LENGTH_LONG
-                                    ).show()
+                // LION-MEDIA-GEAR: زر إعدادات صغير بدل الصندوق العريض (حجم/حفظ/كامل) الذي كان يغطي الفيديو.
+                Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) {
+                    Box(
+                        Modifier
+                            .size(30.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color(0x99000000))
+                            .clickable { menuOpen = true },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("⚙", color = Color.White, fontSize = 15.sp)
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        // الحجم يتبدّل دوّارياً والقائمة تبقى مفتوحة لرؤية التغيير مباشرة.
+                        DropdownMenuItem(
+                            text = { Text("⤢ الحجم: " + listOf("صغير", "عادي", "كبير")[sizeMode]) },
+                            onClick = { sizeMode = (sizeMode + 1) % 3 }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (saving) "… جارٍ الحفظ" else "⬇ حفظ على الهاتف") },
+                            onClick = {
+                                menuOpen = false
+                                if (!saving) {
+                                    saving = true
+                                    Toast.makeText(context, "يُنزَّل ثم يُحفظ على الهاتف…", Toast.LENGTH_SHORT).show()
+                                    saveScope.launch {
+                                        val saved = saveMediaToPhone(context, plan.url)
+                                        saving = false
+                                        Toast.makeText(
+                                            context,
+                                            saved?.let { "حُفظ في $it" } ?: "تعذّر الحفظ — تأكد من تثبيت yt-dlp والشبكة",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
                                 }
                             }
-                        }) {
-                            Text(if (saving) "… جارٍ" else "⬇ حفظ", color = Color.White, fontSize = 10.sp)
-                        }
-                        TextButton(onClick = onFullScreen) {
-                            Text("⛶ كامل", color = Color.White, fontSize = 10.sp)
-                        }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("⛶ شاشة كاملة") },
+                            onClick = {
+                                menuOpen = false
+                                onFullScreen()
+                            }
+                        )
                     }
                 }
             }
