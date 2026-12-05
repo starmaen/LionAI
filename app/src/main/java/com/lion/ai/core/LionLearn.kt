@@ -202,7 +202,6 @@ internal object LionLearn {
     private const val PREF_LAST_INGEST = "lion_learn_last_ingest"
     private const val INGEST_EVERY_MS = 24L * 3600 * 1000
     private const val MAX_PAGES_PER_RUN = 6
-    private const val MAX_PASSAGES_PER_PAGE = 12
 
     /** مصادر افتراضية عامة (جلبها أفضل جهد؛ فشل أي رابط لا يؤثر). */
     val DEFAULT_SOURCES = listOf(
