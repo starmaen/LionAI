@@ -370,6 +370,27 @@ internal fun YouTubeStage(
 
     LaunchedEffect(embed) { onReady() }
 
+    // آخر تضمين طُلب تحميله، وكود خطأ مشغّل يوتيوب (0 = سليم). سابقاً كان التحميل بـloadUrl على /embed/
+    // بلا Referer فيرفضه يوتيوب بخطأ 153 وتبقى الساحة سوداء بلا أي رسالة (شكوى «شاشة سوداء لا صوت ولا صورة»).
+    var requested by remember { mutableStateOf("") }
+    var ytError by remember { mutableStateOf(0) }
+
+    /** فيديو/قائمة يوتيوب: صفحة IFrame API بأصل يوتيوب (مُحيل صالح)؛ غير ذلك رابط عادي. */
+    fun loadEmbed(web: WebView, target: String, auto: Boolean, start: Int) {
+        val id = MediaLinks.youtubeId(target)
+        val list = MediaLinks.playlistId(target)
+        if (id.isBlank() && list.isBlank()) {
+            web.loadUrl(target)
+            return
+        }
+        ytError = 0
+        web.loadDataWithBaseURL(
+            MediaLinks.EMBED_BASE,
+            MediaLinks.embedPage(id, list, start, auto),
+            "text/html", "utf-8", null
+        )
+    }
+
     Box(Modifier.fillMaxSize()) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
@@ -377,6 +398,17 @@ internal fun YouTubeStage(
                 FrameLayout(ctx).apply {
                     holder = this
                     val web = WebView(ctx).apply {
+                        addJavascriptInterface(object {
+                            @android.webkit.JavascriptInterface
+                            fun ready(code: Int) {}
+
+                            @android.webkit.JavascriptInterface
+                            fun error(code: Int) {
+                                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                    ytError = if (code == 0) -2 else code
+                                }
+                            }
+                        }, "LionYT")
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         settings.mediaPlaybackRequiresUserGesture = false
@@ -417,7 +449,7 @@ internal fun YouTubeStage(
                                 }
                                 // التنقل إلى فيديو آخر داخل الشاشة يبقى هنا (بلا فتح متصفح خارجي).
                                 if (MediaLinks.youtubeId(target).isNotBlank() || MediaLinks.playlistId(target).isNotBlank()) {
-                                    view?.loadUrl(embed(target))
+                                    view?.let { loadEmbed(it, target, true, MediaLinks.startSeconds(target)) }
                                     return true
                                 }
                                 if (!MediaLinks.isYouTubeHost(target)) {
@@ -440,7 +472,7 @@ internal fun YouTubeStage(
                             override fun shouldOverrideUrlLoading(view: WebView?, target: String?): Boolean {
                                 val link = target.orEmpty()
                                 if (MediaLinks.youtubeId(link).isNotBlank()) {
-                                    view?.loadUrl(MediaLinks.embedUrl(MediaLinks.youtubeId(link), MediaLinks.startSeconds(link), true))
+                                    view?.let { loadEmbed(it, link, true, MediaLinks.startSeconds(link)) }
                                     return true
                                 }
                                 return false
@@ -458,8 +490,8 @@ internal fun YouTubeStage(
                                 )
                             }
                         }
-                        currentUrl = embed
-                        loadUrl(embed)
+                        requested = embed
+                        loadEmbed(this, url, autoPlay, startSec)
                     }
                     addView(web)
                 }
@@ -467,9 +499,39 @@ internal fun YouTubeStage(
             update = { frame ->
                 // إعادة التحميل عند تغيّر الرابط دون إعادة بناء الـWebView (يحفظ الحالة).
                 val web = frame.getChildAt(0) as? WebView ?: return@AndroidView
-                if (currentUrl != embed && embed.isNotBlank()) web.loadUrl(embed)
+                if (requested != embed && embed.isNotBlank()) {
+                    requested = embed
+                    loadEmbed(web, url, autoPlay, startSec)
+                }
             }
         )
+        if (ytError != 0) {
+            val reason = when (ytError) {
+                101, 150, 153 -> "صاحب الفيديو يمنع تشغيله داخل التطبيقات"
+                100 -> "الفيديو محذوف أو خاص"
+                -1 -> "تعذّر الاتصال بيوتيوب (تحقق من الإنترنت)"
+                else -> "تعذّر تشغيل الفيديو (كود $ytError)"
+            }
+            Column(
+                Modifier.fillMaxSize().background(Color(0xE6000000)).padding(20.dp),
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(reason, color = Color(0xFFEDEDED), fontSize = 14.sp)
+                TextButton(onClick = {
+                    val watch = MediaLinks.youtubeId(url).takeIf { it.isNotBlank() }
+                        ?.let { MediaLinks.watchUrl(it, startSec) } ?: url
+                    runCatching {
+                        context.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse(watch)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
+                }) { Text("فتح في يوتيوب", color = Color(0xFF8AB4F8), fontSize = 14.sp) }
+                TextButton(onClick = {
+                    holder?.let { f -> (f.getChildAt(0) as? WebView)?.let { loadEmbed(it, url, true, startSec) } }
+                }) { Text("إعادة المحاولة", color = Color(0xFFB0B0B0), fontSize = 13.sp) }
+            }
+        }
     }
 
     DisposableEffect(holder) {
