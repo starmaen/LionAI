@@ -44,9 +44,11 @@ object MediaRunner {
         return when (name) {
             FFMPEG, FFPROBE -> ShellTools.install(context, FFMPEG, timeoutSec).ok
             YTDLP -> {
-                // yt-dlp يُثبَّت بـ pip (أو حزمة النظام إن لم يوجد pip).
-                val pip = ShellTools.install(context, "pip:yt-dlp", timeoutSec.coerceAtLeast(420))
-                if (pip.ok) true else ShellTools.install(context, "yt-dlp", timeoutSec.coerceAtLeast(420)).ok
+                // كان يُطلب «pip:yt-dlp» ثم «yt-dlp» وكلاهما خارج القوائم المسموحة فيفشل دائماً.
+                // الآن: حزمة النظام (Alpine/pkg) ثم pip كاحتياط.
+                val sys = ShellTools.install(context, "yt-dlp", timeoutSec.coerceAtLeast(900))
+                if (sys.ok) true else ShellTools.install(context, "pip:yt-dlp", timeoutSec.coerceAtLeast(600)).ok &&
+                    ShellTools.available(context, YTDLP)
             }
             else -> false
         }
@@ -156,6 +158,30 @@ object MediaRunner {
             ?.filter { it.isFile && it.extension.lowercase() == ext }
             ?.maxByOrNull { it.lastModified() }
             ?: dir.listFiles()?.filter { it.isFile }?.maxByOrNull { it.lastModified() }
+    }
+
+    /**
+     * رابط بث مباشر لفيديو يوتيوب عبر yt-dlp لتشغيله بـExoPlayer (حجم قابل للتحكم، خلفية، بلا WebView).
+     * يجرّب صيغاً متعددة ثم يعيد المحاولة بمشغّل جافاسكربت node؛ يعيد null عند الفشل مع سبب في [onStatus].
+     */
+    fun resolveStream(context: Context, url: String, onStatus: (String) -> Unit = {}): String? {
+        onStatus("جارٍ تجهيز أداة التشغيل…")
+        if (!ensure(context, YTDLP, 900)) {
+            onStatus("تعذّر تثبيت yt-dlp — تحقق من الشبكة وفعّل بيئة Linux من أدوات المطوّر.")
+            return null
+        }
+        onStatus("جارٍ استخراج رابط البث…")
+        val format = MediaOps.quote("best[ext=mp4][protocol^=http]/best[protocol^=http]/best")
+        val base = "yt-dlp -g --no-warnings --no-playlist --no-progress -f $format "
+        var last = ""
+        for (extra in listOf("", "--js-runtimes node ")) {
+            val result = shell(context, base + extra + MediaOps.quote(url), 120)
+            val line = result.output.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("http") }
+            if (result.ok && line != null) return line
+            last = result.output.trim().takeLast(160)
+        }
+        onStatus("تعذّر استخراج البث" + if (last.isNotBlank()) ": $last" else "")
+        return null
     }
 
     /** ymDlp: معلومات فيديو بلا تنزيل (JSON). */

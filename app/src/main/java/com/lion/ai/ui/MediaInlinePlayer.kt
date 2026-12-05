@@ -89,6 +89,8 @@ internal fun InlineMediaPlayer(
     var state by remember { mutableStateOf(MediaPlayback.state()) }
     // يوتيوب: الغلاف أولاً، ولا يُركّب WebView إلا بعد ضغطة المستخدم (توفير بيانات وذاكرة).
     var embedStarted by remember(plan.url) { mutableStateOf(false) }
+    // حجم العرض يختاره المستخدم: صغير / عادي / كبير (يبقى للبطاقة).
+    var sizeMode by remember(plan.url) { mutableStateOf(1) }
 
     DisposableEffect(Unit) {
         MediaPlaybackService.install(context)
@@ -131,15 +133,18 @@ internal fun InlineMediaPlayer(
         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
     ) {
         Column {
-            val stageRatio = when {
-                plan.engine != MediaEngine.Kind.EXO -> 16f / 9f
-                isAudio -> 16f / 9f
-                videoAspect > 0f -> videoAspect
+            val naturalRatio = when {
+                plan.engine == MediaEngine.Kind.EXO && isAudio -> 16f / 9f
+                // بثّ يوتيوب المباشر (yt-dlp) يُسجَّل بنفس الرابط فيُقاس بعده الحقيقي أيضاً.
+                videoAspect > 0f && isThis -> videoAspect
                 else -> 16f / 9f
             }
+            val stageRatio = if (sizeMode == 2) minOf(naturalRatio, 1.1f) else naturalRatio
+            val widthFraction = if (sizeMode == 0) 0.6f else 1f
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             Box(
                 Modifier
-                    .fillMaxWidth()
+                    .fillMaxWidth(widthFraction)
                     .aspectRatio(stageRatio)
                     .background(Color.Black)
             ) {
@@ -147,8 +152,9 @@ internal fun InlineMediaPlayer(
                     MediaEngine.Kind.IMAGE -> ImageStage(url = plan.url, title = title)
                     MediaEngine.Kind.EMBED ->
                         if (embedStarted) {
-                            YouTubeStage(
+                            YouTubeSmartStage(
                                 url = plan.url,
+                                title = title,
                                 startSec = plan.startSec,
                                 autoPlay = true,
                                 onOpenLink = { MediaScreenHost.play(it) },
@@ -201,10 +207,19 @@ internal fun InlineMediaPlayer(
                     color = Color(0xAA000000), shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
                 ) {
-                    TextButton(onClick = onFullScreen) {
-                        Text("⛶ كامل", color = Color.White, fontSize = 10.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { sizeMode = (sizeMode + 1) % 3 }) {
+                            Text(
+                                "⤢ " + listOf("صغير", "عادي", "كبير")[sizeMode],
+                                color = Color.White, fontSize = 10.sp
+                            )
+                        }
+                        TextButton(onClick = onFullScreen) {
+                            Text("⛶ كامل", color = Color.White, fontSize = 10.sp)
+                        }
                     }
                 }
+            }
             }
 
             if (plan.engine == MediaEngine.Kind.EXO) {
@@ -236,8 +251,8 @@ internal fun InlineMediaPlayer(
                 }
                 if (plan.engine == MediaEngine.Kind.EMBED) {
                     Text(
-                        "يوتيوب يعمل داخل البطاقة. الصوت يتوقف إن غادرت التطبيق (قيد التضمين نفسه) — " +
-                            "للاستماع في الخلفية: نزّل الملف من المكتبة أو استخدم رابطاً مباشراً.",
+                        if (isThis) "تشغيل مباشر: يستمر الصوت في الخلفية ويظهر الشريط المصغّر."
+                        else "يوتيوب يعمل داخل البطاقة، وإن لم يستجب ينتقل تلقائياً للتشغيل المباشر عبر yt-dlp.",
                         color = Color(0xFF8A8A8A), fontSize = 9.sp,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)
                     )
