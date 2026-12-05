@@ -277,8 +277,8 @@ object ToolAgent {
         "github_merge_pr", "github_dispatch", "github_get_run", "github_delete_branch",
         "code_doctor", "file_delete", "file_tree", "todo_write", "task_complete",
         "mcp_call", "mcp_list_tools",
-        "web_search", "news_search", "web_fetch", "web_images", "image_generate",
-        "media_tts", "media_stt", "media_info", "media_convert", "youtube_info"
+        "web_search", "news_search", "web_fetch", "web_images", "image_generate", "image_read",
+        "media_present", "media_search", "media_fetch", "media_download", "media_library", "media_do"
     )
 
     /** مع المستوى المرحلي: أدوات المرحلة الحالية وحدها + هذه الأساسيات (الخطة والإنهاء والقراءة والتعديل). */
