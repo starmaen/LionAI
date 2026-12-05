@@ -84,8 +84,11 @@ internal sealed interface Seg {
  * 6 علامة [[AUDIO:..]]، 7 علامة [[MEDIA:..]] لشاشة التلفزيون.
  */
 private val SEG_PATTERN = Regex(
-    "```([\\w+#.-]*)[ \\t]*\\r?\\n([\\s\\S]*?)```|\\[\\[FILE:([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]|!\\[(?:.*?)\\]\\(((?:https?://|data:image/|data:video/|data:audio/|file://)[^\\)]+)\\)|\\[\\[VIDEO:([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]|\\[\\[AUDIO:([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]|\\[\\[MEDIA:([^\\]]+)\\]\\]"
+    "```([\\w+#.-]*)[ \\t]*\\r?\\n([\\s\\S]*?)```|\\[\\[FILE:([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]|!\\[(?:.*?)\\]\\(((?:https?://|data:image/|data:video/|data:audio/|file://)(?:[^()\\s]|\\([^()\\s]*\\))+)\\)|\\[\\[VIDEO:([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]|\\[\\[AUDIO:([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]|\\[\\[MEDIA:([^\\]]+)\\]\\]"
 )
+
+/** بقايا ترقيم/نقاط قائمة تبقى بعد استخراج رابط الوسيط من بند («- » أو «1.»): لا تُعرض نصاً. */
+private val STRAY_MARKS = Regex("^[\\s\\-*•·:>.()\\d]*$")
 
 internal fun parseSegments(rawText: String): List<Seg> {
     val text = com.lion.ai.core.MediaGuide.normalizeBareMedia(rawText)
@@ -94,7 +97,7 @@ internal fun parseSegments(rawText: String): List<Seg> {
     SEG_PATTERN.findAll(text).forEach { m ->
         if (m.range.first > cursor) {
             val chunk = text.substring(cursor, m.range.first).trim()
-            if (chunk.isNotBlank()) out.add(Seg.Text(chunk))
+            if (chunk.isNotBlank() && !STRAY_MARKS.matches(chunk)) out.add(Seg.Text(chunk))
         }
         val filePath = m.groups[3]?.value
         val mediaUrl = m.groups[4]?.value
@@ -125,7 +128,7 @@ internal fun parseSegments(rawText: String): List<Seg> {
     }
     if (cursor < text.length) {
         val tail = text.substring(cursor).trim()
-        if (tail.isNotBlank()) out.add(Seg.Text(tail))
+        if (tail.isNotBlank() && !STRAY_MARKS.matches(tail)) out.add(Seg.Text(tail))
     }
     return out
 }

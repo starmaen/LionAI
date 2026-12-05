@@ -79,9 +79,10 @@ class MediaPresentationTest {
     }
 
     @Test
-    fun inlineUrlInsideSentenceIsLeftAlone() {
-        val text = "الصورة هنا https://cdn.test/photo.jpg في الجملة"
-        assertEquals(text, com.lion.ai.core.MediaGuide.normalizeBareMedia(text))
+    fun inlineImageUrlInsideSentenceBecomesImageSegment() {
+        // سابقاً كانت تُترك رابطاً فتظهر «روابط للتنزيل» لا صوراً (شكوى المستخدم)؛ الآن تُعرض صورة.
+        val segs = com.lion.ai.ui.parseSegments("الصورة هنا https://cdn.test/photo.jpg في الجملة")
+        assertEquals(listOf("https://cdn.test/photo.jpg"), segs.filterIsInstance<com.lion.ai.ui.Seg.Image>().map { it.url })
     }
 
     @Test

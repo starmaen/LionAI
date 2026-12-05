@@ -71,7 +71,8 @@ object MediaGuide {
      * الصوت أولاً إلى [[MEDIA:]] (يفتح مشغّلاً حقيقياً بتحكم كامل)، ثم الصور/الفيديو إلى ![]().
      */
     fun normalizeBareMedia(text: String): String {
-        val withAudio = BARE_AUDIO.replace(text) { com.lion.ai.media.MediaLinks.marker(it.groupValues[1]) }
+        val linkified = MediaLinkify.apply(text)
+        val withAudio = BARE_AUDIO.replace(linkified) { com.lion.ai.media.MediaLinks.marker(it.groupValues[1]) }
         return BARE.replace(withAudio) { "![](" + it.groupValues[1] + ")" }
     }
 }

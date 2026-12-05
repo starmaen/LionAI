@@ -71,7 +71,7 @@ fun ModePickerDialog(
         text = {
             Column {
                 Text(
-                    "الكبسولة: اختر وضع المحادثة أو الوسائط. تبديل الوضع يبقى داخل المحادثة الحالية نفسها دون فتح صفحة جديدة، ويبقى سياق الحوار محفوظاً. الأدوات والتعليمات تتبع الاختيار ابتداءً من الرسالة التالية.",
+                    "الكبسولة: اختر وضع المحادثة (عام، المطوّر، الوسائط). تبديل الوضع يبقى داخل المحادثة الحالية نفسها دون فتح صفحة جديدة، ويبقى سياق الحوار محفوظاً. الأدوات والتعليمات تتبع الاختيار ابتداءً من الرسالة التالية.",
                     color = Color(0xFFB8B8B8),
                     fontSize = 11.sp,
                     lineHeight = 17.sp
@@ -114,40 +114,6 @@ fun ModePickerDialog(
                                 lineHeight = 14.sp
                             )
                         }
-                    }
-                }
-                // الخيار الثالث في الكبسولة: الوسائط — مشغّل كامل مستقل (يوتيوب/أغاني/أفلام/صور)
-                // مع مكتبة وتشغيل بالخلفية أثناء الدردشة أو البرمجة.
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 3.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xFF1B1B1B))
-                        .border(1.dp, Color(0xFF2A2A2A), RoundedCornerShape(14.dp))
-                        .clickable {
-                            onDismiss()
-                            onOpenMedia()
-                        }
-                        .padding(vertical = 10.dp, horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("🎬", fontSize = 20.sp)
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            "الوسائط",
-                            color = Color.White,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            "شاشة تشغيل كاملة: يوتيوب وأغاني وأفلام وصور، مكتبة، وتشغيل بالخلفية أثناء الدردشة أو البرمجة.",
-                            color = Color(0xFF9A9A9A),
-                            fontSize = 10.sp,
-                            lineHeight = 14.sp
-                        )
                     }
                 }
             }

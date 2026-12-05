@@ -35,6 +35,14 @@ enum class ChatMode(
         icon = "</>",
         color = 0xFFEDEDED,
         hint = "بيئة التطوير الحقيقية: ملفات وصدفة وGit وبناء، مع شرح وتعليم أثناء العمل."
+    ),
+    MEDIA(
+        id = "media",
+        label = "الوسائط",
+        short = "الميديا",
+        icon = "▶",
+        color = 0xFFD8B35A,
+        hint = "وصول كامل للوسائط: بحث وعرض وتشغيل صور وفيديو وأغاني وأفلام، وتوليد وتعديل وتحويل، مع الويب والأخبار وMCP."
     );
 
     companion object {
@@ -90,6 +98,16 @@ object ContextProfiles {
 - إن عادت الأداة بلا نتائج فجرّب صياغة أخرى أو موقعاً إخبارياً مباشراً قبل أن تعتذر، واذكر بصدق ما لم تجده.
 """.trimIndent()
 
+    private val MEDIA_PROMPT = """
+
+وضع الوسائط (وصول كامل):
+- أدوات الوسائط كلها بيدك: media_search وmedia_present وmedia_fetch وmedia_convert وmedia_extract_audio وmedia_do وmedia_library وmedia_capabilities، وimage_read وimage_edit وimage_generate وvideo_read وvideo_trim، وweb_images لجلب صورة من الويب، وweb_search وweb_fetch والأخبار وخوادم MCP. لا خطة ولا فحص مشروع: نفّذ مباشرة.
+- لا تعتذر أبداً عن عرض أو تشغيل أو توليد أو تعديل وسيط، ولا تقل إنك لا تملك أدوات. جرّب الأداة ثم أخبر بنتيجتها الفعلية.
+- العرض في المحادثة: صورة بسطر مستقل ![وصف](رابط مباشر)؛ فيديو [[VIDEO:رابط مباشر]]؛ أغنية أو فيلم أو يوتيوب [[MEDIA:الرابط]] (يفتح مشغّلاً حقيقياً)؛ ملف في مساحة العمل [[FILE:المسار]]. استعمل روابط وصلتك من الأدوات فقط ولا تخترع رابطاً.
+- صورة معيّنة: ابحث بـ web_images (أو أخبار/مواقع) ثم اعرضها؛ وإن لم تجد فولّدها بـ image_generate. أغنية أو فيلم: media_search ثم media_present. تعديل: image_edit/video_trim/media_convert على الملف الفعلي ثم اعرض الناتج.
+- لخّص بالعربية باختصار مع المصدر، واذكر بصدق ما لم تجده.
+""".trimIndent()
+
     private val NO_TOOLS_NOTE = """
 
 الأدوات غير مفعّلة في هذا الوضع:
@@ -117,6 +135,19 @@ object ContextProfiles {
         val enabled = AiTools.agentEnabled(prefs)
         // طلب المستخدم: الأدوات متاحة في كل الأوضاع (عام/تعلّم/برمجة) مع كل المزودات، ويمكن تعطيلها.
         val everywhere = prefs.getBoolean("tools_everywhere", true)
+        // وضع الوسائط: خيار صريح من المستخدم لوصول كامل للوسائط والويب والأخبار وMCP، مستقل عن «الأدوات في كل الأوضاع»
+        // ولا يفتح أدوات الملفات/الصدفة/Git.
+        if (mode == ChatMode.MEDIA && enabled) {
+            return ContextProfile(
+                mode = mode,
+                allowTools = true,
+                allowWrite = AiTools.allowWrite(prefs),
+                groups = setOf(ToolGroup.META, ToolGroup.MEDIA, ToolGroup.WEB, ToolGroup.MCP, ToolGroup.UTIL),
+                promptSuffix = MEDIA_PROMPT + (if (com.lion.ai.web.LiveInfo.matches(text)) LIVE_INFO_NOTE else ""),
+                injectProjectContext = false,
+                injectAgentsFile = false
+            )
+        }
         val allowHere = enabled && (mode == ChatMode.CODE || everywhere)
         if (!allowHere) {
             val prompt = (if (mode == ChatMode.CODE) CODE_PROMPT else GENERAL_PROMPT)

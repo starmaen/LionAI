@@ -38,6 +38,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.ImageLoader
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import coil.decode.GifDecoder
 import coil.decode.ImageDecoderDecoder
 import com.lion.ai.data.FileDelivery
@@ -76,6 +77,25 @@ private fun mediaImageLoader(context: Context): ImageLoader = synchronized(Media
         }
         .build()
         .also { sharedLoader = it }
+}
+
+private const val BROWSER_UA =
+    "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
+
+/**
+ * طلب صورة بترويسات متصفح: أغلب CDN الأخبار وويكيميديا ترفض User-Agent الافتراضي لـOkHttp (403)
+ * أو تشترط Referer من موقعها، فكانت الصور تفشل وتظهر كرابط بدل صورة.
+ */
+private fun imageRequest(context: Context, model: Any, url: String): ImageRequest {
+    val builder = ImageRequest.Builder(context).data(model).crossfade(true)
+    if (url.startsWith("http://") || url.startsWith("https://")) {
+        builder.addHeader("User-Agent", BROWSER_UA)
+        builder.addHeader("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+        runCatching { Uri.parse(url) }.getOrNull()?.let { u ->
+            if (!u.scheme.isNullOrBlank() && !u.host.isNullOrBlank()) builder.addHeader("Referer", u.scheme + "://" + u.host + "/")
+        }
+    }
+    return builder.build()
 }
 
 private object MediaCardsLock
@@ -134,10 +154,27 @@ private fun MediaActions(source: String) {
 @Composable
 internal fun ImageCard(url: String) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val loader = remember { mediaImageLoader(context) }
-    val model = remember(url) { mediaModel(url) }
+    val baseModel = remember(url) { mediaModel(url) }
+    var fallback by remember(url) { mutableStateOf<Any?>(null) }
+    var triedFallback by remember(url) { mutableStateOf(false) }
+    val model = fallback ?: baseModel
+    val shownUrl = if (fallback != null) "file://" + (fallback as File).absolutePath else url
     var full by remember { mutableStateOf(false) }
     var failed by remember(url) { mutableStateOf(false) }
+    // فشل التحميل المباشر (حجب/تحويلات/ترويسات): جلب الملف عبر المُنزِّل (مُحيل + كوكيز + تتبّع تحويلات) ثم عرضه محلياً.
+    val onLoadError: () -> Unit = {
+        if (!triedFallback && (url.startsWith("http://") || url.startsWith("https://"))) {
+            triedFallback = true
+            scope.launch {
+                val file = withContext(Dispatchers.IO) { runCatching { MediaDownloader.toWorkspace(context, url) }.getOrNull() }
+                if (file != null && file.isFile && file.length() > 0) fallback = file else failed = true
+            }
+        } else {
+            failed = true
+        }
+    }
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = Color(0xFF1E1E1E),
@@ -145,7 +182,7 @@ internal fun ImageCard(url: String) {
     ) {
         Column {
             if (failed) {
-                // فشل تحميل الصورة (رابط منتهي/محجوب): بطاقة واضحة بدل مربع أسود صامت،
+                // فشل التحميل والمحاولة البديلة معاً: بطاقة واضحة بدل مربع أسود صامت،
                 // والتنزيل/المشاركة يبقيان متاحين لأن الملف قد يكون سليماً على الخادم.
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(12.dp),
@@ -160,7 +197,7 @@ internal fun ImageCard(url: String) {
                 }
             } else {
                 AsyncImage(
-                    model = model,
+                    model = imageRequest(context, model, shownUrl),
                     contentDescription = "صورة من المحادثة",
                     imageLoader = loader,
                     modifier = Modifier
@@ -168,7 +205,7 @@ internal fun ImageCard(url: String) {
                         .clip(RoundedCornerShape(12.dp))
                         .clickable { full = true },
                     contentScale = ContentScale.FillWidth,
-                    onError = { failed = true }
+                    onError = { onLoadError() }
                 )
             }
             MediaActions(url)
@@ -184,7 +221,7 @@ internal fun ImageCard(url: String) {
                 contentAlignment = Alignment.Center
             ) {
                 AsyncImage(
-                    model = model,
+                    model = imageRequest(context, model, shownUrl),
                     contentDescription = "صورة بملء الشاشة",
                     imageLoader = loader,
                     modifier = Modifier.fillMaxSize(),

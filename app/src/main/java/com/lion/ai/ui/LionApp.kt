@@ -2696,6 +2696,10 @@ fun LionApp() {
                 showSettings = false
                 hubCategory = HubCategory.MEDIA
             },
+            onOpenMediaLibrary = {
+                showSettings = false
+                showMediaSheet = true
+            },
             onOpenGitHub = {
                 showSettings = false
                 showGitHub = true
