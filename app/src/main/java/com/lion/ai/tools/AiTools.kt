@@ -585,6 +585,10 @@ object AiTools {
                 "خبر|اخبار|news|article|مقال|مقالات|صحيفه|مجله|تقرير)"
         )
         if (web.containsMatchIn(t)) groups.add(ToolGroup.WEB)
+        if (com.lion.ai.web.LiveInfo.isNews(text) || com.lion.ai.web.WebNews.isNewsQuery(text)) {
+            groups.add(ToolGroup.WEB)
+            groups.add(ToolGroup.MEDIA)
+        }
         val mediaExtra = Regex(
             "(صوت|صوتيه|صوتي|فيديو|يوتيوب|youtube|youtu\\.be|audio|video|media|tts|stt|whisper|ffmpeg|" +
                 "موسيقى|اغنيه|تحويل|استخراج|تفريغ|ترجمه صوتيه|توليد صوره|ارسم|ولّد|ولد)"

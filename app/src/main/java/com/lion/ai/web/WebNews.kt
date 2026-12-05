@@ -38,6 +38,7 @@ object WebNews {
     private val TECH = Regex("(تقن|تكنولوج|ذكاء اصطناعي|هاتف|ابل|جوجل|اندرويد|\\btech|\\bai\\b|apple|google|openai|software|phone)")
     private val SPORTS = Regex("(رياض|كره|مباراه|مباريات|دوري|كاس|بطول|لاعب|sport|football|soccer|\\bnba\\b|\\bmatch|league)")
     private val BUSINESS = Regex("(اقتصاد|اسهم|بورصه|نفط|ذهب|دولار|business|market|stocks|economy|\\boil\\b)")
+    private val ARTS = Regex("(سينما|فلم|فيلم|مهرجان|اوسكار|مسلسل|موسيقى|فن|ثقاف|cinema|movie|film|oscar|festival|culture|arts)")
     private val WORLD = Regex("(عالم|دول|world|global)")
     private val FILLER = Regex(
         "(اخر|احدث|اهم|الاخبار|اخبار|خبر|العالميه|العالم|اليوم|الان|عاجل|ماذا|حدث|جديد|لي|هل|ما|هي|" +
@@ -57,7 +58,11 @@ object WebNews {
 
     fun formatForTool(sources: List<WebSource>): String =
         sources.mapIndexed { i, s ->
-            "[${i + 1}] ${s.title}\n${s.url}${if (s.snippet.isNotBlank()) "\n${s.snippet}" else ""}"
+            val imgRegex = Regex("""🖼\s*(https?://\S+)""")
+            val imgMatch = imgRegex.find(s.snippet)
+            val cleanSnippet = s.snippet.replace(imgRegex, "").trim()
+            val imgLine = imgMatch?.groupValues?.get(1)?.let { "\n![${s.title}]($it)" }.orEmpty()
+            "[${i + 1}] ${s.title}\n${s.url}${if (cleanSnippet.isNotBlank()) "\n$cleanSnippet" else ""}$imgLine"
         }.joinToString("\n\n")
 
     fun isNewsQuery(text: String): Boolean = NEWS_INTENT.containsMatchIn(norm(text))
@@ -66,6 +71,7 @@ object WebNews {
         val n = norm(text)
         return when {
             SPORTS.containsMatchIn(n) -> Topic.SPORTS
+            ARTS.containsMatchIn(n) -> Topic.ARTS
             TECH.containsMatchIn(n) -> Topic.TECH
             POLITICS.containsMatchIn(n) -> Topic.POLITICS
             BUSINESS.containsMatchIn(n) -> Topic.BUSINESS
@@ -99,6 +105,8 @@ object WebNews {
             Topic.SPORTS -> {
                 feeds += "Google News" to gTopic("SPORTS", arabic)
                 feeds += "BBC Sport" to "https://feeds.bbci.co.uk/sport/rss.xml"
+                feeds += "ESPN" to "https://www.espn.com/espn/rss/news"
+                feeds += "Sky Sports" to "https://www.skysports.com/rss/12040"
             }
             Topic.TECH -> {
                 feeds += "Google News" to gTopic("TECHNOLOGY", arabic)
@@ -111,6 +119,8 @@ object WebNews {
             Topic.ARTS -> {
                 feeds += "Google News" to gTopic("ENTERTAINMENT", arabic)
                 feeds += "BBC Entertainment" to "https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml"
+                feeds += "Variety" to "https://variety.com/feed/"
+                feeds += "The Guardian Culture" to "https://www.theguardian.com/culture/rss"
             }
             Topic.POLITICS -> {
                 feeds += "Google News" to gSearch(if (arabic) "سياسة" else "politics", arabic)
@@ -124,6 +134,9 @@ object WebNews {
                 feeds += "Google News World" to gTopic("WORLD", arabic)
                 feeds += "BBC Arabic" to "https://feeds.bbci.co.uk/arabic/rss.xml"
                 feeds += "Al Jazeera" to "https://www.aljazeera.com/xml/rss/all.xml"
+                feeds += "DW Arabic" to "https://rss.dw.com/xml/rss-ar-all"
+                feeds += "France 24" to "https://www.france24.com/ar/rss"
+                feeds += "Sky News Arabia" to "https://www.skynewsarabia.com/rss"
                 feeds += "Bing News" to "https://www.bing.com/news/search?q=${URLEncoder.encode(if (arabic) "أخبار اليوم" else "world news", "UTF-8")}&format=rss"
             }
         }
