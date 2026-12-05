@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lion.ai.data.FileDelivery
+import com.lion.ai.data.MediaDownloader
 import com.lion.ai.media.MediaLibrary
 import com.lion.ai.media.MediaOps
 import com.lion.ai.media.MediaRunner
@@ -215,7 +216,17 @@ internal fun MediaLibraryPickerSheet(
                             onDownload = {
                                 scope.launch {
                                     val saved = withContext(Dispatchers.IO) {
+                                        // ملف محلي أولاً. عنصر مستورد من رابط (مساره هو الرابط نفسه):
+                                        // كان التنزيل يفشل دائماً بـ«تعذّر الحفظ» لأن الملف ليس على القرص —
+                                        // نجلبه الآن من رابطه الأصلي ثم نحفظه في Download/LionAI.
                                         val file = runCatching { FileTools.file(context, entry.path) }.getOrNull()
+                                            ?.takeIf { it.isFile }
+                                            ?: run {
+                                                val src = entry.originUrl.ifBlank { entry.path }
+                                                if (src.startsWith("http")) {
+                                                    runCatching { MediaDownloader.toWorkspace(context, src) }.getOrNull()
+                                                } else null
+                                            }
                                         file?.let { FileDelivery.saveFile(context, it) }
                                     }
                                     Toast.makeText(

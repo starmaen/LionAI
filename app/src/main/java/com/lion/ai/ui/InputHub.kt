@@ -806,7 +806,6 @@ internal fun LionComposer(
     onVoice: () -> Unit,
     onChooseModel: () -> Unit,
     onOpenMode: () -> Unit,
-    onOpenMedia: () -> Unit = {},
     onToggleAuto: () -> Unit,
     onOpenCategory: (HubCategory) -> Unit,
     onStop: () -> Unit,
@@ -1030,7 +1029,7 @@ internal fun LionComposer(
                                 Icon(Icons.Filled.Mic, null, tint = Color(0xFFCCCCCC), modifier = Modifier.size(20.dp))
                             }
                             Spacer(Modifier.weight(1f))
-                            ChatOptionsBubble(mode, autoRoute, onOpenMode, onToggleAuto, onOpenSettings, onOpenMedia)
+                            ChatOptionsBubble(mode, autoRoute, onOpenMode, onToggleAuto, onOpenSettings)
                             Spacer(Modifier.width(2.dp))
                             IconButton(
                                 onClick = onChooseModel,
@@ -1076,8 +1075,7 @@ private fun ChatOptionsBubble(
     autoRoute: Boolean,
     onOpenMode: () -> Unit,
     onToggleAuto: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenMedia: () -> Unit = {}
+    onOpenSettings: () -> Unit
 ) {
     var open by remember { mutableStateOf(false) }
     val tint = Color(mode.color)
@@ -1102,11 +1100,6 @@ private fun ChatOptionsBubble(
             DropdownMenuItem(
                 text = { Text("${mode.icon} الوضع: ${mode.label} — تغيير", color = Color.White, fontSize = 13.sp) },
                 onClick = { open = false; onOpenMode() }
-            )
-            // خيار الوسائط في الكبسولة: شاشة تشغيل كاملة (يوتيوب/صوت/فيديو/صور + مكتبة).
-            DropdownMenuItem(
-                text = { Text("🎬 شاشة الوسائط — تشغيل ومكتبة", color = Color.White, fontSize = 13.sp) },
-                onClick = { open = false; onOpenMedia() }
             )
             DropdownMenuItem(
                 text = { Text(if (autoRoute) "التحويل إلى الاختيار اليدوي" else "التحويل إلى التلقائي", color = Color.White, fontSize = 13.sp) },

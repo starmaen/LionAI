@@ -140,6 +140,8 @@ object MediaDownloader {
                 }
                 if (code !in 200..299) return null
                 if (conn.contentLengthLong > MAX_BYTES) return null
+                // صفحة خطأ/جدار تسجيل دخول ليست وسيطاً: ارفض بدل حفظ ملف تالف بامتداد وسائط.
+                if ((conn.contentType ?: "").contains("text/html")) return null
                 val ext = MediaStash.extensionFor(conn.contentType.orEmpty()).takeIf { it != "bin" }
                     ?: extFromUrl(current) ?: "bin"
                 val out = File(dir, "media-${System.currentTimeMillis()}.$ext")

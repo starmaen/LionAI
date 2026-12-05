@@ -2968,10 +2968,6 @@ fun LionApp() {
             onSelect = { selected ->
                 showModePicker = false
                 chooseMode(selected)
-            },
-            onOpenMedia = {
-                showModePicker = false
-                showMediaSheet = true
             }
         )
     }
@@ -3321,7 +3317,6 @@ fun LionApp() {
                     onVoice = { startVoice() },
                     onChooseModel = { showModelSheet = true },
                     onOpenMode = { showModePicker = true },
-                    onOpenMedia = { showMediaSheet = true },
                     onToggleAuto = {
                         autoRoute = !autoRoute
                         prefs.edit().putBoolean("auto_route", autoRoute).apply()

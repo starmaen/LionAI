@@ -105,25 +105,43 @@ object MediaRunner {
      * تنزيل رابط مباشر (ليس يوتيوب) داخل media/.
      * أولاً curl (أسرع مع إعادة المحاولات)، وإن فشل أو غابت الصدفة نستخدم مُنزِّل التطبيق
      * [com.lion.ai.data.MediaDownloader] (مُحيل متصفح + كوكيز + تحويلات) — كان التنزيل
-     * يفشل بصمت عند غياب curl أو رفض الخادم لأمر الطرفية («تنزيل الفيديو لا يعمل»).
+     * يفشل بصمت عند غياب curl أو رفض الخادم لأمر الطرفية («تنزيل الفيديو لا يعمل»). 
+     * وصفحات HTML التالفة تُرفض بدل حفظها كملف وسائط معطوب.
      */
     fun download(context: Context, url: String, nameHint: String = ""): File? {
         val ext = MediaLinks.extensionOf(url).ifBlank { "bin" }
         val base = nameHint.ifBlank { url.substringAfterLast('/').substringBefore('?') }.ifBlank { "download" }
         val target = uniqueOutput(context, base, ext)
-        val result = shell(
-            context,
-            "curl -L --fail --max-time 900 --retry 2 -A " + MediaOps.quote(BROWSER_UA) +
-                " -o " + MediaOps.quote(target.absolutePath) + " " + MediaOps.quote(url),
-            960
-        )
-        if (result.ok && target.length() > 0) return target
-        runCatching { if (target.length() == 0L) target.delete() }
-        return runCatching { com.lion.ai.data.MediaDownloader.toWorkspace(context, url) }.getOrNull()
+        val result = runCatching {
+            shell(
+                context,
+                "curl -L --fail --max-time 900 --retry 2 -A " + MediaOps.quote(BROWSER_UA) +
+                    " -o " + MediaOps.quote(target.absolutePath) + " " + MediaOps.quote(url),
+                960
+            )
+        }.getOrNull()
+        if (result != null && result.ok && target.length() > 0 && !looksLikeHtml(target)) return target
+        runCatching { target.delete() }
+        val viaApp = runCatching { com.lion.ai.data.MediaDownloader.toWorkspace(context, url) }.getOrNull()
+        if (viaApp != null && looksLikeHtml(viaApp)) {
+            runCatching { viaApp.delete() }
+            return null
+        }
+        return viaApp
     }
 
     private const val BROWSER_UA =
         "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
+
+    /** أول بايتات تلمّح لصفحة HTML؟ (خطأ خادم/جدار تسجيل دخول محفوظ بامتداد وسائط) */
+    private fun looksLikeHtml(file: File): Boolean = runCatching {
+        val head = file.inputStream().use { input ->
+            val buffer = ByteArray(256)
+            val n = input.read(buffer)
+            if (n <= 0) "" else String(buffer, 0, n, Charsets.ISO_8859_1).lowercase()
+        }
+        head.contains("<!doctype html") || head.contains("<html")
+    }.getOrDefault(false)
 
     /** تنزيل من يوتيوب/استضافة عبر yt-dlp. */
     fun fetchWithYtDlp(context: Context, url: String, audioOnly: Boolean, format: String = ""): File? {
