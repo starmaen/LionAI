@@ -585,7 +585,10 @@ object AiTools {
                 "خبر|اخبار|news|article|مقال|مقالات|صحيفه|مجله|تقرير)"
         )
         if (web.containsMatchIn(t)) groups.add(ToolGroup.WEB)
-        if (com.lion.ai.web.LiveInfo.isNews(text) || com.lion.ai.web.WebNews.isNewsQuery(text)) {
+        if (com.lion.ai.web.LiveInfo.isNews(text) ||
+            com.lion.ai.web.WebNews.isNewsQuery(text) ||
+            com.lion.ai.web.WebGrounding.explicitlyRequested(text)
+        ) {
             groups.add(ToolGroup.WEB)
             groups.add(ToolGroup.MEDIA)
         }

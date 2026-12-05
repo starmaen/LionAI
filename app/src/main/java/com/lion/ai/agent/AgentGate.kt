@@ -146,9 +146,9 @@ internal object AgentGate {
 
     private val MEDIA_OR_WEB_OR_MCP = Regex(
         "(?:https?://|\\bmcp\\b|context7|deepwiki|\\bexa\\b|jina|keenable|parallel|" +
-            "يوتيوب|youtube|youtu\\.be|فيديو|صوت|صوتيه|صوتي|صوره|صور|موسيقى|اغنيه|" +
+            "(?<![\\p{L}])(?:يوتيوب|youtube|youtu\\.be|فيديو|صوت|صوتيه|صوتي|صوره|موسيقى|اغنيه|" +
             "توليد|ارسم|ولّد|ولد|استخراج|تحويل|تفريغ|ترجمه صوتيه|" +
-            "audio|video|image|tts|stt|whisper|ffmpeg|media|news|اخبار|موجز|نشره)"
+            "audio|video|image|tts|stt|whisper|ffmpeg|media|news|اخبار|موجز|نشره)(?![\\p{L}]))"
     )
 
     fun needsWebMcpOrMedia(text: String): Boolean {
