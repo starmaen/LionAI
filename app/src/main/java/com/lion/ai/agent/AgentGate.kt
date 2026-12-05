@@ -134,7 +134,7 @@ internal object AgentGate {
             ChatMode.CODE -> hasTarget(text) ||
                 (FAILURE.containsMatchIn(text) && BUILD_CONTEXT.containsMatchIn(text)) ||
                 Regex("(?:stack\\s?trace|gradle|commit)").containsMatchIn(text)
-            ChatMode.GENERAL -> GENERAL_REPO.containsMatchIn(text)
+            ChatMode.GENERAL, ChatMode.MEDIA -> GENERAL_REPO.containsMatchIn(text)
         }
     }
 
@@ -146,7 +146,7 @@ internal object AgentGate {
 
     private val MEDIA_OR_WEB_OR_MCP = Regex(
         "(?:https?://|\\bmcp\\b|context7|deepwiki|\\bexa\\b|jina|keenable|parallel|" +
-            "(?<![\\p{L}])(?:يوتيوب|youtube|youtu\\.be|فيديو|صوت|صوتيه|صوتي|صوره|موسيقى|اغنيه|" +
+            "(?<![\\p{L}])(?:يوتيوب|youtube|youtu\\.be|فيديو|صوت|صوتيه|صوتي|صوره|صور|موسيقى|اغنيه|اغاني|اغنيات|فيلم|افلام|مسلسل|مسلسلات|مقطع|كليب|" +
             "توليد|ارسم|ولّد|ولد|استخراج|تحويل|تفريغ|ترجمه صوتيه|" +
             "audio|video|image|tts|stt|whisper|ffmpeg|media|news|اخبار|موجز|نشره)(?![\\p{L}]))"
     )
