@@ -52,8 +52,7 @@ fun ChatModeBadge(
 fun ModePickerDialog(
     current: ChatMode,
     onDismiss: () -> Unit,
-    onSelect: (ChatMode) -> Unit,
-    onOpenMedia: () -> Unit = {}
+    onSelect: (ChatMode) -> Unit
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -71,7 +70,7 @@ fun ModePickerDialog(
         text = {
             Column {
                 Text(
-                    "الكبسولة: اختر وضع المحادثة (عام، المطوّر، الوسائط). تبديل الوضع يبقى داخل المحادثة الحالية نفسها دون فتح صفحة جديدة، ويبقى سياق الحوار محفوظاً. الأدوات والتعليمات تتبع الاختيار ابتداءً من الرسالة التالية.",
+                    "اختر وضع المحادثة: عام أو مطوّر أو وسائط. تبديل الوضع يبقى داخل المحادثة الحالية نفسها دون فتح صفحة جديدة، ويبقى سياق الحوار محفوظاً. الأدوات والتعليمات تتبع الاختيار ابتداءً من الرسالة التالية.",
                     color = Color(0xFFB8B8B8),
                     fontSize = 11.sp,
                     lineHeight = 17.sp
@@ -116,6 +115,8 @@ fun ModePickerDialog(
                         }
                     }
                 }
+                // وضع الوسائط هو أحد أوضاع المحادثة الثلاثة (عام/مطوّر/وسائط) فينعرض
+                // تلقائياً في القائمة أعلاه — أُزيلت خانة الوسائط المستقلة القديمة.
             }
         },
         confirmButton = {
