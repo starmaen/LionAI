@@ -373,6 +373,17 @@ internal fun YouTubeStage(
     // بلا Referer فيرفضه يوتيوب بخطأ 153 وتبقى الساحة سوداء بلا أي رسالة (شكوى «شاشة سوداء لا صوت ولا صورة»).
     var requested by remember { mutableStateOf("") }
     var ytError by remember { mutableStateOf(0) }
+    var ytReady by remember { mutableStateOf(false) }
+    val webViewVersion = remember {
+        runCatching { android.webkit.WebView.getCurrentWebViewPackage()?.versionName }.getOrNull().orEmpty()
+    }
+    // مؤقّت كشف الصمت: إن لم يرد مشغّل يوتيوب بنجاح ولا بخطأ خلال 10 ثوانٍ (سكربت محجوب، WebView قديم، الشبكة)
+    // نُظهر ذلك صراحةً بدل شاشة سوداء بلا رسالة.
+    LaunchedEffect(requested) {
+        ytReady = false
+        kotlinx.coroutines.delay(10_000)
+        if (!ytReady && ytError == 0) ytError = -3
+    }
 
     /** فيديو/قائمة يوتيوب: صفحة IFrame API بأصل يوتيوب (مُحيل صالح)؛ غير ذلك رابط عادي. */
     fun loadEmbed(web: WebView, target: String, auto: Boolean, start: Int) {
@@ -400,7 +411,10 @@ internal fun YouTubeStage(
                         addJavascriptInterface(object {
                             @android.webkit.JavascriptInterface
                             fun ready(code: Int) {
-                                android.os.Handler(android.os.Looper.getMainLooper()).post { ytError = code }
+                                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                    ytReady = true
+                                    ytError = 0
+                                }
                             }
 
                             @android.webkit.JavascriptInterface
@@ -501,8 +515,9 @@ internal fun YouTubeStage(
                 101, 150, 153 -> "صاحب الفيديو يمنع تشغيله داخل التطبيقات"
                 100 -> "الفيديو محذوف أو خاص"
                 -1 -> "تعذّر الاتصال بيوتيوب (تحقق من الإنترنت)"
+                -3 -> "مشغّل يوتيوب لم يستجب خلال 10 ثوانٍ (سكربت محجوب أو WebView قديم أو شبكة بطيئة)"
                 else -> "تعذّر تشغيل الفيديو (كود $ytError)"
-            }
+            } + "\n[كود $ytError · WebView ${webViewVersion.ifBlank { "؟" }}]"
             Column(
                 Modifier.fillMaxSize().background(Color(0xE6000000)).padding(20.dp),
                 verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
