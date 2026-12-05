@@ -8,6 +8,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import java.io.File
@@ -62,6 +63,7 @@ object MediaPlayback {
     private const val USER_AGENT =
         "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
 
+    private val fallbackTried = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     @Volatile private var player: ExoPlayer? = null
     @Volatile private var app: Context? = null
     @Volatile private var state = State()
@@ -94,7 +96,17 @@ object MediaPlayback {
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(20_000)
-        val mediaSources = DefaultMediaSourceFactory(DefaultDataSource.Factory(appContext, http))
+        // Referer من مضيف الرابط نفسه: خوادم وسائط كثيرة ترفض الطلب بلا مُحيل (403) فيظهر المشغّل ولا يعمل.
+        val withReferer = ResolvingDataSource.Factory(http) { spec ->
+            val uri = spec.uri
+            val host = uri.host
+            if ((uri.scheme == "http" || uri.scheme == "https") && !host.isNullOrBlank()) {
+                spec.withAdditionalHeaders(mapOf("Referer" to uri.scheme + "://" + host + "/"))
+            } else {
+                spec
+            }
+        }
+        val mediaSources = DefaultMediaSourceFactory(DefaultDataSource.Factory(appContext, withReferer))
         val created = ExoPlayer.Builder(appContext).setMediaSourceFactory(mediaSources).build().apply {
             setHandleAudioBecomingNoisy(true)   // فصل السماعات يوقف الصوت (سلوك متوقع)
             // التركيز الصوتي: الإيقاف المؤقت عند مكالمات/موسيقى تطبيق آخر، واستئناف بعدها —
@@ -119,6 +131,31 @@ object MediaPlayback {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                // محاولة بديلة تلقائية مرة واحدة لكل رابط: جلب الملف عبر المُنزِّل (مُحيل/كوكيز/تحويلات)
+                // ثم تشغيله محلياً، بدل ترك مشغّل بشريط خطأ.
+                val failedUrl = state.url
+                if ((failedUrl.startsWith("http://") || failedUrl.startsWith("https://")) &&
+                    failedUrl.substringBefore('?').substringAfterLast('.', "").lowercase() !in setOf("m3u8", "mpd", "ts") &&
+                    fallbackTried.add(failedUrl)
+                ) {
+                    state = state.copy(buffering = true, error = "")
+                    flush(force = true)
+                    Thread {
+                        val file = runCatching { com.lion.ai.data.MediaDownloader.toWorkspace(appContext, failedUrl) }.getOrNull()
+                        if (file != null && file.isFile && file.length() > 0) {
+                            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                play(appContext, "file://" + file.absolutePath, state.title)
+                            }
+                        } else {
+                            android.os.Handler(android.os.Looper.getMainLooper()).post { reportError(error) }
+                        }
+                    }.start()
+                    return
+                }
+                reportError(error)
+            }
+
+            private fun reportError(error: PlaybackException) {
                 state = state.copy(
                     playing = false,
                     buffering = false,
