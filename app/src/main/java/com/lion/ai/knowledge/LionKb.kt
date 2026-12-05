@@ -51,6 +51,7 @@ internal object KbRank {
         return when {
             OFFICIAL.any { h == it || h.endsWith(".$it") } -> 1.0
             h.endsWith("stackoverflow.com") || h.endsWith("github.com") || h.endsWith("githubusercontent.com") -> 0.75
+            h == "lion.local" -> 0.6   // تجاربك ودروسك: دون التوثيق الرسمي وفوق المصادر العشوائية
             h.isBlank() -> 0.4
             else -> 0.5
         }
@@ -230,6 +231,63 @@ internal class LionKb private constructor(ctx: Context) :
         }
         return top
     }
+
+    /** عدد المقاطع لكل نوع (docs/web/qa/exp/lesson/pkg/mcp). */
+    fun stats(): Map<String, Long> = runCatching {
+        val m = linkedMapOf<String, Long>()
+        readableDatabase.rawQuery("SELECT kind, COUNT(*) FROM passage GROUP BY kind ORDER BY 2 DESC", null).use {
+            while (it.moveToNext()) m[it.getString(0).orEmpty()] = it.getLong(1)
+        }
+        m
+    }.getOrDefault(emptyMap())
+
+    fun recent(kind: String?, limit: Int = 15): List<KbRow> = runCatching {
+        val rows = mutableListOf<KbRow>()
+        val where = if (kind == null) "" else " WHERE kind = ?"
+        readableDatabase.rawQuery(
+            "SELECT id,url,title,kind,host,at,text FROM passage$where ORDER BY at DESC, id DESC LIMIT $limit",
+            if (kind == null) null else arrayOf(kind)
+        ).use {
+            while (it.moveToNext()) {
+                rows += KbRow(it.getLong(0), it.getString(1).orEmpty(), it.getString(2).orEmpty(), it.getString(3).orEmpty(),
+                    it.getString(4).orEmpty(), it.getLong(5), it.getString(6).orEmpty())
+            }
+        }
+        rows
+    }.getOrDefault(emptyList())
+
+    fun delete(id: Long) {
+        runCatching {
+            val db = writableDatabase
+            db.execSQL("DELETE FROM passage WHERE id = ?", arrayOf<Any>(id))
+            if (hasFts) db.execSQL("DELETE FROM kb_fts WHERE docid = ?", arrayOf<Any>(id))
+        }
+    }
+
+    /** يحذف مقاطع الرابط نفسه (لتحديث معلومة تتقادم كإصدار حزمة). */
+    fun forget(url: String) {
+        runCatching {
+            val db = writableDatabase
+            if (hasFts) db.execSQL("DELETE FROM kb_fts WHERE docid IN (SELECT id FROM passage WHERE url = ?)", arrayOf<Any>(url))
+            db.execSQL("DELETE FROM passage WHERE url = ?", arrayOf<Any>(url))
+        }
+    }
+
+    /** kinds=null يمسح كل شيء؛ وإلا الأنواع المذكورة فقط. يعيد عدد المحذوف. */
+    fun clear(kinds: Collection<String>?): Int = runCatching {
+        val db = writableDatabase
+        val before = DatabaseUtils.queryNumEntries(db, "passage")
+        if (kinds == null) {
+            db.execSQL("DELETE FROM passage")
+            if (hasFts) db.execSQL("DELETE FROM kb_fts")
+        } else if (kinds.isNotEmpty()) {
+            val marks = kinds.joinToString(",") { "?" }
+            val args = kinds.toTypedArray<Any>()
+            if (hasFts) db.execSQL("DELETE FROM kb_fts WHERE docid IN (SELECT id FROM passage WHERE kind IN ($marks))", args)
+            db.execSQL("DELETE FROM passage WHERE kind IN ($marks)", args)
+        }
+        (before - DatabaseUtils.queryNumEntries(db, "passage")).toInt()
+    }.getOrDefault(0)
 
     private fun prune(db: SQLiteDatabase) {
         val total = DatabaseUtils.queryNumEntries(db, "passage")

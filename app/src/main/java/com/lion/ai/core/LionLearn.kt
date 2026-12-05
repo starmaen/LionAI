@@ -66,6 +66,9 @@ internal class LionKnowledge(
             return LionKnowledge({ box }, { box = it })
         }
 
+        /** هل النص يحمل سراً أو بيانات اتصال؟ (للتخزين في قاعدة المعرفة: أي إيجابية تعني عدم الحفظ). */
+        fun sensitive(text: String): Boolean = SECRET.containsMatchIn(text) || CONTACT.containsMatchIn(text)
+
         fun keywords(text: String): List<String> =
             LionText.words(text).filter { it !in STOP && it.length >= 3 }.distinct()
 
@@ -199,7 +202,6 @@ internal object LionLearn {
     private const val PREF_LAST_INGEST = "lion_learn_last_ingest"
     private const val INGEST_EVERY_MS = 24L * 3600 * 1000
     private const val MAX_PAGES_PER_RUN = 6
-    private const val MAX_PASSAGES_PER_PAGE = 12
 
     /** مصادر افتراضية عامة (جلبها أفضل جهد؛ فشل أي رابط لا يؤثر). */
     val DEFAULT_SOURCES = listOf(
@@ -244,16 +246,46 @@ internal object LionLearn {
     /** يُستدعى بعد رد ناجح من أي مزود غير Lion-1 في دردشة بلا أدوات. */
     fun observe(prefs: SharedPreferences, question: String, answer: String, provider: String, urls: List<String>): Boolean {
         if (!enabled(prefs) || provider == LionOne.ID) return false
-        val store = knowledge() ?: return false
-        val src = urls.firstOrNull()?.let { hostOf(it) }.orEmpty().ifBlank { "chat" }
-        return store.add(question, answer, src, if (urls.isEmpty()) "chat" else "web")
+        val q = question.trim().replace(Regex("\\s+"), " ").take(300)
+        val a = LionKnowledge.trimAnswer(LionKnowledge.scrub(answer))
+        if (LionKnowledge.rejection(q, a) != null) return false
+        val kb = com.lion.ai.knowledge.LionKb.get() ?: return false
+        migrateToKb(prefs)
+        val url = urls.firstOrNull()?.takeIf { it.startsWith("https://") }
+            ?: ("https://lion.local/qa/" + com.lion.ai.knowledge.LionLessons.hash(q))
+        return kb.ingest(url, q, "س: $q\nج: $a", if (urls.isEmpty()) "qa" else "web") > 0
+    }
+
+    private const val PREF_MIGRATED = "lion_kb_migrated"
+
+    /** ينقل معارف الملف القديم (lion_learn.json) إلى قاعدة المعرفة مرة واحدة فيصير المخزن واحداً. */
+    fun migrateToKb(prefs: SharedPreferences?) {
+        val p = prefs ?: return
+        if (p.getBoolean(PREF_MIGRATED, false)) return
+        val kb = com.lion.ai.knowledge.LionKb.get() ?: return
+        runCatching {
+            val arr = JSONArray(knowledge()?.exportJson() ?: "[]")
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val q = o.optString("q")
+                val a = o.optString("a")
+                if (q.isBlank() || a.isBlank()) continue
+                kb.ingest(
+                    "https://lion.local/qa/" + com.lion.ai.knowledge.LionLessons.hash(q), q, "س: $q\nج: $a",
+                    if (o.optString("kind") == "source") "docs" else "qa"
+                )
+            }
+            p.edit().putBoolean(PREF_MIGRATED, true).apply()
+        }
     }
 
     /** الكتلة التي تُضاف لتعليمات Lion-1 (فارغة إن كان التعلّم متوقفاً أو لا معرفة مناسبة). */
     fun contextFor(message: String): String {
         val prefs = prefsOrNull() ?: return ""
         if (!enabled(prefs)) return ""
-        return runCatching { knowledge()?.block(message).orEmpty() }.getOrDefault("")
+        // المخزن الآن واحد: قاعدة المعرفة (LionResearch.block تحقنها). هنا فقط ننقل القديم مرة واحدة.
+        migrateToKb(prefs)
+        return ""
     }
 
     fun userSources(prefs: SharedPreferences): List<String> =
@@ -275,7 +307,6 @@ internal object LionLearn {
     /** يجلب المصادر مرة كل 24 ساعة بحد أقصى صفحات قليلة وبفواصل زمنية؛ يعيد عدد المعارف الجديدة. */
     fun autoIngest(prefs: SharedPreferences): Int {
         if (!ingestDue(prefs)) return 0
-        val store = knowledge() ?: return 0
         prefs.edit().putLong(PREF_LAST_INGEST, System.currentTimeMillis()).apply()
         var added = 0
         // تدوير يومي على كل المصادر (مصادر المستخدم أولاً) حتى تُغطّى القائمة كلها عبر الأيام.
@@ -284,11 +315,9 @@ internal object LionLearn {
         val picked = (pool.drop(start) + pool.take(start)).take(MAX_PAGES_PER_RUN)
         for (url in picked) {
             val page = runCatching { fetchPage(url) }.getOrNull() ?: continue
-            runCatching { com.lion.ai.knowledge.LionKb.get()?.ingest(url, page.first, page.second, "docs") }
-            for (p in passages(page.second).take(MAX_PASSAGES_PER_PAGE)) {
-                val q = page.first + " — " + p.take(110)
-                if (store.add(q, p, hostOf(url), "source")) added++
-            }
+            added += runCatching {
+                com.lion.ai.knowledge.LionKb.get()?.ingest(url, page.first, page.second, "docs") ?: 0
+            }.getOrDefault(0)
             runCatching { Thread.sleep(1_000) }
         }
         return added
