@@ -309,10 +309,15 @@ internal fun LlmClient.callLionOne(
         var current = reply
         var check = LionLoop.verify(current)
         var rounds = 0
+        var firstReport = ""
         while (task == LionOne.Task.CODE && check.checked && !check.ok && rounds < 2 && route != null) {
             rounds++
+            if (firstReport.isEmpty()) firstReport = check.report
             current = repairOn(route, current, check.report) ?: break
             check = LionLoop.verify(current)
+        }
+        if (rounds > 0 && check.checked && check.ok) {
+            runCatching { com.lion.ai.knowledge.LionLessons.rememberFix(message, firstReport, current) }
         }
         if (task == LionOne.Task.CODE && check.checked && !check.ok && !viaBrain) {
             val ask = message + "\n\n(محاولة محلية فشل فحصها الآلي: " + check.report.take(400) +
@@ -321,6 +326,9 @@ internal fun LlmClient.callLionOne(
             if (escalated != null) {
                 val c2 = LionLoop.verify(escalated)
                 LionLoop.teach(message, escalated, task, c2.checked && c2.ok)
+                if (LionLoop.codeBlocks(escalated).isEmpty() || (c2.checked && c2.ok)) {
+                    runCatching { com.lion.ai.knowledge.LionLessons.rememberQa(message, escalated) }
+                }
                 return escalated
             }
         }
@@ -330,6 +338,10 @@ internal fun LlmClient.callLionOne(
             else "\n\n⚠️ فحص الصياغة الآلي وجد مشكلة لم أتمكن من إصلاحها: " + check.report.take(300)
         }
         if (viaBrain) LionLoop.teach(message, clean, task, check.checked && check.ok)
+        // ذاكرة التجربة: لا يُحفظ إلا الناجح (كود بلا فحص ناجح لا يُحفظ).
+        if (LionLoop.codeBlocks(clean).isEmpty() || (check.checked && check.ok)) {
+            runCatching { com.lion.ai.knowledge.LionLessons.rememberQa(message, clean) }
+        }
         return current
     }
 

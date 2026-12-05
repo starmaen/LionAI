@@ -88,7 +88,7 @@ fun LionLearnCard() {
                                     LionLearn.autoIngest(prefs)
                                 }.getOrDefault(-1)
                             }
-                            val total = withContext(Dispatchers.IO) { LionLearn.knowledge()?.size() ?: 0 }
+                            val total = withContext(Dispatchers.IO) { com.lion.ai.knowledge.LionKb.get()?.count()?.toInt() ?: 0 }
                             status = if (added < 0) "❌ تعذّر الجلب" else "✅ أُضيفت $added معرفة جديدة (الإجمالي $total)"
                             busy = false
                         }
@@ -96,6 +96,8 @@ fun LionLearnCard() {
                 ) { Text("جلب المصادر الآن") }
                 Text(status, color = muted, fontSize = 11.sp)
             }
+            Spacer(Modifier.height(10.dp))
+            LionKbPanel(muted)
         }
     }
 }

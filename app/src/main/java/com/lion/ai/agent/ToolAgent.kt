@@ -984,6 +984,9 @@ object ToolAgent {
             publish("▶️ وصل ردّك — أتابع من النقطة نفسها")
             return answer
         }
+        /** ذاكرة التجربة: دروس الأخطاء المُصلحة ومهام اكتملت نظيفة تُحفظ في قاعدة معرفة Lion-1. */
+        private val lessons = com.lion.ai.knowledge.LionLessons.Session()
+
         private fun finish(
             text: String,
             complete: Boolean,
@@ -998,6 +1001,7 @@ object ToolAgent {
             if (complete) TaskRequestStore.clear(prefs, session?.chatId.orEmpty())
             if (complete) memory.checkpoint(historyBuffer + ChatTurn("user",current) + ChatTurn("assistant",shown), "")
             session?.markStopped(kind)
+            runCatching { lessons.finish(userRequest, shown, used, complete) }
             // LION-AGENT-FIX-2: كل خروج للحلقة يمر من هنا؛ حفظ متزامن أخير لأحدث حالة بعد أي حفظ مجمّع معلّق.
             session?.let { CheckpointSaver.flush(prefs, it) }
             // رد المزود كاملاً في answer؛ خلاصة النظام في حقل مستقل (لا تُلصق بنصه ولا تدخل سياقه).
@@ -1873,6 +1877,7 @@ object ToolAgent {
         }
         /** محاسبة نتيجة الأداة: سجل العمل الحي، العدّادات، تعلّم الفشل، وحقن المخرج في السياق. */
         private suspend fun accountResult(call: ToolCall, result: ToolResult, path: String, target: String, desc: String, mutating: Boolean): String {
+            runCatching { lessons.onTool(call.name, result.ok, result.output, desc) }
             if (call.name == "github_clone" && result.ok && result.executed) phases.rememberClone(cloneTarget(call))
             if (call.name == "github_wait_run" || call.name == "github_get_run") {
                 // الجولة 7: «لم أجد عملية بناء» ليست فشل بناء، والفشل الأقدم من دفعتنا فشل قديم من جلسة سابقة
