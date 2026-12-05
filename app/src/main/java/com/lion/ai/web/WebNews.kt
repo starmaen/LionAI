@@ -17,7 +17,7 @@ import java.util.Locale
  * كل الأنماط مكتوبة على النص المطبَّع (انظر norm): بلا تشكيل، أ/إ/آ→ا، ى→ي، ة→ه.
  */
 object WebNews {
-    enum class Topic { WORLD, POLITICS, TECH, SPORTS, BUSINESS, GENERAL }
+    enum class Topic { WORLD, POLITICS, TECH, SPORTS, BUSINESS, ARTS, GENERAL }
 
     private const val UA = "Mozilla/5.0 (Linux; Android 14) LionAI/1.7"
     private const val MAX_ITEMS = 8
@@ -93,15 +93,8 @@ object WebNews {
     private fun gSearch(q: String, arabic: Boolean) =
         gnews("/search?q=${URLEncoder.encode("$q when:3d", "UTF-8")}", arabic)
 
-    internal fun feedsFor(query: String, topic: Topic): List<Pair<String, String>> {
-        val arabic = query.any { it in '\u0600'..'\u06FF' }
-        val specific = specificTerms(query)
+    internal fun topicFeeds(topic: Topic, arabic: Boolean): List<Pair<String, String>> {
         val feeds = mutableListOf<Pair<String, String>>()
-        if (specific.length >= 3) {
-            feeds += "Google News" to gSearch(specific, arabic)
-            if (arabic) feeds += "Google News (EN)" to gSearch(specific, false)
-            return feeds
-        }
         when (topic) {
             Topic.SPORTS -> {
                 feeds += "Google News" to gTopic("SPORTS", arabic)
@@ -114,6 +107,10 @@ object WebNews {
             Topic.BUSINESS -> {
                 feeds += "Google News" to gTopic("BUSINESS", arabic)
                 feeds += "BBC Business" to "https://feeds.bbci.co.uk/news/business/rss.xml"
+            }
+            Topic.ARTS -> {
+                feeds += "Google News" to gTopic("ENTERTAINMENT", arabic)
+                feeds += "BBC Entertainment" to "https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml"
             }
             Topic.POLITICS -> {
                 feeds += "Google News" to gSearch(if (arabic) "سياسة" else "politics", arabic)
@@ -131,6 +128,18 @@ object WebNews {
             }
         }
         return feeds
+    }
+
+    internal fun feedsFor(query: String, topic: Topic, ignoreSpecific: Boolean = false): List<Pair<String, String>> {
+        val arabic = query.any { it in '\u0600'..'\u06FF' }
+        val specific = specificTerms(query)
+        if (!ignoreSpecific && specific.length >= 3) {
+            val feeds = mutableListOf<Pair<String, String>>()
+            feeds += "Google News" to gSearch(specific, arabic)
+            if (arabic) feeds += "Google News (EN)" to gSearch(specific, false)
+            return feeds
+        }
+        return topicFeeds(topic, arabic)
     }
 
     data class Item(
