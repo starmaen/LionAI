@@ -129,6 +129,21 @@ class DevTaskTest {
         org.junit.Assert.assertFalse(DevTask.matches("ما هي عاصمة فرنسا؟"))
         org.junit.Assert.assertFalse(DevTask.matches("اكمل"))
     }
+    // LION-ROUTE-FIX-1: الطلبات اليومية/الوسائطية لا تفتح دورة التطوير (استنساخ ← فرع ← PR).
+    @org.junit.Test fun everydayMediaRequestsNeverTriggerDevPipeline() {
+        org.junit.Assert.assertFalse(DevTask.matches("شغّل أغنية يا ليون"))
+        org.junit.Assert.assertFalse(DevTask.matches("استمع فيلم الثلاثة الوحوش"))
+        org.junit.Assert.assertFalse(DevTask.matches("ذكّرني بشرب الدواء"))
+        org.junit.Assert.assertFalse(DevTask.matches("أرسل رسالة لأحمد على واتساب"))
+        org.junit.Assert.assertFalse(DevTask.matches("اتصل بالطوارئ"))
+        org.junit.Assert.assertFalse(DevTask.matches("اقرأ ملف README"))
+    }
+    @org.junit.Test fun realDevWorkStillDetectedDespiteMediaWords() {
+        org.junit.Assert.assertTrue(DevTask.matches("برمج لي سكربت بايثون"))
+        org.junit.Assert.assertTrue(DevTask.matches("أصلح رسالة الخطأ في الكود"))
+        org.junit.Assert.assertTrue(DevTask.matches("شغّل البناء وأصلح خطأ gradle"))
+        org.junit.Assert.assertTrue(DevTask.matches("صمم واجهة تسجيل دخول"))
+    }
     @Test fun developerModeUsesToolsOnDemandForProjectQuestions() {
         // سؤال عن مشروع/خطأ فعلي في «المطوّر» يقرأ الواقع بالأدوات قبل أن يجيب.
         assertTrue(shouldUseAgentForPrompt("لماذا فشل البناء؟", false, ChatMode.CODE))
