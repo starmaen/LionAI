@@ -62,7 +62,6 @@ import com.lion.ai.providers.PROVIDERS
 import com.lion.ai.providers.ProviderGroup
 import com.lion.ai.providers.listModels
 import com.lion.ai.tools.McpGrounding
-import com.lion.ai.tools.McpToolIndex
 import com.lion.ai.providers.providerInfo
 import com.lion.ai.tools.AiTools
 import com.lion.ai.tools.CodeAnalyzer
@@ -628,11 +627,6 @@ private fun ToolAuditTab() {
                         Text(if (entry.ok) "✅" else "❌", fontSize = 14.sp)
                         Spacer(Modifier.width(6.dp))
                         Text(entry.name, color = if (entry.ok) T_GREEN else T_RED, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        // تفصيل mcp_call: الخادم/الأداة وزمن الاستجابة — لتحليل أي خادم قدّم المعلومة فعلاً.
-                        if (entry.detail.isNotBlank()) {
-                            Spacer(Modifier.width(6.dp))
-                            Text(entry.detail, color = T_MUTED, fontSize = 11.sp)
-                        }
                         Spacer(Modifier.weight(1f))
                         Text(formatter.format(java.util.Date(entry.at)), color = T_MUTED, fontSize = 10.sp)
                     }
@@ -712,19 +706,6 @@ private fun ToolManagerTab(
             "آخر تأريض MCP: " + (McpGrounding.statusLine() ?: "لم يُستخدم بعد"),
             color = T_MUTED,
             fontSize = 11.sp
-        )
-        // دليل الربط الفعلي: كم خادماً أعلن أدواته فعلاً (tools/list حقيقي) لا كم خادماً محفوظاً.
-        Text(
-            "خوادم مربوطة فعلياً: " + McpToolIndex.linkedCount() +
-                " — " + (McpGrounding.assistStatusLine()?.let { "مساعدة: $it" } ?: "لا مساعدة بعد"),
-            color = T_MUTED,
-            fontSize = 11.sp
-        )
-        // خصوصية قابلة للقراءة: ما يخرج فعلاً إلى الخدمات الخارجية، بنص صريح لا في التوثيق وحده.
-        Text(
-            McpGrounding.privacyNote(),
-            color = T_MUTED,
-            fontSize = 10.sp
         )
         Spacer(Modifier.height(10.dp))
         HorizontalDivider(color = Color(0xFF2A2A2A))

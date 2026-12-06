@@ -101,19 +101,4 @@ class McpGroundingTest {
     @Test fun searchToolsEmptyForEmptyList() {
         assertTrue(McpGrounding.searchTools("srv5", JSONArray()).isEmpty())
     }
-
-    @Test fun readableUrlsSkipsOwnHandledAndDedupes() {
-        val urls = McpGrounding.readableUrls(
-            "لخص https://example.com/a. وكذلك https://example.com/a و https://github.com/x/y و https://news.site/b?x=1، شكراً"
-        )
-        assertEquals(listOf("https://example.com/a", "https://news.site/b?x=1"), urls)
-    }
-
-    @Test fun readableUrlsCapsAtTwo() {
-        assertEquals(2, McpGrounding.readableUrls("https://a.com https://b.com https://c.com").size)
-    }
-
-    @Test fun readableUrlsEmptyWithoutLinks() {
-        assertEquals(emptyList<String>(), McpGrounding.readableUrls("ما هي عاصمة فرنسا"))
-    }
 }

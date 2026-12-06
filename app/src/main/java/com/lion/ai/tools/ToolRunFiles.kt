@@ -2,7 +2,6 @@ package com.lion.ai.tools
 import com.lion.ai.core.ContentGuard
 import com.lion.ai.core.ContextBuilder
 import com.lion.ai.core.UnifiedDiff
-import com.lion.ai.knowledge.ProjectIndex
 import com.lion.ai.data.FileDelivery
 import com.lion.ai.ui.TextEdit
 import com.lion.ai.core.orNullLogged
@@ -48,7 +47,7 @@ internal suspend fun AiTools.aiRunFiles(
                     }
                 if (dirHint != null) dirHint else {
                     val info = FileTools.read(ctx.context, path)
-                    if (info.binary) binaryOrMedia(ctx, info.path, info.size.toLong()) else
+                    if (info.binary) "${info.path} — ملف ثنائي (${info.size} بايت)" else
                         ContextBuilder.pageLines(
                             info.path + (if (info.truncated) " [الملف أكبر من 1MB: المتاح أول جزء منه فقط]" else ""),
                             info.text, args.optInt("start_line", 0), args.optInt("end_line", 0),
@@ -56,13 +55,6 @@ internal suspend fun AiTools.aiRunFiles(
                         )
                 }
             }
-            // بحث هجين عربي/إنجليزي يعيد مقاطع مع path:line — البديل الذكي عن file_search للأسئلة
-            // الدلالية («أين يُستخدم…»، «لماذا يفشل…»)، ومصدر المقتطفات التي تُحقن في تعليمات lion-1.
-            "code_search" -> ProjectIndex.search(
-                req(args, "query"),
-                int(args, "top", 6).coerceIn(1, 15),
-                int(args, "max_chars", 4_000).coerceIn(500, 12_000)
-            )
             "repo_map" -> {
                 val all = FileTools.walk(ctx.context, args.optString("path"), 5000).filter { !it.directory && RepoMap.supports(it.path) }
                 if (all.isEmpty()) "لا توجد ملفات شيفرة مدعومة (kt/java/py/js/ts) في هذا المسار." else {
@@ -157,9 +149,6 @@ internal suspend fun AiTools.aiRunFiles(
             }
             "image_info" -> ImageTools.info(ctx.context, req(args, "path"))
             "image_read" -> ImageTools.read(ctx, args)
-            "video_read" -> VideoTools.read(ctx, args)
-            "image_edit" -> ImageEdit.run(ctx, args)
-            "video_trim" -> VideoEdit.trim(ctx, args)
             "pdf_info" -> PdfTools.info(ctx.context, req(args, "path"))
             "pdf_read" -> PdfTools.read(ctx.context, req(args, "path"), args.optString("pages"), int(args, "max_chars", 12000).coerceIn(500, 30_000))
             "pdf_merge" -> {
@@ -282,10 +271,3 @@ internal suspend fun AiTools.aiRunFiles(
             }
             else -> null
         }
-
-/** ملف ثنائي: الصور والفيديو تُقرأ بأداتها المناسبة بدل طريق مسدود، وغيرها يبقى وصفاً مختصراً. */
-private fun binaryOrMedia(ctx: ToolContext, path: String, size: Long): String = when (com.lion.ai.core.MediaGuide.kindOf(path)) {
-    "image" -> "🖼️ ملف صورة — قُرئ بـ image_read:\n" + ImageTools.read(ctx, org.json.JSONObject().put("path", path))
-    "video" -> "🎞️ ملف فيديو — قُرئ بـ video_read:\n" + VideoTools.read(ctx, org.json.JSONObject().put("path", path))
-    else -> "$path — ملف ثنائي ($size بايت)"
-}

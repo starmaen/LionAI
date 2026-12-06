@@ -97,10 +97,10 @@ val BUILTIN_PROVIDERS = listOf(
         keyless = true,
         modelHint = "يعمل بنفسه: «البيئة المحلية ← 🦁 محرّك Lion-1» ثبّت المحرّك ونزّل النموذج ثم شغّله، " +
             "وبعدها لا حاجة لأي مزوّد أو مفتاح — الاستدلال على الجهاز وأدوات التطبيق تعمل بـ function calling. " +
-            "اختر lion-1 للتوجيه التلقائي أو lion-1-code / research / teach / write / reason / translate / summary لمهمة محددة. " +
+            "اختر lion-1 للتوجيه التلقائي أو lion-1-code / teach / write / reason / translate / summary لمهمة محددة. " +
             "المسارات الاحتياطية عند تعذّر المحرّك: رابطك في «Base URL» ثم خادمك المحلي 127.0.0.1:44045 ثم بوابة الخادم الخارجي (إن فعّلتها).",
         models = listOf(
-            "lion-1", "lion-1-code", "lion-1-research", "lion-1-teach", "lion-1-write",
+            "lion-1", "lion-1-code", "lion-1-teach", "lion-1-write",
             "lion-1-reason", "lion-1-translate", "lion-1-summary"
         )
     ),

@@ -6,7 +6,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.widget.Toast
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -202,10 +201,6 @@ import com.lion.ai.core.Consensus
 import com.lion.ai.core.ContextBuilder
 import com.lion.ai.core.LionLearn
 import com.lion.ai.data.Attachment
-import com.lion.ai.media.MediaLibrary
-import com.lion.ai.media.MediaPaths
-import com.lion.ai.media.MediaPlayback
-import com.lion.ai.media.MediaStore
 import com.lion.ai.data.Attachments
 import com.lion.ai.data.ChatMeta
 import com.lion.ai.data.ChatRepository
@@ -242,8 +237,6 @@ import com.lion.ai.tools.ToolContext
 import com.lion.ai.tools.ToolGroup
 import com.lion.ai.web.WebChatRuntime
 import com.lion.ai.web.WebGateway
-import com.lion.ai.tools.McpGrounding
-import com.lion.ai.tools.McpToolIndex
 import com.lion.ai.web.WebGrounding
 import com.lion.ai.web.WebMirrorFilter
 import com.lion.ai.web.WebSessionMirror
@@ -323,17 +316,6 @@ internal fun hasProjectReference(text: String, chatMode: ChatMode): Boolean =
 internal fun shouldUseAgentForPrompt(prompt: String, hasWork: Boolean, chatMode: ChatMode = ChatMode.GENERAL): Boolean =
     AgentGate.shouldUseAgent(prompt, hasWork, chatMode)
 
-private val PROVIDER_APOLOGY_RE = Regex(
-    "(لا أملك وصول|لا يمكنني الوصول إلى الإنترنت|لا يتوفر لدي إنترنت|لا أستطيع تصفح|" +
-        "لا تتوفر لدي أدوات|ليس لدي أدوات|لا أستطيع استخدام الأدوات|" +
-        "don't have access to the internet|cannot access the internet|no internet access|" +
-        "don't have access to tools|cannot browse|real-time information)",
-    RegexOption.IGNORE_CASE
-)
-
-internal fun isProviderToolOrNetApology(answer: String): Boolean =
-    answer.isNotBlank() && PROVIDER_APOLOGY_RE.containsMatchIn(answer)
-
 /**
  * حاوية معالج الأدوار الملتقطة من صفحات الويب.
  * ليست Compose State عمداً: إسناد المعالج يحدث داخل التركيب، ولو كان State لأعاد التركيب بلا نهاية.
@@ -409,9 +391,6 @@ fun LionApp() {
     var localProxyStarted by remember { mutableStateOf(false) }
     var attachment by remember { mutableStateOf<Attachment?>(null) }
     var imageAttachment by remember { mutableStateOf<ImageAttachment?>(null) }
-    // مرفقات وسائط قابلة للتشغيل داخل الدردشة (صوت/فيديو): مساراتها في مساحة العمل،
-    // وتُدرج كعلامات [[MEDIA:]] في فقاعة المستخدم فتُشغَّل بضغطة بدل «📎 اسم ملف» جامد.
-    var attachedMedia by remember { mutableStateOf<List<String>>(emptyList()) }
 
     // الخادم المحلي أداة توجيه اختيارية، لا يبدأ ولا يفرض نفسه على المزود المباشر.
     LaunchedEffect(Unit) {
@@ -496,21 +475,7 @@ fun LionApp() {
     var showWebSheet by remember { mutableStateOf(false) }
     val webSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showMediaSheet by remember { mutableStateOf(false) }
-    var showMediaLibrary by remember { mutableStateOf(false) }
-    // صفحات استوديو الوسائط داخل المحادثة (نافذة فوق الدردشة) — لا نشاط متصفّح منفصل.
-    var webOverlayUrl by remember { mutableStateOf<String?>(null) }
-    // الشاشة الموحّدة (تلفزيون): تُفتح من بطاقة في الدردشة أو المكتبة أو ورقة الوسائط.
-    var mediaRequest by remember { mutableStateOf<MediaRequest?>(null) }
-    val mediaScope = rememberCoroutineScope()
-    DisposableEffect(Unit) {
-        MediaScreenHost.attach(
-            open = { request -> mediaRequest = request },
-            openLibrary = { showMediaLibrary = true }
-        )
-        onDispose { MediaScreenHost.detach() }
-    }
     val mediaSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val mediaLibrarySheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var hubCategory by remember { mutableStateOf<HubCategory?>(null) }
     val hubSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var gatewayMode by remember { mutableStateOf(WebGateway.load(prefs).mode) }
@@ -938,27 +903,14 @@ fun LionApp() {
                 val savedPaths = mutableListOf<String>()
                 val extractedDirs = mutableListOf<String>()
                 val saveErrors = mutableListOf<String>()
-                // ملفات صوت/فيديو قابلة للتشغيل داخل الدردشة: نحتفظ بمساراتها.
-                val mediaPaths = mutableListOf<String>()
                 val results = withContext(Dispatchers.IO) {
                     uris.take(12).map { uri ->
                         val save = Attachments.saveToWorkspace(context, uri)
                         save.path?.let { savedPaths.add(it) }
                         save.extractedDir?.let { extractedDirs.add(it) }
                         save.error?.let { saveErrors.add(it) }
-                        val ext = save.path?.substringAfterLast('.', "")?.lowercase().orEmpty()
-                        if (save.path != null && (ext in com.lion.ai.media.MediaPaths.AUDIO_EXT || ext in com.lion.ai.media.MediaPaths.VIDEO_EXT)) {
-                            mediaPaths.add(save.path!!)
-                        }
-                        val read = Attachments.read(context, uri)
-                        // صورة خالصة محفوظة: نربط مسارها بها ليصل إليها أي مزود عبر image_read (الفيديو له video_read).
-                        if (read.image != null && read.attachment == null && save.path != null) {
-                            read.copy(image = read.image.copy(path = save.path))
-                        } else read
+                        Attachments.read(context, uri)
                     }
-                }
-                if (mediaPaths.isNotEmpty()) {
-                    attachedMedia = (attachedMedia + mediaPaths).distinct()
                 }
                 val documents = results.mapNotNull { it.attachment }
                 val pickedImages = results.mapNotNull { it.image }
@@ -1002,12 +954,7 @@ fun LionApp() {
         if (uri != null) {
             scope.launch {
                 val result = withContext(Dispatchers.IO) {
-                    val read = Attachments.readImage(context, uri)
-                    // حفظ نسخة في مساحة العمل: أدوات أي مزود (image_read) تستطيع الوصول إليها بمسارها.
-                    val savedPath = if (read.image != null) Attachments.saveToWorkspace(context, uri).path else null
-                    if (read.image != null && savedPath != null) {
-                        Attachments.ImageResult(read.image.copy(path = savedPath), null)
-                    } else read
+                    Attachments.readImage(context, uri)
                 }
                 if (result.image != null && editAfterPick) {
                     editAfterPick = false
@@ -1331,14 +1278,7 @@ fun LionApp() {
         }
         // الوصول لمساحة العمل يتبع إعداد الأدوات والمحتوى، لا الوضع التلقائي/اليدوي
         // ولا نوع القناة (مباشر/محلي/خارجي) ولا كون السؤال قصيراً.
-        // صورة + مهمة تنفيذية: لا تُسقَط الأدوات. الصورة تُحوَّل إلى نص (وصف + OCR) أدناه فيعمل الوكيل بها
-        // بدل أن تضيع في مسار الأدوات النصي. السؤال البصري العادي يبقى مباشراً لنموذج الرؤية بلا أدوات.
-        // السؤال القرائي عن صورة (صف/اقرأ/حلل/ماذا فيها) يُجاب مباشرة بلا وكيل ولا خطة حتى لو كانت هناك
-        // مهمة تطوير مفتوحة؛ الوكيل فقط عند طلب عمل صريح (تعديل/تحويل/تنفيذ…).
-        val imageTurnNeedsAgent = image != null && modeProfile.allowTools &&
-            com.lion.ai.core.MediaGuide.wantsAction(prompt) &&
-            shouldUseAgentForPrompt(prompt, resumingTask, chatMode)
-        val toolGroups = if ((image == null || imageTurnNeedsAgent) && modeProfile.allowTools) {
+        val toolGroups = if (image == null && modeProfile.allowTools) {
             modeProfile.groups
         } else {
             emptySet<ToolGroup>()
@@ -1366,8 +1306,6 @@ fun LionApp() {
         }
         var agentComplete = true
         var agentAsked = false
-        var agentReport = ""
-        var agentStalled = false
         scope.launch {
             val self = currentCoroutineContext()[Job]
             if (self != null) {
@@ -1381,7 +1319,7 @@ fun LionApp() {
             // مواقع الويب محادثات حيّة ببحثها الخاص: لا نحقن فيها مقتطفات بحث التطبيق ولا سياقاً خارجياً،
             // وإلا ظهرت في صفحتها كجزء من رسالتك وتداخلت مع الجواب (مقتطفات لا علاقة لها بسؤال تقني).
             val answeringViaWeb = plan.firstOrNull()?.let { WebChatRuntime.handles(it.provider) } == true
-            val searchSources = if (!answeringViaWeb && CentralBrain.shouldSearch(prefs, kind, chatMode, prompt, central)) {
+            val sources = if (!answeringViaWeb && CentralBrain.shouldSearch(prefs, kind, chatMode, prompt, central)) {
                 withContext(Dispatchers.IO) {
                     // مهام التطوير/الكود: قراءة كاملة للصفحة الأولى الموثوقة إضافة إلى المقتطفات.
                     val deep = kind == TaskKind.DEV || kind == TaskKind.CODE
@@ -1390,37 +1328,6 @@ fun LionApp() {
             } else {
                 emptyList<WebSource>()
             }
-            // خوادم MCP تساند المزود تلقائياً (قراءة روابط الرسالة + استدعاء الذاكرة) لكل المزودات، مستقلة عن البحث.
-            // مزود الويب يستلم ما قرأه الخادم داخل رسالته (الروابط فقط، بلا ذاكرة)، وAPI يستلمه مصادر مرقمة.
-            val mcpAssist = if (image == null) {
-                withContext(Dispatchers.IO) {
-                    runCatching { McpGrounding.assist(prompt, includeRecall = !answeringViaWeb) }
-                        .getOrDefault(emptyList<WebSource>())
-                }
-            } else {
-                emptyList<WebSource>()
-            }
-            val sources = if (answeringViaWeb || mcpAssist.isEmpty()) searchSources
-                else WebGrounding.finalizeSources(searchSources + mcpAssist)
-            // مزود الويب كان يستلم المساعدة التلقائية (قراءة الروابط/الذاكرة) فقط، بينما مصادر MCP
-            // من Context7/DeepWiki/خوادم التوثيق تُحسب ثم تُهمَل له — أي «ربط شكلي» في نصف المسار.
-            // الآن تصل مصادر MCP (origin="mcp") إلى مزود الويب أيضاً، لكن مقتطفات البحث العامة تبقى
-            // مستبعدة عنه عمداً لأنها تُفسد صفحة المحادثة الحيّة.
-            val mcpSourcesForWeb = (sources.filter { it.origin == "mcp" } + mcpAssist)
-                .distinctBy { it.url }
-            val mcpWebBlock = if (answeringViaWeb && mcpSourcesForWeb.isNotEmpty())
-                "\n\n" + WebGrounding.contextBlock(
-                    WebGrounding.finalizeSources(mcpSourcesForWeb),
-                    devMode = false
-                ) else ""
-            // مزود الويب لا يستلم مقتطفات البحث العامة (تُفسد صفحة محادثته)، لكن الأخبار الحيّة استثناء مقصود:
-            // سؤال خبر/رياضة/سياسة/ثقافة/فن يُجاب من خلاصات حيّة، فتُحقن مع المصدر والوقت وصورة الخبر
-            // حتى لو لم يستدعِ المزود أداة بنفسه (كان يعتذر بأنه لا يملك وصولاً للأخبار).
-            val liveWebBlock = if (answeringViaWeb && image == null && com.lion.ai.web.LiveInfo.isNews(prompt)) {
-                val live = runCatching { com.lion.ai.web.WebNews.search(prompt) }.getOrDefault(emptyList())
-                if (live.isEmpty()) "" else
-                    "\n\n" + com.lion.ai.web.WebNews.DIRECTIVE + "\n" + com.lion.ai.web.WebNews.formatForTool(live)
-            } else ""
             val driveContext = if (image == null && modeProfile.allowTools &&
                 ConnectorAuth.isConnected(prefs, "google_drive")
             ) {
@@ -1472,17 +1379,10 @@ fun LionApp() {
                 "لا تُكرر جواباً سبق أن قدمته حرفياً إلا إذا طلب المستخدم ذلك صراحةً؛ إن كان السؤال يتعلّق " +
                 "بالمهمة السابقة فاستخدم سياقها وأشر إلى ما فعلناه واستخدمه. إن كانت الرسالة الحالية مهمة " +
                 "جديدة تماماً فابدأ بها واعتبر ما سبق سجلاً تاريخياً.\n" else ""
-            // وعي MCP لكل المزودين في المسار المباشر (بلا وكيل): يرى النموذج الخوادم المربوطة
-            // وأدوارها فيعرف أن التأريض يغذّيه منها، ويطلب تفعيل وضع الأدوات عند حاجة تنفيذية.
-            // في وضع الوكيل لا يُحقن: تعليمات الوكيل (AiTools) تحمل الكتلة الكاملة أصلاً.
-            val mcpAwareness = if (!agentRequested) {
-                runCatching { McpToolIndex.awarenessBlock(prefs) }.getOrDefault("")
-            } else ""
             val systemPrompt = basePrompt + modeProfile.promptSuffix + projectBlock +
                 (if (toolGroups.isEmpty()) sessionBlock else "") +
                 answerLengthSuffix() +
                 (if (sources.isNotEmpty()) "\n\n" + LLM_GROUNDED_RULES else "") + githubNote + toolsNote +
-                mcpAwareness +
                 continuityBlock
             val baseLlmPrompt = if (sources.isEmpty()) {
                 prompt
@@ -1519,7 +1419,7 @@ fun LionApp() {
             } else ""
             val llmPrompt = llmPromptBase + opsBrief
             /** ما يُرسل لمزود ويب: رسالة المستخدم (مع نص مرفقه) فقط. */
-            val llmPromptWeb = prompt + mcpWebBlock + liveWebBlock + opsBrief
+            val llmPromptWeb = prompt + opsBrief
             // العقل المركزي يضمن أن لكل مجال مزوداً بديلاً جاهزاً عند فشل المسار الأساسي.
             // في اليدوي: لا يتدخل العقل المركزي إلا إذا فعّل المستخدم «مساعدة العقل المركزي».
             val rescueRoutes = if ((manualMode && RoutePolicy.assistEnabled(prefs)) ||
@@ -1567,10 +1467,8 @@ fun LionApp() {
                 val pinnedLacksVision = routesToTry.any {
                     (it.provider == chosenProvider || it.provider == stickProvider) && !seesImage(it)
                 }
-                if (seeing.isEmpty() || pinnedLacksVision || agentRequested) {
-                    toolStatus[chatId] = if (agentRequested && !pinnedLacksVision && seeing.isNotEmpty()) {
-                        "🖼️ مهمة تنفيذية مع صورة — أحوّل الصورة إلى نص (وصف + OCR) ليستعملها الوكيل مع الأدوات…"
-                    } else if (pinnedLacksVision) {
+                if (seeing.isEmpty() || pinnedLacksVision) {
+                    toolStatus[chatId] = if (pinnedLacksVision) {
                         "🖼️ مزودك المثبّت لا يرى الصور — أحوّل الصور إلى نص وأبقيه في القائمة كما وعدتك…"
                     } else {
                         "🖼️ لا يوجد مزود رؤية في الخطة — أحوّل الصور إلى نص ثم أرسل الرسالة…"
@@ -1589,20 +1487,6 @@ fun LionApp() {
                 } else {
                     routesToTry = seeing
                 }
-            }
-            // الصور المحفوظة في مساحة العمل: مسارها في الطلب فيستطيع أي مزود بأدوات قراءتها بـ image_read.
-            if (agentRequested) {
-                val savedImages = image?.all()?.mapNotNull { it.path }.orEmpty()
-                if (savedImages.isNotEmpty()) {
-                    val pathHint = "\n\n[الصور المرفقة محفوظة في مساحة العمل: " + savedImages.joinToString("، ") +
-                        " — اقرأها بأداة image_read عند الحاجة]"
-                    promptForApi += pathHint
-                    promptForWeb += pathHint
-                }
-            }
-            // صفحات الويب لا تمرّ بتعليمات النظام: نلحق دليل عرض الوسائط عند ذكر الصور/الفيديو أو إرفاق صورة.
-            if (image != null || com.lion.ai.core.MediaGuide.mentionsMedia(prompt)) {
-                promptForWeb += com.lion.ai.core.MediaGuide.TEXT
             }
             // التحية لا تحتاج سجل الحوار كاملاً؛ نرسل آخر دورين فقط لتقليل الزمن.
             val requestHistory = if (kind == TaskKind.FAST) history.takeLast(2) else history
@@ -1730,40 +1614,6 @@ fun LionApp() {
                         chatId = chatId
                     )
                 }
-                // شبكة أمان: إن اعتذر أي مزود بعدم توفر الإنترنت أو الأدوات، أعد تشغيل الدور عبر ToolAgent تلقائياً.
-                if (agentResult == null && isProviderToolOrNetApology(r)) {
-                    val fallbackGroups = toolGroups.ifEmpty {
-                        setOf(ToolGroup.META, ToolGroup.WEB, ToolGroup.MEDIA, ToolGroup.MCP)
-                    }
-                    val retryResult = withContext(Dispatchers.IO) {
-                        runCatching {
-                            ToolAgent.run(
-                                context = context,
-                                prefs = prefs,
-                                prompt = if (WebChatRuntime.handles(route.provider)) promptForWeb else promptForApi,
-                                apiKey = keyOf(route.provider),
-                                provider = WebToolBridge.pin(prefs, route.provider),
-                                model = route.model,
-                                accountId = accountId(),
-                                history = requestHistory,
-                                baseSystemPrompt = systemPrompt,
-                                groups = fallbackGroups,
-                                contextText = toolText,
-                                timeoutMs = (deadline - System.currentTimeMillis()).coerceAtLeast(30_000L),
-                                session = session,
-                                chatMode = chatMode,
-                                forceExecution = true,
-                                providerLabel = if (opsActive) OperationsRoom.BRAND else SmartRouter.label(route, kind),
-                                via = route.via,
-                                userRequest = prompt
-                            )
-                        }.getOrNull()
-                    }
-                    if (retryResult != null && retryResult.answer.isNotBlank()) {
-                        agentResult = retryResult
-                        r = retryResult.answer
-                    }
-                }
                 // بند تصحيح الأخطاء (6): خطأ عابر أو حدّ طلبات من المزود نفسه يُعاد مرة واحدة بانتظار قصير
                 // قبل التبديل (كان التبديل فورياً يهدر محاولة قد تنجح بعد ثوانٍ).
                 if (agentResult == null && LlmClient.isErrorReply(r)) {
@@ -1826,8 +1676,6 @@ fun LionApp() {
                     reply = r
                     used = route
                     toolNames = agentResult?.tools.orEmpty()
-                    agentReport = agentResult?.systemReport.orEmpty()
-                    agentStalled = agentResult?.stalled == true
                     // الوكيل أجاب لكن الرد النهائي نفسه نص خطأ: يُعرض للمستخدم دون تسجيل نجاح للمزود
                     // (كان يُسجّل المزود الفاشل سليماً ويُثبَّت لكل المهام التالية).
                     if (!LlmClient.isErrorReply(r)) {
@@ -2141,9 +1989,7 @@ fun LionApp() {
                 anghamiUrl,
                 browserUrl,
                 via = via,
-                sources = if (used != null && chatMode != ChatMode.CODE) sources else emptyList(),
-                // خلاصة النظام في حقلها الخاص: رد المزود يظهر كاملاً ومستقلاً، والخلاصة بطاقة منفصلة تحته.
-                systemNote = agentReport.removePrefix("**ملخص العمل**").trim()
+                sources = if (used != null && chatMode != ChatMode.CODE) sources else emptyList()
             )
             val replaced = replaceIndex != null && replaceInChat(chatId, replaceIndex, newMessage)
             if (!replaced) appendToChat(chatId, newMessage)
@@ -2166,8 +2012,7 @@ fun LionApp() {
             if (queuedAfterRun == null && chatId == currentChat && used != null && AutoResume.shouldContinue(
                     agentRan = agentRequested, standalone = standalone, complete = agentComplete, asked = agentAsked || session.pendingQuestion != null,
                     usedTools = toolNames.isNotEmpty(), stopRequested = AgentInterrupt.isPending(chatId),
-                    replyText = reply + "\n" + agentReport, doneSoFar = autoResumes[chatId] ?: 0,
-                    stalled = agentStalled
+                    replyText = reply, doneSoFar = autoResumes[chatId] ?: 0
                 )
             ) {
                 autoResumes[chatId] = (autoResumes[chatId] ?: 0) + 1
@@ -2252,7 +2097,7 @@ fun LionApp() {
         val text = input.trim()
         val file = attachment
         val image = imageAttachment
-        if (text.isEmpty() && file == null && image == null && attachedMedia.isEmpty()) return
+        if (text.isEmpty() && file == null && image == null) return
 
         // تحية فورية للمزودات API فقط. جلسات الويب يجب أن تصل للموقع حتى للرسائل القصيرة.
         if (file == null && image == null && !WebChatRuntime.handles(selectedProvider)) {
@@ -2268,7 +2113,7 @@ fun LionApp() {
 
         val kind = SmartRouter.classify(text, image != null, file?.text?.length ?: 0, file?.name)
         // عزل وقت التشغيل: لا تنفيذ برمجي صامت في وضع عام/تعلّم. نطلب ترقية صريحة أولاً.
-        if (currentMode != ChatMode.CODE && file == null && image == null && attachedMedia.isEmpty() &&
+        if (currentMode != ChatMode.CODE && file == null && image == null &&
             !prefs.getBoolean("tools_everywhere", true) &&
             ModeGuard.looksLikeCodingRequest(text, kind)
         ) {
@@ -2294,18 +2139,6 @@ fun LionApp() {
             if (image != null) {
                 if (isNotEmpty()) append('\n')
                 append("🖼️ ").append(image.displayName())
-            }
-            // الصور المرفقة تُعرض في فقاعة المستخدم نفسها (بطاقة صورة حقيقية لا اسم ملف)،
-            // والصوت/الفيديو يُدرجان كعلامة [[MEDIA:]] فتُشغَّل بضغطة داخل الدردشة.
-            image?.all()?.forEach { img ->
-                img.path?.let { p ->
-                    if (isNotEmpty()) append('\n')
-                    append("[[FILE:").append(p).append("]]")
-                }
-            }
-            attachedMedia.forEach { p ->
-                if (isNotEmpty()) append('\n')
-                append("[[MEDIA:").append(p).append("]]")
             }
         }
         val fileText = file?.text.orEmpty()
@@ -2352,7 +2185,6 @@ fun LionApp() {
         input = ""
         attachment = null
         imageAttachment = null
-        attachedMedia = emptyList()
         saveCurrent()
 
         if (image != null && kind == TaskKind.IMAGE_EDIT) {
@@ -2564,65 +2396,6 @@ fun LionApp() {
         return
     }
 
-    // مكتبة الوسائط كخيار داخل المحادثة (ورقة سفلية فوق الشاشة الحالية) — لا صفحة مستقلة
-    // تحلّ محلّ الدردشة وتبدو تطبيقاً مرفقاً بلا علاقة بالتطبيق (شكوى المستخدم).
-    // توضع قبل شاشة المشغّل كي تفتح فوقها أيضاً (زر «المكتبة» داخل الشاشة).
-    if (showMediaLibrary) {
-        MediaLibraryPickerSheet(
-            sheetState = mediaLibrarySheetState,
-            onDismiss = { showMediaLibrary = false },
-            onPlay = { playUrl, playTitle ->
-                showMediaLibrary = false
-                val request = MediaScreenRoutes.request(playUrl, playTitle)
-                if (request != null) mediaRequest = request
-                else Toast.makeText(context, "تعذّر فتح هذا الوسيط", Toast.LENGTH_SHORT).show()
-            },
-            onAttach = { path ->
-                // إرفاق للمحادثة: يُدرَج كعلامة [[MEDIA:المسار]] في رسالة المستخدم فيشغّله
-                // أي مزود (ويب أو API) بضغطة داخل الدردشة نفسها.
-                showMediaLibrary = false
-                attachedMedia = (attachedMedia + path).distinct()
-                Toast.makeText(context, "أُضيف إلى رسالتك: " + path.substringAfterLast('/'), Toast.LENGTH_SHORT).show()
-            }
-        )
-    }
-
-    // استوديو الوسائط (توليد صور/فيديو/صوت) داخل المحادثة: النتيجة تُدرَج في صندوق الكتابة
-    // بضغطة، فلا يبدو التطبيق مفصولاً إلى نافذة متصفّح غريبة (شكوى المستخدم).
-    val overlayUrl = webOverlayUrl
-    if (overlayUrl != null) {
-        WebOverlayDialog(
-            url = overlayUrl,
-            onDismiss = { webOverlayUrl = null },
-            onInsert = { link ->
-                webOverlayUrl = null
-                val form = insertFormFor(link)
-                input = (input.ifBlank { "" } + (if (input.isBlank()) "" else "\n") + form).trim()
-                Toast.makeText(context, "أُضيف الرابط إلى رسالتك", Toast.LENGTH_SHORT).show()
-            }
-        )
-    }
-
-    val tvRequest = mediaRequest
-    if (tvRequest != null) {
-        MediaPlayerScreen(
-            request = tvRequest,
-            onClose = { mediaRequest = null },
-            onOpenLibrary = { showMediaLibrary = true },
-            onRecord = { _, playedUrl, playedTitle ->
-                // تسجيل ما شُغّل من روابط خارجية ليسهل الرجوع إليه من المكتبة.
-                if (playedUrl.startsWith("http")) {
-                    mediaScope.launch(Dispatchers.IO) {
-                        runCatching {
-                            MediaStore.record(context, playedUrl, MediaLibrary.Source.IMPORTED, playedUrl, playedTitle)
-                        }
-                    }
-                }
-            }
-        )
-        return
-    }
-
     if (showConnectors) {
         ConnectorsScreen(
             prefs = prefs,
@@ -2695,10 +2468,6 @@ fun LionApp() {
             onOpenMedia = {
                 showSettings = false
                 hubCategory = HubCategory.MEDIA
-            },
-            onOpenMediaLibrary = {
-                showSettings = false
-                showMediaSheet = true
             },
             onOpenGitHub = {
                 showSettings = false
@@ -2803,9 +2572,10 @@ fun LionApp() {
                     showModelSheet = false
                     syncActiveTab()
                 } else if (info.group == ProviderGroup.MEDIA && info.webviewUrl != null) {
-                    // استوديو وسائط: يفتح داخل المحادثة (نافذة علوية) لا كتطبيق متصفّح منفصل.
                     showModelSheet = false
-                    webOverlayUrl = info.webviewUrl
+                    context.startActivity(
+                        Intent(context, ArenaActivity::class.java).putExtra("ARENA_URL", info.webviewUrl)
+                    )
                 } else {
                     // اختيار المزود الفردي مباشرة؛ لا يمس إعداد الخادم المحلي إطلاقاً.
                     prefs.edit()
@@ -2843,17 +2613,8 @@ fun LionApp() {
             sheetState = mediaSheetState,
             onDismiss = { showMediaSheet = false },
             onOpen = { url ->
-                // استوديو الوسائط داخل المحادثة — لا نشاط متصفّح منفصل.
-                webOverlayUrl = url
-            },
-            onPlayUrl = { url ->
-                // تشغيل مباشر: الصوت/الفيديو يبدأ في المشغّل المشترك وتبقى المحادثة مكانها،
-                // ويوتيوب/الصفحات تُفتح في الشاشة الموحّدة. الزمن: استجابة فورية بلا مغادرة.
-                // المسارات النسبية من المكتبة تُحلّ أولاً إلى file:// مطلق.
-                val resolved = MediaPaths.resolve(context, url)
-                if (!MediaPlayback.play(context, resolved)) MediaScreenHost.play(resolved)
-            },
-            onOpenLibrary = { showMediaLibrary = true }
+                context.startActivity(Intent(context, ArenaActivity::class.java).putExtra("ARENA_URL", url))
+            }
         )
     }
 
@@ -2904,7 +2665,9 @@ fun LionApp() {
             },
             onOpenWeb = { url ->
                 hubCategory = null
-                webOverlayUrl = url
+                context.startActivity(
+                    Intent(context, ArenaActivity::class.java).putExtra("ARENA_URL", url)
+                )
             },
             onGatewayEnabled = { value ->
                 if (value) ServerRegistry.enableFromHub(prefs, ServerRegistry.BUILTIN_GATEWAY)
@@ -3117,10 +2880,6 @@ fun LionApp() {
                         showDevTools = true
                         scope.launch { drawerState.close() }
                     },
-                    onMediaLibrary = {
-                        showMediaLibrary = true
-                        scope.launch { drawerState.close() }
-                    },
                     onConnectors = {
                         showConnectors = true
                         scope.launch { drawerState.close() }
@@ -3255,14 +3014,6 @@ fun LionApp() {
                 )
 
                 // المزود العامل: آخر مزود أجاب فعلياً في هذه المحادثة (أو المختار يدوياً).
-                // شريط التشغيل المصغّر: يظهر ما دام صوت/فيديو يعمل، فتتحكم به دون مغادرة المحادثة.
-                MiniPlayerBar(
-                    onOpen = { playingUrl ->
-                        // «فتح» ينقل نفس التشغيل للشاشة الكاملة — الموضع والسرعة محفوظان.
-                        MediaScreenHost.play(MediaPaths.resolve(context, playingUrl), MediaPlayback.state().title)
-                    }
-                )
-
                 val lastRoute = LastRoute.get(prefs, currentChat)
                 val lastAnswered = lastRoute?.provider
                 val workingProvider = if (!autoRoute) {
@@ -3300,8 +3051,7 @@ fun LionApp() {
                     mode = currentMode,
                     loading = loadingChats[currentChat] == true,
                     autoRoute = autoRoute,
-                    mediaAttachments = attachedMedia,
-                    canSend = input.isNotBlank() || attachment != null || imageAttachment != null || attachedMedia.isNotEmpty(),
+                    canSend = input.isNotBlank() || attachment != null || imageAttachment != null,
                     channelSummary = workingChannels,
                     onEditImage = { img ->
                         editorImage = img
@@ -3310,7 +3060,6 @@ fun LionApp() {
                     onClearAttachment = {
                         attachment = null
                         imageAttachment = null
-                        attachedMedia = emptyList()
                     },
                     onQuickPrompt = { input = it },
                     onAttachFile = { fileLauncher.launch("*/*") },

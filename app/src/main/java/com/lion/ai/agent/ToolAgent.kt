@@ -53,12 +53,7 @@ object ToolAgent {
         /** توقف سببه عدم التزام المزود بالبروتوكول لا عطله: في الوضع اليدوي لا يُبدَّل المزود بسببه. */
         val protocolStall: Boolean = false,
         /** LION-AGENT-FIX-1: تصنيف صريح لسبب التوقف؛ يقرأه المتصل/الاختبارات بدل تحليل نثر الرسالة. */
-        val stopKind: StopKind = StopKind.ERROR,
-        /**
-         * خلاصة النظام (ملخص العمل) منفصلة عن [answer]: [answer] نص المزود وحده كاملاً بلا اقتطاع،
-         * والخلاصة تُعرض في بطاقتها المستقلة ولا تدخل سياق المزود ولا نص الرسالة.
-         */
-        val systemReport: String = ""
+        val stopKind: StopKind = StopKind.ERROR
     ) {
         val usedTools: Boolean get() = tools.isNotEmpty()
     }
@@ -276,9 +271,7 @@ object ToolAgent {
         // أدوات تطلبها تعليمات الحلقة نفسها (دمج/تشغيل/تشخيص/حذف): يجب أن يرى المزود مخططها.
         "github_merge_pr", "github_dispatch", "github_get_run", "github_delete_branch",
         "code_doctor", "file_delete", "file_tree", "todo_write", "task_complete",
-        "mcp_call", "mcp_list_tools",
-        "web_search", "news_search", "web_fetch", "web_images", "image_generate", "image_read",
-        "media_present", "media_search", "media_fetch", "media_download", "media_library", "media_do"
+        "mcp_call", "mcp_list_tools"
     )
 
     /** مع المستوى المرحلي: أدوات المرحلة الحالية وحدها + هذه الأساسيات (الخطة والإنهاء والقراءة والتعديل). */
@@ -303,8 +296,7 @@ object ToolAgent {
     internal fun coreGroups(groups: Set<ToolGroup>): Set<ToolGroup> {
         val required = setOf(
             ToolGroup.META, ToolGroup.FILES, ToolGroup.CODE, ToolGroup.GITHUB,
-            ToolGroup.SHELL, ToolGroup.QUALITY, ToolGroup.CONTROL, ToolGroup.MEMORY,
-            ToolGroup.MCP, ToolGroup.WEB, ToolGroup.MEDIA
+            ToolGroup.SHELL, ToolGroup.QUALITY, ToolGroup.CONTROL, ToolGroup.MEMORY, ToolGroup.MCP
         )
         return groups.filterTo(linkedSetOf()) { it in required }.ifEmpty { setOf(ToolGroup.META) }
     }
@@ -984,9 +976,6 @@ object ToolAgent {
             publish("▶️ وصل ردّك — أتابع من النقطة نفسها")
             return answer
         }
-        /** ذاكرة التجربة: دروس الأخطاء المُصلحة ومهام اكتملت نظيفة تُحفظ في قاعدة معرفة Lion-1. */
-        private val lessons = com.lion.ai.knowledge.LionLessons.Session()
-
         private fun finish(
             text: String,
             complete: Boolean,
@@ -996,17 +985,14 @@ object ToolAgent {
         ): Result {
             val cards = if (presented.isEmpty()) "" else "\n\n" + presented.joinToString("\n") { FileDelivery.marker(it) }
             val shown = if (!complete && lastSubstantive.isNotBlank() && !text.contains(lastSubstantive.take(60)))
-                text + "\n\n**آخر ما وصل من المزود:**\n" + lastSubstantive else text
+                text + "\n\n**آخر ما وصل من المزود:**\n" + lastSubstantive.take(3_500) else text
             memory.checkpoint(historyBuffer, if (complete) "" else current)
             if (complete) TaskRequestStore.clear(prefs, session?.chatId.orEmpty())
             if (complete) memory.checkpoint(historyBuffer + ChatTurn("user",current) + ChatTurn("assistant",shown), "")
             session?.markStopped(kind)
-            runCatching { lessons.finish(userRequest, shown, used, complete) }
             // LION-AGENT-FIX-2: كل خروج للحلقة يمر من هنا؛ حفظ متزامن أخير لأحدث حالة بعد أي حفظ مجمّع معلّق.
             session?.let { CheckpointSaver.flush(prefs, it) }
-            // رد المزود كاملاً في answer؛ خلاصة النظام في حقل مستقل (لا تُلصق بنصه ولا تدخل سياقه).
-            val report = if (used.isEmpty()) "" else statusReport(complete, why).trim().removePrefix("---").trim()
-            return Result(shown + cards, used, complete, memory.responded, stopKind = kind, systemReport = report)
+            return Result(if (used.isEmpty()) shown else shown + statusReport(complete, why) + cards, used, complete, memory.responded, stopKind = kind)
         }
         private var cycle = 0
         private var stepBudgetNow = maxSteps
@@ -1520,8 +1506,7 @@ object ToolAgent {
             val narration = ToolMarkup.strip(reply).replace(ASK, "").replace(ASK_ALT, "").trim()
             if (narration.length >= 12 && narration != lastNarration) {
                 lastNarration = narration
-                // نص المزود يُعرض كاملاً: لا اقتطاع ولا اختصار مهما طال.
-                onNarration.invoke(narration)
+                onNarration.invoke(narration.take(700))
             }
         }
         calls.forEach { repairArgs(it) }
@@ -1877,7 +1862,6 @@ object ToolAgent {
         }
         /** محاسبة نتيجة الأداة: سجل العمل الحي، العدّادات، تعلّم الفشل، وحقن المخرج في السياق. */
         private suspend fun accountResult(call: ToolCall, result: ToolResult, path: String, target: String, desc: String, mutating: Boolean): String {
-            runCatching { lessons.onTool(call.name, result.ok, result.output, desc) }
             if (call.name == "github_clone" && result.ok && result.executed) phases.rememberClone(cloneTarget(call))
             if (call.name == "github_wait_run" || call.name == "github_get_run") {
                 // الجولة 7: «لم أجد عملية بناء» ليست فشل بناء، والفشل الأقدم من دفعتنا فشل قديم من جلسة سابقة

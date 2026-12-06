@@ -54,32 +54,11 @@ object McpClient {
         }.getOrDefault(emptyList())
     }
 
-    /**
-     * يضيف/يحدّث خادماً ثم يربطه فعلياً لا شكلياً.
-     *
-     * سابقاً: الحفظ فقط — يظهر الخادم في «مدير الأدوات» لكن المزوّد لا يرى أدواته
-     * حتى يضغط المستخدم «فحص» ثم ينتظر دورة تحديث تالية. أي أن الإضافة كانت إدخالاً
-     * في قائمة، لا ربطاً.
-     *
-     * الآن: الحفظ (فوري) + فحص حقيقي عبر initialize/listTools في الخلفية يملأ
-     * [McpToolIndex] (فيصل وصف الأدوات إلى تعليمات المزوّد) ويسخّن فهرس أدوات التأريض.
-     * الفحص لا يحجب واجهة الإضافة، وفشله لا يمنع الحفظ — لكنه يُسجًّل في الفهرس
-     * فيظهر للمزوّد «غير متاح الآن» بدل وهم الاتصال.
-     */
     fun addServer(prefs: SharedPreferences, server: McpServer): List<McpServer> {
         val current = servers(prefs).filterNot { it.id == server.id }.toMutableList()
         current.add(server)
         saveServers(prefs, current)
         resetState(server.id)
-        McpLink.warmAsync(prefs, server)
-        return current
-    }
-
-    /** يرى المزوّد التغيير فوراً بعد الحذف/التعديل بدل عرض أدوات خادم لم يعد موجوداً. */
-    fun disableServer(prefs: SharedPreferences, id: String): List<McpServer> {
-        val current = servers(prefs).map { if (it.id == id) it.copy(enabled = false) else it }
-        saveServers(prefs, current)
-        McpToolIndex.clear(id)
         return current
     }
 
@@ -205,20 +184,13 @@ object McpClient {
         return extractText(result).ifBlank { result.toString() }
     }
 
-    /**
-     * ينفّذ استدعاء أداة بمهلة قراءة صريحة للخيط الحالي فقط. الاستدعاء الصريح من المزوّد
-     * عمل واقعي (بحث/كتابة/تحليل) قد يتجاوز مهلة التأريض القصيرة الافتراضية (12ث)،
-     * والسقف الصريح (60ث افتراضياً) يمنع تعليق خيط الأدوات إلى ما لا نهاية.
-     */
-    fun <T> withCallTimeout(ms: Int, block: () -> T): T = withReadTimeout(ms, block)
-
-    fun ping(prefs: SharedPreferences, serverRef: String): String = withReadTimeout(60_000) {
+    fun ping(prefs: SharedPreferences, serverRef: String): String {
         val server = find(prefs, serverRef) ?: throw McpException("خادم MCP غير معروف: $serverRef")
         ensureEnabled(server)
         initialize(server)
         val started = System.currentTimeMillis()
         val tools = listTools(prefs, serverRef)
-        "✅ ${server.name} متصل — ${tools.length()} أداة — ${System.currentTimeMillis() - started}ms"
+        return "✅ ${server.name} متصل — ${tools.length()} أداة — ${System.currentTimeMillis() - started}ms"
     }
 
     private fun ensureEnabled(server: McpServer) {
@@ -292,44 +264,28 @@ object McpClient {
         runCatching { post(server, payload, null) }
     }
 
-    private const val CONNECT_TIMEOUT_MS = 15_000
-    /** مهل القراءة في مسار القراءة الخلفي (التأريض): قصير عن قصد ليطابق ميزانيته الزمنية. */
-    private const val READ_TIMEOUT_MS = 12_000
-
-    /**
-     * تجاوز مهلة القراءة للخيط الحالي فقط. ThreadLocal لا حقل مشترك: Object واحد يخدم كل المزودات
-     * والخيوات، وحقل قابل للتغيير كان سيجعل مهلة خيط تسرّب إلى آخر أثناء الطلبات المتوازية.
-     */
-    private val readTimeoutOverride = ThreadLocal<Int?>()
-
-    /** ينفّذ كتلة بمهلة قراءة مخصّصة ثم يعيد القيمة السابقة (آمن مع الاستثناءات). */
-    private inline fun <T> withReadTimeout(ms: Int, block: () -> T): T {
-        val previous = readTimeoutOverride.get()
-        readTimeoutOverride.set(ms)
-        try {
-            return block()
-        } finally {
-            readTimeoutOverride.set(previous)
-        }
-    }
-
     private fun post(server: McpServer, payload: JSONObject, expectedId: Long?): JSONObject {
         val method = payload.optString("method")
         val sentSession = sessions[server.id]
         val connection = (URL(server.url).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
-            connectTimeout = CONNECT_TIMEOUT_MS
-            // 120s كان يترك خيطاً محجوباً دقيقتين كاملتين في مسار التأريض التلقائي (مهلته 9s فقط)،
-            // فتُستنزَف خيوط IO وتبقى الحالة عالقة. السقف صار معاملاً: قصير للقراءة، طويل للاستدعاء الصريح.
-            readTimeout = readTimeoutOverride.get() ?: READ_TIMEOUT_MS
+            connectTimeout = 15_000
+            readTimeout = 120_000
             doOutput = true
             setRequestProperty("Content-Type", "application/json")
             setRequestProperty("Accept", "application/json, text/event-stream")
             if (method != "initialize") {
                 setRequestProperty("MCP-Protocol-Version", negotiated[server.id] ?: PROTOCOL_VERSION)
             }
-            if (server.token.isNotBlank()) {
-                setRequestProperty("Authorization", "Bearer ${server.token}")
+                        if (server.token.isNotBlank()) {
+                val token = server.token.trim()
+                val authHeader = when {
+                    token.startsWith("Bearer ", ignoreCase = true) ||
+                    token.startsWith("Basic ", ignoreCase = true) ||
+                    token.startsWith("OAuth ", ignoreCase = true) -> token
+                    else -> "Bearer $token"
+                }
+                setRequestProperty("Authorization", authHeader)
             }
             if (sentSession != null) setRequestProperty("Mcp-Session-Id", sentSession)
         }

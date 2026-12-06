@@ -11,7 +11,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /** خادم MCP محلي يُشغَّل عبر supergateway على منفذ خاص به، ويُدار من داخل التطبيق. */
-data class LocalMcp(val name: String, val port: Int, val command: String, val autostart: Boolean, val token: String = "") {
+data class LocalMcp(val name: String, val port: Int, val command: String, val autostart: Boolean) {
     val endpoint: String get() = "http://127.0.0.1:$port/mcp"
 }
 
@@ -39,40 +39,18 @@ object McpServerControl {
     fun list(context: Context): List<LocalMcp> {
         val raw = SecurePrefs.get(context).getString(KEY, null)
         if (raw == null) {
-            val seeded = listOf(
-                LocalMcp(DEFAULT_NAME, FIRST_PORT, DEFAULT_COMMAND, true, newLocalToken())
-            )
+            val seeded = listOf(LocalMcp(DEFAULT_NAME, FIRST_PORT, DEFAULT_COMMAND, true))
             save(context, seeded)
             return seeded
         }
-        val parsed = runCatching {
+        return runCatching {
             val arr = JSONArray(raw)
             (0 until arr.length()).map { i ->
                 val o = arr.getJSONObject(i)
-                LocalMcp(
-                    o.getString("name"), o.getInt("port"), o.getString("command"),
-                    o.optBoolean("autostart", true), o.optString("token")
-                )
+                LocalMcp(o.getString("name"), o.getInt("port"), o.getString("command"), o.optBoolean("autostart", true))
             }
         }.getOrDefault(emptyList())
-        // ترحيل سجلات ما قبل التوكن: خادم محلي بلا توكن يُمنح توكناً ويُحفظ فوراً
-        // فلا يبقى أي خادم محلي مفتوحاً بلا مصادقة.
-        val filled = withTokens(parsed)
-        if (filled != parsed) save(context, filled)
-        return filled
     }
-
-    /**
-     * توكن مصادقة لكل خادم محلي. الحماية الأساسية للخادم المحلي هي قيده على 127.0.0.1،
-     * والتوكن يجعل عميل التطبيق يصادق دائماً (Authorization: Bearer) ويحقق شرط
-     * «مضيف خاص مع توكن» في ensureEnabled بدل الخوادم بلا هوية.
-     */
-    internal fun newLocalToken(): String = java.util.UUID.randomUUID().toString().replace("-", "")
-
-    /** يملأ التوكنات الفارغة — دالة نقية قابلة للاختبار (ترحيل السجلات القديمة). */
-    internal fun withTokens(items: List<LocalMcp>): List<LocalMcp> =
-        if (items.any { it.token.isBlank() }) items.map { if (it.token.isBlank()) it.copy(token = newLocalToken()) else it }
-        else items
 
     private fun save(context: Context, items: List<LocalMcp>) {
         val arr = JSONArray()
@@ -83,7 +61,6 @@ object McpServerControl {
                     .put("port", m.port)
                     .put("command", m.command)
                     .put("autostart", m.autostart)
-                    .put("token", m.token)
             )
         }
         SecurePrefs.get(context).edit().putString(KEY, arr.toString()).apply()
@@ -98,7 +75,7 @@ object McpServerControl {
         if (current.any { it.name == clean }) return "⚠️ يوجد خادم باسم $clean"
         val used = current.map { it.port }.toSet()
         val port = (FIRST_PORT..FIRST_PORT + 99).firstOrNull { it !in used } ?: return "⚠️ لا منفذ متاح"
-        val entry = LocalMcp(clean, port, cmd, true, newLocalToken())
+        val entry = LocalMcp(clean, port, cmd, true)
         save(context, current + entry)
         return start(context, entry)
     }
@@ -160,7 +137,7 @@ object McpServerControl {
 
     fun isRunning(): Boolean = probe(DEFAULT_ENDPOINT)
 
-    fun isRunning(entry: LocalMcp): Boolean = probe(entry.endpoint, entry.token)
+    fun isRunning(entry: LocalMcp): Boolean = probe(entry.endpoint)
 
     /** يُستدعى عند فتح التطبيق: يشغّل كل الخوادم المفعّلة للتشغيل التلقائي. */
     fun autoStart(context: Context, requestPermission: () -> Unit) {
@@ -179,12 +156,12 @@ object McpServerControl {
         save(context, list(context).map { if (it.name == name) it.copy(autostart = value) else it })
     }
 
-    /** يسجّل الخادم في قائمة خوادم الوكيل (mcp_servers_v1) ليستخدمه أيضاً، بتوكنه المحلي. */
+    /** يسجّل الخادم في قائمة خوادم الوكيل (mcp_servers_v1) ليستخدمه أيضاً. */
     private fun register(context: Context, entry: LocalMcp) {
         runCatching {
             McpClient.addServer(
                 SecurePrefs.get(context),
-                McpServer(id = entry.name, name = entry.name, url = entry.endpoint, token = entry.token, enabled = true)
+                McpServer(id = entry.name, name = entry.name, url = entry.endpoint, enabled = true)
             )
         }
     }
@@ -197,7 +174,7 @@ object McpServerControl {
         true
     }.getOrDefault(false)
 
-    private fun probe(endpoint: String, token: String = ""): Boolean = runCatching {
+    private fun probe(endpoint: String): Boolean = runCatching {
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 2_000
@@ -205,7 +182,6 @@ object McpServerControl {
             doOutput = true
             setRequestProperty("Content-Type", "application/json")
             setRequestProperty("Accept", "application/json, text/event-stream")
-            if (token.isNotBlank()) setRequestProperty("Authorization", "Bearer $token")
         }
         try {
             connection.outputStream.use { it.write(INIT_BODY.toByteArray(Charsets.UTF_8)) }

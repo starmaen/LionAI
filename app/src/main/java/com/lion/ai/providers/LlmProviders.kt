@@ -7,7 +7,6 @@ import com.lion.ai.agent.streamChat
 import com.lion.ai.agent.streamGemini
 import com.lion.ai.agent.streamToolsChat
 import com.lion.ai.data.ImageAttachment
-import com.lion.ai.data.MediaStash
 
 internal fun LlmClient.callOpenAiCompatible(
         url: String,
@@ -53,32 +52,18 @@ internal fun LlmClient.callOpenAiCompatible(
         if (apiKey.isNotBlank()) headers["Authorization"] = "Bearer $apiKey"
         headers.putAll(extraHeaders)
 
-        // موديلات توليد الصور تعيد الصورة في message.images، والبث النصي لا يلتقطها: نتجاوزه لها.
-        val imageModel = model.contains("image", ignoreCase = true)
         val liveChat = LiveStream.active()
-        if (liveChat != null && !imageModel) {
+        if (liveChat != null) {
             val streamed = streamChat(url, headers, JSONObject(body.toString()), liveChat)
             if (streamed != null) return streamed
         }
         val response = postJson(url, headers, body)
-        val reply = response.optJSONArray("choices")
+        val content = response.optJSONArray("choices")
             ?.optJSONObject(0)
             ?.optJSONObject("message")
-        val content = reply?.optString("content", "").orEmpty()
-        val pictures = StringBuilder()
-        val generated = reply?.optJSONArray("images")
-        if (generated != null) {
-            for (index in 0 until generated.length()) {
-                val dataUrl = generated.optJSONObject(index)
-                    ?.optJSONObject("image_url")
-                    ?.optString("url", "")
-                    .orEmpty()
-                MediaStash.markdownFor(dataUrl)?.let { pictures.append("\n\n").append(it) }
-            }
-        }
-        // استجابات توليد الصور بصيغة OpenAI (data[].b64_json / data[].url) للمزودات المتوافقة.
-        MediaStash.markdownFromImagesResponse(response).forEach { pictures.append("\n\n").append(it) }
-        return (content + pictures).trim().ifBlank { "لم يصل رد من المزود." }
+            ?.optString("content", "")
+            .orEmpty()
+        return content.ifBlank { "لم يصل رد من المزود." }
     }
 
 internal fun LlmClient.callOpenAiTools(
@@ -149,22 +134,19 @@ internal fun LlmClient.callGemini(
         }
         contents.put(JSONObject().put("role", "user").put("parts", userParts))
 
-        // موديلات توليد الصور (…-image…) تحتاج طلب الوسيط IMAGE صراحةً.
-        val imageModel = model.contains("image", ignoreCase = true)
-        val generationConfig = JSONObject().put("maxOutputTokens", LLM_GEMINI_MAX_TOKENS)
-        if (imageModel) {
-            generationConfig.put("responseModalities", JSONArray().put("TEXT").put("IMAGE"))
-        }
         val body = JSONObject()
             .put(
                 "systemInstruction",
                 JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
             )
             .put("contents", contents)
-            .put("generationConfig", generationConfig)
+            .put(
+                "generationConfig",
+                JSONObject().put("maxOutputTokens", LLM_GEMINI_MAX_TOKENS)
+            )
 
         val liveChat = LiveStream.active()
-        if (liveChat != null && !imageModel) {
+        if (liveChat != null) {
             val streamed = streamGemini(url, headers, JSONObject(body.toString()), liveChat)
             if (streamed != null) return streamed
         }
@@ -180,17 +162,10 @@ internal fun LlmClient.callGemini(
             for (index in 0 until parts.length()) {
                 val part = parts.optJSONObject(index) ?: continue
                 if (part.optBoolean("thought", false)) continue
-                val inline = part.optJSONObject("inlineData") ?: part.optJSONObject("inline_data")
-                if (inline != null) {
-                    val mime = inline.optString("mimeType", inline.optString("mime_type", "image/png"))
-                    val saved = MediaStash.saveBase64(mime, inline.optString("data", ""))
-                    if (saved != null) text.append("\n\n![صورة]($saved)\n\n")
-                    continue
-                }
                 text.append(part.optString("text", ""))
             }
         }
-        if (text.isNotBlank()) return text.toString().trim()
+        if (text.isNotBlank()) return text.toString()
 
         val blocked = response.optJSONObject("promptFeedback")
             ?.optString("blockReason", "")

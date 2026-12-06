@@ -60,7 +60,7 @@ object CentralBrain {
                 verifyAnswers = false,
                 expandFallbacks = true
             )
-            ChatMode.GENERAL, ChatMode.MEDIA -> when (kind) {
+            ChatMode.GENERAL -> when (kind) {
                 TaskKind.GENERAL, TaskKind.FACTUAL -> MissionPolicy(
                     focus = MissionFocus.RELIABLE,
                     requireSources = true,

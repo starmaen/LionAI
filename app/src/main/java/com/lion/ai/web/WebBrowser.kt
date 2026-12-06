@@ -1,5 +1,4 @@
 package com.lion.ai.web
-import com.lion.ai.data.MediaDownloader
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -207,10 +206,7 @@ internal class LionWebController(
         hideRequestedWithHeader(webView.settings)
         webView.webViewClient = lionClient
         webView.webChromeClient = lionChrome
-        // ما تنتجه صفحات المزودين (صور/فيديو/ملفات) يُحفظ في Download/LionAI؛ الفتح الخارجي احتياط فقط.
-        webView.setDownloadListener { url, agent, disposition, mime, _ ->
-            if (!MediaDownloader.fromWeb(activity, url, agent, disposition, mime)) openExternal(url)
-        }
+        webView.setDownloadListener { url, _, _, _, _ -> openExternal(url) }
 
         val bundle = restoreBundle
         restoreBundle = null

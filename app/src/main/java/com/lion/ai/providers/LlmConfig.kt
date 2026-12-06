@@ -1,6 +1,5 @@
 package com.lion.ai.providers
 import com.lion.ai.core.Glyphs
-import com.lion.ai.core.MediaGuide
 internal const val LLM_USER_AGENT = "LionAI/1.6 (Android)"
 
 internal const val LLM_CONNECT_TIMEOUT = 10_000
@@ -48,8 +47,7 @@ internal const val LLM_SYSTEM_PROMPT =
             "وكن دقيقاً ومباشراً. عند كتابة الكود استخدم كتل Markdown مع تحديد اللغة، " +
             "واشرح الخطوات باختصار. لا تخترع معلومات؛ إن لم تكن متأكداً فقل ذلك. " +
             "قد تتضمن المحادثة ردوداً سابقة من نماذج أخرى؛ تابع الحوار بسلاسة كأنه واحد ولا تذكر ذلك إلا إن سُئلت." +
-            Glyphs.EXPRESSION_GUIDE +
-            MediaGuide.TEXT
+            Glyphs.EXPRESSION_GUIDE
 
 /** وضع الرد السريع: تحية أو سؤال سطحي قصير، بلا أدوات ولا بحث ولا استدلال عميق. */
 internal val LLM_FAST_PROMPT = LLM_SYSTEM_PROMPT + "\n\n" + """
@@ -69,7 +67,7 @@ internal val LLM_DEV_PROMPT = LLM_SYSTEM_PROMPT + "\n\n" + """
 - بعد كل وحدة: لخّص ما تم، ثم تابع أو اسأل بـ [[ASK]] إن احتجت قراراً أو موافقة (حذف/دفع main/إرسال).
 - إن فشل البناء أو الاختبار فاقرأ السجل وأصلح السبب ثم أعد المحاولة حتى ينجح أو تحتاج قراراً.
 - استخدم المصادر الرسمية عند الحاجة، ولا تخترع روابط أو نتائج أو أسماء ملفات.
-""".trimIndent() + MediaGuide.AGENT_RULE
+""".trimIndent()
 
 /** وضع عام حذر: للأسئلة العامة والشرح والمقارنات التي لا تحتمل التخمين. */
 internal val LLM_CAREFUL_PROMPT = LLM_SYSTEM_PROMPT + "\n\n" + """

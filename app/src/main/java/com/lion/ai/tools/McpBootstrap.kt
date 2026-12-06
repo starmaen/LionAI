@@ -13,19 +13,15 @@ import com.lion.ai.data.SecurePrefs
 object McpBootstrap {
     // v2: أُضيفت خوادم التوثيق البعيدة الجديدة (بلا توكن) ليكتمل ربط المزوّد بها من أول تشغيل؛
     // رفع رقم العلم يعيد البذر لمن سبق له فتح التطبيق دون إعادة إضافة ما حذفه سابقاً.
-    private const val FLAG = "mcp_defaults_seeded_v3"
+    private const val FLAG = "mcp_defaults_seeded_v2"
     private val DEFAULT_IDS = listOf(
         "context7", "deepwiki", "gitmcp",
-        "mslearn", "aws", "javadocs", "cloudflare", "svelte", "tanstack",
-        "jina", "keenable", "parallel"
+        "mslearn", "aws", "javadocs", "cloudflare", "svelte", "tanstack"
     )
 
     fun run(context: Context) {
         val prefs = SecurePrefs.get(context)
         McpGrounding.attach(prefs)
-        // تنظيف قبل الأرضاع: أدوات خادم حُذف/عُطّل كانت تبقى في التعليمات فيحاول المزوّد
-        // استدعاءها ويفشل. التنظيف هنا لأن هذا هو المسار الذي يعمل في كل فتح للتطبيق.
-        McpLink.prune(prefs)
         if (!prefs.getBoolean(FLAG, false)) {
             val existing = McpClient.servers(prefs).map { it.id }.toSet()
             for (id in DEFAULT_IDS) {

@@ -18,8 +18,6 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
-    <!-- تشغيل الصوت/الفيديو بالخلفية أثناء العمل في المحادثة -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
@@ -73,12 +71,6 @@
             android:theme="@style/Theme.LionAI"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|density|fontScale|uiMode" />
-
-        <!-- مشغّل الوسائط: يبقي الصوت/الفيديو حياً بعد مفارقة شاشة المشغّل -->
-        <service
-            android:name="com.lion.ai.media.MediaPlaybackService"
-            android:exported="false"
-            android:foregroundServiceType="mediaPlayback" />
 
         <service
             android:name="com.lion.ai.web.WebSessionService"

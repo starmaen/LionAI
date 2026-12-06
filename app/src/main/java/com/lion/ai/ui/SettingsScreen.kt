@@ -161,8 +161,7 @@ fun SettingsScreen(
         onOpenMode: () -> Unit = {},
     currentChatMode: ChatMode = ChatMode.GENERAL,
     onSelectMode: (ChatMode) -> Unit = {},
-    onOpenMedia: () -> Unit = {},
-    onOpenMediaLibrary: () -> Unit = {}
+    onOpenMedia: () -> Unit = {}
 ) {
     val uriHandler = LocalUriHandler.current
     val ctx = LocalContext.current
@@ -342,26 +341,8 @@ fun SettingsScreen(
             SettingsTabsBar(settingsTab) { settingsTab = it }
             Spacer(Modifier.height(4.dp))
             SettingsSection(
-                title = "الوسائط والمكتبة",
-                subtitle = "شاشة التشغيل الكاملة ومكتبة الوسائط هنا فقط. للتحكم بالوسائط عبر المزودين اختر وضع «الميديا» من خيارات المحادثة.",
-                initiallyExpanded = false
-            ) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = { persist(); onOpenMedia() },
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A2A))
-                    ) { Text("▶ شاشة الوسائط", color = Color(0xFFE0E0E0), fontSize = 12.sp) }
-                    Button(
-                        onClick = { persist(); onOpenMediaLibrary() },
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A2A))
-                    ) { Text("📂 المكتبة", color = Color(0xFFE0E0E0), fontSize = 12.sp) }
-                }
-            }
-            SettingsSection(
                 title = "خيارات المحادثة",
-                subtitle = "الوضع: عام أو المطوّر أو الميديا · المزود: يدوي (تختاره أنت) أو تلقائي (العقل المركزي يختاره)",
+                subtitle = "الوضع: عام أو المطوّر · المزود: يدوي (تختاره أنت) أو تلقائي (العقل المركزي يختاره)",
                 initiallyExpanded = true
             ) {
                 Text("وضع المحادثة", color = Color(0xFFB0B0B0), fontSize = 12.sp)

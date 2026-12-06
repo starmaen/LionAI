@@ -89,10 +89,6 @@ jobs:
           grep -E '^e: ' /tmp/compile.log | sed -E 's#^e: file://##; s#/home/runner/work/[^/]+/[^/]+/##' | head -30 | while IFS= read -r line; do
             echo "::error::$line"
           done
-          # فشل الإعداد/الاعتماديات (بلا أسطر e:) كان يظهر «exit code 1» فقط: نُظهر سبب Gradle نفسه.
-          grep -A8 -E '^\* What went wrong:' /tmp/compile.log | head -14 | while IFS= read -r line; do
-            echo "::error::$line"
-          done
           exit 1
         fi
 
