@@ -60,6 +60,8 @@ fun RemoteMcpSection() {
     var customName by remember { mutableStateOf("") }
     var customUrl by remember { mutableStateOf("") }
     var customToken by remember { mutableStateOf("") }
+    var customClientId by remember { mutableStateOf("") }
+    var customClientSecret by remember { mutableStateOf("") }
 
     fun reload() { added = McpClient.servers(prefs) }
 
@@ -215,15 +217,33 @@ fun RemoteMcpSection() {
             label = { Text("التوكن (اختياري)") }, visualTransformation = PasswordVisualTransformation(),
             colors = colors, modifier = Modifier.fillMaxWidth()
         )
+        OutlinedTextField(
+            value = customClientId, onValueChange = { customClientId = it.trim() }, singleLine = true,
+            label = { Text("Client ID (اختياري — فقط إن لم يدعم الخادم التسجيل التلقائي)") },
+            colors = colors, modifier = Modifier.fillMaxWidth()
+        )
+        if (customClientId.isNotBlank()) {
+            OutlinedTextField(
+                value = customClientSecret, onValueChange = { customClientSecret = it.trim() }, singleLine = true,
+                label = { Text("Client Secret (اختياري)") }, visualTransformation = PasswordVisualTransformation(),
+                colors = colors, modifier = Modifier.fillMaxWidth()
+            )
+            Text(
+                "سجّل لدى مزوّد OAuth عنوان إعادة التوجيه: " + McpOAuth.redirectHints(),
+                color = RG_MUTED, fontSize = 10.sp
+            )
+        }
         Button(
             enabled = !busy && customName.isNotBlank() && customUrl.startsWith("https://"),
             onClick = {
                 val n = customName.trim(); val u = customUrl; val t = customToken
+                val cid = customClientId; val csec = customClientSecret
                 val id = n.lowercase().replace(Regex("[^a-z0-9_]+"), "_").trim('_').take(32).ifBlank { "mcp_" + (added.size + 1) }
-                customName = ""; customUrl = ""; customToken = ""
+                customName = ""; customUrl = ""; customToken = ""; customClientId = ""; customClientSecret = ""
                 // بعد الإضافة فحص فوري: خادم يتطلب OAuth يفتح المتصفح تلقائياً من هذا الضغط نفسه
                 // (وهو تفاعل مستخدم حاضر، فلا قيود إطلاق نشاط الخلفية).
                 run(id) {
+                    if (cid.isNotBlank()) McpOAuth.saveManualClient(prefs, id, cid, csec)
                     McpClient.addServer(prefs, McpServer(id = id, name = n, url = u, token = t, enabled = true))
                     pingWithAuth(id)
                 }

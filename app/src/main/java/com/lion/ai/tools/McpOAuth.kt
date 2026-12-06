@@ -73,6 +73,21 @@ object McpOAuth {
     private fun redirectsKey(id: String) = "mcp_oauth_${id}_redirects"
     private fun resourceKey(id: String) = "mcp_oauth_${id}_resource"
 
+    private fun manualKey(id: String) = "mcp_oauth_${id}_manual_client"
+
+    /** Client ID يدخله المستخدم لخادم لا يدعم التسجيل الديناميكي؛ لا يُستبدل بتسجيل تلقائي لاحقاً. */
+    fun saveManualClient(prefs: SharedPreferences, serverId: String, clientId: String, clientSecret: String) {
+        if (clientId.isBlank()) return
+        prefs.edit()
+            .putString(clientIdKey(serverId), clientId.trim())
+            .putString(clientSecretKey(serverId), clientSecret.trim())
+            .putBoolean(manualKey(serverId), true)
+            .apply()
+    }
+
+    /** عناوين إعادة التوجيه التي يجب تسجيلها لدى مزوّد OAuth عند إنشاء التطبيق يدوياً. */
+    fun redirectHints(): String = PREFERRED_PORTS.joinToString(" ") { redirectFor(it) }
+
     private fun redirectFor(port: Int) = "http://$REDIRECT_HOST:$port/callback"
 
     /** هل خادم مُصادق بـ OAuth (لديه توكن وصول محفوظ)؟ */
@@ -85,6 +100,7 @@ object McpOAuth {
             .remove(accessKey(serverId)).remove(refreshKey(serverId)).remove(expiresKey(serverId))
             .remove(clientIdKey(serverId)).remove(clientSecretKey(serverId))
             .remove(redirectsKey(serverId)).remove(resourceKey(serverId)).remove(tokenEndpointKey(serverId))
+            .remove(manualKey(serverId))
             .apply()
         lastFailure.remove(serverId)
     }
@@ -327,14 +343,15 @@ object McpOAuth {
             val cachedClient = prefs.getString(clientIdKey(server.id), "").orEmpty()
             val registeredRedirects = prefs.getString(redirectsKey(server.id), "").orEmpty().split(' ').filter { it.isNotBlank() }
             // client_id المخزّن مسجّل لمسارات إعادة توجيه محددة؛ منفذ مختلف اليوم يعني رفض الخادم redirect_uri.
-            val needsRegistration = cachedClient.isBlank() ||
-                (meta.registrationEndpoint != null && redirect !in registeredRedirects)
+            val manual = prefs.getBoolean(manualKey(server.id), false)
+            val needsRegistration = !manual && (cachedClient.isBlank() ||
+                (meta.registrationEndpoint != null && redirect !in registeredRedirects))
             val scopeList = (scopeFromHeader(wwwAuthenticate) ?: discovered.scopes).take(12)
             val clientId = if (!needsRegistration) cachedClient else {
                 val endpoint = meta.registrationEndpoint
                     ?: throw McpAuthRequiredException(
                         "خادم التفويض لـ ${server.name} لا يدعم التسجيل الديناميكي للعملاء (لا registration_endpoint)، " +
-                            "فلا يمكن إتمام الدخول تلقائياً."
+                            "فأدخل Client ID لهذا الخادم في خانته عند الإضافة، وسجّل لدى المزوّد عنوان إعادة التوجيه: ${redirectHints()}"
                     )
                 val redirects = (PREFERRED_PORTS.map { redirectFor(it) } + redirect).distinct()
                 registerClient(prefs, server.id, endpoint, redirects, scopeList)
