@@ -6,7 +6,7 @@ import com.lion.ai.core.MergeIntent
 /**
  * خطة العمل الثابتة التسلسل لمهام المشاريع، تُشتق من طلب المستخدم وتُعلَّم آلياً من نتائج الأدوات الفعلية.
  *
- *  - [template]: بنود الخطة بحسب الحاجة (سؤال فقط = بلا خطة، بلا بناء/بلا دمج = تُحذف بنودها).
+ *  - [template]: بنود الخطة بحسب الحاجة (سؤال فقط = بلا خطة، أمر تنفيذ لحظي = بلا خطة، بلا بناء/بلا دمج = تُحذف بنودها).
  *  - [tick]/[autoTick]: ✅ لكل بند تحقق فعلاً (استنساخ، فرع، تعديل، تحقق، دفع، PR، بناء، دمج) من [PhaseTracker]،
  *    فلا تعتمد العلامة على ادّعاء النموذج، ولا تتراجع علامة بعد وضعها.
  *
@@ -14,9 +14,6 @@ import com.lion.ai.core.MergeIntent
  * صفّ خالص بلا اعتماد على أندرويد عدا SharedPreferences في [autoTick]، و[template]/[tick] تُختبر بوحدة عادية.
  */
 internal object WorkPlan {
-    private val GITHUB = Regex(
-        "(?i)github|مستودع|ريبو|\\brepo\\b|\\bPR\\b|pull\\s*request|بول\\s*ريكوست|actions|workflow|فرع|\\bbuild\\b|بناء|ادمج|دمج"
-    )
     private val BUILD_FAILED = Regex("(?i)فشل|فاشل|failed|failure|خطأ\\s*(?:في\\s*)?(?:ال)?بناء")
     private val NO_BUILD = Regex("(?i)(?:بدون|دون|بلا|من\\s*غير)\\s*(?:ال)?بناء|no\\s+build")
 
@@ -37,13 +34,17 @@ internal object WorkPlan {
 
     fun template(request: String): List<TodoPlan.Item> {
         if (request.isBlank() || WriteIntent.isReadOnlyRequest(request)) return emptyList()
+        // أمر تنفيذ لحظي (طرفية/شبكة/سكربت/جسر محلي): لا خطة SDLC — تنفيذ مباشر بأداة shell_exec/web_api وتحقق (ExecRouting).
+        if (ExecRouting.isExecutionRequest(request)) return emptyList()
         val steps = mutableListOf<Pair<String, String>>()
-        if (!GITHUB.containsMatchIn(request)) {
+        if (!ExecRouting.wantsGitWorkflow(request)) {
+            // مهمة تطوير محلية (بلا رفع/فرع/PR): قراءة ← تعديل ← تحقق فقط، بلا أي بنود Git.
             steps += READ to "اقرأ الملفات اللازمة دفعة واحدة ولا تُعد قراءتها"
             steps += EDIT to "نفّذ كل المطلوب دفعة واحدة بأصغر تغيير كافٍ"
             steps += VERIFY to "تحقق من النتيجة (gate_run أو code_doctor أو file_diff)"
             steps += FINISH to "لخّص النتيجة الفعلية و task_complete"
         } else {
+            // سير عمل Git صريح فقط (رفع/دفع/فرع/PR/دمج/استنساخ): خط الأنابيب الكامل.
             steps += CLONE to "github_clone مرة واحدة، أول فعل على المستودع (لا قراءة عن بُعد قبله)"
             if (BUILD_FAILED.containsMatchIn(request)) steps += DIAG to "سجل البناء الفاشل مرة واحدة (build_diagnose)"
             steps += READ to "اقرأ من النسخة المستنسخة ما يلزم دفعة واحدة ولا تُعد القراءة"
