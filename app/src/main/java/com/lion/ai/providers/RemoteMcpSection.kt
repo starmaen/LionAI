@@ -78,7 +78,13 @@ fun RemoteMcpSection() {
             val server = McpClient.find(prefs, id) ?: error("خادم غير موجود: $id")
             val message = McpOAuth.ensureAuthorized(context.applicationContext, prefs, server, e.wwwAuthenticate, interactive = true)
             status[id] = message
-            return message + "\n" + McpClient.ping(prefs, id)
+            return try {
+                message + "\n" + McpClient.ping(prefs, id)
+            } catch (e: McpOAuth.McpAuthRequiredException) {
+                // سجّل المستخدم دخوله لكن الخادم ما زال يرفض: نمسح التوكن ليبدأ الضغط التالي دخولاً نظيفاً بدل حلقة صامتة.
+                McpOAuth.clear(prefs, id)
+                error("تم تسجيل الدخول لكن الخادم رفض التوكن (HTTP 401). اضغط «فحص» لإعادة المحاولة من جديد. التفاصيل: " + e.message.orEmpty().take(200))
+            }
         }
     }
 

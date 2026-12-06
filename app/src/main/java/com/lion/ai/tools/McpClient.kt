@@ -34,7 +34,11 @@ object McpClient {
     private val negotiated = ConcurrentHashMap<String, String>()
     private val initLocks = ConcurrentHashMap<String, Any>()
 
+    /** آخر prefs مُمرَّرة: شبكة أمان كي لا يُرسَل طلب بلا توكن OAuth لو نُسي تمريرها في استدعاء داخلي. */
+    @Volatile private var lastPrefs: SharedPreferences? = null
+
     fun servers(prefs: SharedPreferences): List<McpServer> {
+        lastPrefs = prefs
         val raw = prefs.getString(McpConfig.KEY, "") ?: return emptyList()
         if (raw.isBlank()) return emptyList()
         return runCatching {
@@ -164,7 +168,8 @@ object McpClient {
         do {
             val params = JSONObject()
             if (!cursor.isNullOrBlank()) params.put("cursor", cursor)
-            val response = rpc(server, "tools/list", params)
+            // كان هذا الاستدعاء بلا prefs فيُرسل بلا توكن OAuth: initialize ينجح ثم tools/list يعود 401 دائماً.
+            val response = rpc(server, "tools/list", params, prefs = prefs)
             val result = response.optJSONObject("result") ?: response
             val page = result.optJSONArray("tools")
             if (page != null) {
@@ -335,7 +340,7 @@ object McpClient {
                 setRequestProperty("MCP-Protocol-Version", negotiated[server.id] ?: PROTOCOL_VERSION)
             }
             // أولوية التوكن: توكن OAuth المحفوظ (يتجدّد تلقائياً) ← التوكن الثابت من الإعدادات.
-            val bearer = McpOAuth.bearer(prefs, server)
+            val bearer = McpOAuth.bearer(prefs ?: lastPrefs, server)
             if (bearer != null) {
                 setRequestProperty("Authorization", "Bearer $bearer")
             } else if (server.token.isNotBlank()) {
@@ -356,7 +361,7 @@ object McpClient {
                 }
                 if (code == 401) {
                     // توكن OAuth مرفوض: لا نعيد إرساله؛ التجديد الصامت أو الدخول التلقائي يتولاه المتصل.
-                    McpOAuth.invalidateAccess(prefs, server.id)
+                    McpOAuth.invalidateAccess(prefs ?: lastPrefs, server.id)
                     // ترويسة WWW-Authenticate هي نقطة بدء اكتشاف OAuth في مواصفة MCP؛ نمررها كاملة.
                     throw McpOAuth.McpAuthRequiredException(
                         "HTTP 401 من ${server.name}: الخادم يتطلب تسجيل دخول OAuth — اضغط «فحص» وسيُفتح المتصفح تلقائياً",
