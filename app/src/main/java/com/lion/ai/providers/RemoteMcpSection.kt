@@ -69,6 +69,9 @@ fun RemoteMcpSection() {
      * فحص يكمل تلقائياً ما يمكن: إن رفض الخادم التوكن بـ401 يتطلّب OAuth، يبدأ الدخول
      * التلقائي فوراً (اكتشاف الخادم ← تسجيل العميل ← متصفح PKCE) ثم يعيد الفحص.
      * بذلك يكفي إدخال الرابط وضغط «إضافة/فحص» لتصبح الخوادم التي تطلب OAuth مرتبطة.
+     *
+     * الفحص بعد المصادقة يستعمل التوكن الجديد فعلاً (tools/list كان يخرج بلا Authorization فيفشل بـ401).
+     * وإن بقي الرفض بعد مصادقة ناجحة نُظهر سببه صراحة بدل أن نبدو كأننا نطلب المصادقة من جديد دون فتح المتصفح.
      */
     fun pingWithAuth(id: String): String {
         try {
@@ -77,8 +80,16 @@ fun RemoteMcpSection() {
             status[id] = "🔐 يتطلب تسجيل دخول OAuth — سيُفتح المتصفح…"
             val server = McpClient.find(prefs, id) ?: error("خادم غير موجود: $id")
             val message = McpOAuth.ensureAuthorized(context.applicationContext, prefs, server, e.wwwAuthenticate, interactive = true)
-            status[id] = message
-            return message + "\n" + McpClient.ping(prefs, id)
+            status[id] = message + "\n⏳ جارٍ التحقق من الأدوات…"
+            return try {
+                message + "\n" + McpClient.ping(prefs, id)
+            } catch (again: McpOAuth.McpAuthRequiredException) {
+                throw IllegalStateException(
+                    "تمت المصادقة لكن الخادم ما زال يرفض التوكن (HTTP 401). " +
+                        "تحقق أن الحساب الذي سجّلت به يملك صلاحية على هذا الخادم، " +
+                        "ثم احذف الخادم وأضفه من جديد إن استمر ذلك."
+                )
+            }
         }
     }
 
