@@ -63,6 +63,16 @@ class LiveInfoTest {
         }
     }
 
+    @Test fun generalNewsIsAnsweredDirectlyWithoutAgentLoop() {
+        listOf("ما آخر أخبار الدوري الإنجليزي؟", "كيف انتهت مباراة ريال مدريد أمس؟", "ماذا يحدث في المفاوضات؟").forEach {
+            assertTrue(it, AgentGate.answersLiveDirectly(it, ChatMode.GENERAL, false))
+            assertFalse("المطوّر يبقى وكيلياً: $it", AgentGate.answersLiveDirectly(it, ChatMode.CODE, false))
+            assertFalse("مهمة مفتوحة: $it", AgentGate.answersLiveDirectly(it, ChatMode.GENERAL, true))
+        }
+        assertFalse(AgentGate.answersLiveDirectly("سعر الذهب اليوم", ChatMode.GENERAL, false))
+        assertFalse(AgentGate.answersLiveDirectly("افحص أخبار المشروع في github.com/a/b", ChatMode.GENERAL, false))
+    }
+
     @Test fun groupsOpenWebAndMediaForLiveInfo() {
         val prefs = FakePrefs().apply { edit().putBoolean("agent_tools", true).apply() }
         live.forEach {

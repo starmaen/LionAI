@@ -1343,11 +1343,14 @@ fun LionApp() {
         } else {
             emptySet<ToolGroup>()
         }
-        val agentRequested = toolGroups.isNotEmpty() && shouldUseAgentForPrompt(prompt, resumingTask, chatMode)
+        // أخبار/رياضة/سياسة/ثقافة في الدردشة العامة: جواب مباشر من تأريض حيّ صامت بدل حلقة أدوات ظاهرة.
+        val liveDirect = AgentGate.answersLiveDirectly(prompt, chatMode, resumingTask)
+        val agentRequested = toolGroups.isNotEmpty() && !liveDirect &&
+            shouldUseAgentForPrompt(prompt, resumingTask, chatMode)
         loadingChats[chatId] = true
-        // صدى فهم فوري محلي قبل أول خطوة فعلية، ليرى المستخدم كيف فُهم طلبه.
-        toolStatus[chatId] = if (agentRequested) UnderstandingEcho.line(prompt) else ""
-        agentTurns[chatId] = agentRequested
+        // صدى الفهم وسجل العمل للمطوّر فقط؛ في الدردشة العامة تعمل الأدوات في الخلفية ويظهر الجواب فقط.
+        toolStatus[chatId] = if (agentRequested && chatMode == ChatMode.CODE) UnderstandingEcho.line(prompt) else ""
+        agentTurns[chatId] = agentRequested && chatMode == ChatMode.CODE
         // LION-APP-1: استئناف مهمة غير مكتملة يُبقي بداية خطواتها الأصلية فلا تختفي خطوات ما قبل المقاطعة،
         // والسؤال المستقل لا يُصفّر بداية المهمة المعلّقة.
         turnStartedAt[chatId] = when {
