@@ -276,10 +276,9 @@ object McpClient {
             resetState(server.id)
             initialize(server, prefs)
             return rpc(server, method, params, retryOnExpiry = false, prefs = prefs)
-        } catch (e: McpOAuth.McpAuthRequiredException) {
-            // لا أعاد هنا: الدخول تفاعلي (متصفح) — الرسالة تصل للمستخدم عبر الفحص/الفهرس.
-            throw e
         }
+        // ملاحظة: McpAuthRequiredException لا يُعاد محاولته ولا يُلَفّ — الدخول تفاعلي (متصفح)
+        // والرسالة تصل للمستخدم عبر الفحص/الفهرس كما هي.
         throwIfError(server, method, response)
         return response
     }
