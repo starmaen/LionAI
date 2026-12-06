@@ -14,7 +14,11 @@ object McpErrorHint {
                 "خوادم الأوامر (stdio مثل npx) لا تعمل كرابط مباشر. إما أضف الخادم من الدليل البعيد (mcp_catalog)، " +
                     "أو شغّله عبر قسم «خوادم MCP المحلية» الذي يحوّله إلى HTTP بـ supergateway داخل Termux."
             // توكن مفقود أو مرفوض
-            "http 401" in m || "http 403" in m || "unauthorized" in m || "forbidden" in m ->
+            "http 401" in m || "unauthorized" in m ->
+                "الخادم يطلب تفويضاً. إن كان يدعم OAuth فاضغط «فحص» في إعدادات الخوادم البعيدة وسيفتح التطبيق المتصفح تلقائياً لإكمال الدخول " +
+                    "(يدعم الاكتشاف القياسي وPKCE والتسجيل الديناميكي). وإن كان توكناً ثابتاً فأعد mcp_add_server مع حقل token " +
+                    "(لـ GitHub: توكن بنطاق repo). تأكد أيضاً أن الخادم البعيد يستخدم https:// لا http://."
+            "http 403" in m || "forbidden" in m ->
                 "رفض الخادم المصادقة. الخوادم مثل github تتطلب Personal Access Token: أعد mcp_add_server مع حقل token " +
                     "(لـ GitHub: توكن بنطاق repo). تأكد أيضاً أن الخادم البعيد يستخدم https:// لا http://."
             // نقطة نهاية خاطئة
