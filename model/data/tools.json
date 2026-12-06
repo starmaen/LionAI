@@ -238,6 +238,8 @@
  "telegram_webhook_delete",
  "telegram_webhook_info",
  "telegram_webhook_set",
+ "termux_run",
+ "termux_status",
  "todo_write",
  "toolchain_install",
  "toolchain_status",
