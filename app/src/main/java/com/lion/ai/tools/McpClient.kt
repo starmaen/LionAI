@@ -164,7 +164,9 @@ object McpClient {
         do {
             val params = JSONObject()
             if (!cursor.isNullOrBlank()) params.put("cursor", cursor)
-            val response = rpc(server, "tools/list", params)
+            // يجب تمرير prefs هنا: بدونها لا يُرسل توكن OAuth المحفوظ مع tools/list فيرجع 401
+            // رغم نجاح initialize وتمام المصادقة، ويظهر للمستخدم أن الخادم «يحتاج OAuth» من جديد.
+            val response = rpc(server, "tools/list", params, prefs = prefs)
             val result = response.optJSONObject("result") ?: response
             val page = result.optJSONArray("tools")
             if (page != null) {
@@ -175,6 +177,9 @@ object McpClient {
             pages++
         } while (cursor != null && pages < MAX_TOOL_PAGES)
         McpToolIndex.update(server.id, all)
+        // الحالة المعروضة في «مدير الأدوات» تتبع آخر نجاح فعلي أياً كان المستدعي (فحص/خلفية/تأريض)،
+        // فلا تبقى عبارة «يتطلب OAuth» القديمة ظاهرة بعد أن نجح الربط.
+        McpLink.recordLinked(server.id, all)
         // ملخّص الوسائط يُدمج في الوصف ليراه المزوّد في mcp_list_tools ولا يخمّن الوسائط.
         for (i in 0 until all.length()) {
             val item = all.optJSONObject(i) ?: continue
@@ -322,6 +327,9 @@ object McpClient {
     private fun post(server: McpServer, payload: JSONObject, expectedId: Long?, prefs: SharedPreferences? = null): JSONObject {
         val method = payload.optString("method")
         val sentSession = sessions[server.id]
+        // أولوية التوكن: توكن OAuth المحفوظ (يتجدّد تلقائياً) ← التوكن الثابت من الإعدادات.
+        // نحتفظ بما أُرسل فعلاً: لا نُبطل توكن OAuth جديداً بسبب 401 لطلب سابق خرج بلا توكن.
+        val sentBearer = McpOAuth.bearer(prefs, server)
         val connection = (URL(server.url).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = CONNECT_TIMEOUT_MS
@@ -334,10 +342,8 @@ object McpClient {
             if (method != "initialize") {
                 setRequestProperty("MCP-Protocol-Version", negotiated[server.id] ?: PROTOCOL_VERSION)
             }
-            // أولوية التوكن: توكن OAuth المحفوظ (يتجدّد تلقائياً) ← التوكن الثابت من الإعدادات.
-            val bearer = McpOAuth.bearer(prefs, server)
-            if (bearer != null) {
-                setRequestProperty("Authorization", "Bearer $bearer")
+            if (sentBearer != null) {
+                setRequestProperty("Authorization", "Bearer $sentBearer")
             } else if (server.token.isNotBlank()) {
                 setRequestProperty("Authorization", "Bearer ${server.token}")
             }
@@ -346,8 +352,11 @@ object McpClient {
         return try {
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
             val code = connection.responseCode
-            connection.getHeaderField("Mcp-Session-Id")?.takeIf { it.isNotBlank() }?.let {
-                sessions[server.id] = it
+            // الجلسة تُحفظ من الردود الناجحة فقط: معرّف جلسة قادم مع 401/4xx يعلّق الطلبات اللاحقة بجلسة ميتة.
+            if (code in 200..299) {
+                connection.getHeaderField("Mcp-Session-Id")?.takeIf { it.isNotBlank() }?.let {
+                    sessions[server.id] = it
+                }
             }
             if (code !in 200..299) {
                 val body = connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
@@ -356,7 +365,8 @@ object McpClient {
                 }
                 if (code == 401) {
                     // توكن OAuth مرفوض: لا نعيد إرساله؛ التجديد الصامت أو الدخول التلقائي يتولاه المتصل.
-                    McpOAuth.invalidateAccess(prefs, server.id)
+                    // نُبطله فقط إن كنا أرسلناه فعلاً.
+                    if (sentBearer != null) McpOAuth.invalidateAccess(prefs, server.id)
                     // ترويسة WWW-Authenticate هي نقطة بدء اكتشاف OAuth في مواصفة MCP؛ نمررها كاملة.
                     throw McpOAuth.McpAuthRequiredException(
                         "HTTP 401 من ${server.name}: الخادم يتطلب تسجيل دخول OAuth — اضغط «فحص» وسيُفتح المتصفح تلقائياً",
