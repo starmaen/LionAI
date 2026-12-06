@@ -355,6 +355,8 @@ object McpClient {
                     throw McpSessionExpiredException()
                 }
                 if (code == 401) {
+                    // توكن OAuth مرفوض: لا نعيد إرساله؛ التجديد الصامت أو الدخول التلقائي يتولاه المتصل.
+                    McpOAuth.invalidateAccess(prefs, server.id)
                     // ترويسة WWW-Authenticate هي نقطة بدء اكتشاف OAuth في مواصفة MCP؛ نمررها كاملة.
                     throw McpOAuth.McpAuthRequiredException(
                         "HTTP 401 من ${server.name}: الخادم يتطلب تسجيل دخول OAuth — اضغط «فحص» وسيُفتح المتصفح تلقائياً",

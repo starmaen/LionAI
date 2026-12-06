@@ -241,7 +241,7 @@ object ToolAgent {
         }
     }
 
-    private val RERUNNABLE_TOOLS = setOf("code_run", "shell_exec", "execute_command")
+    private val RERUNNABLE_TOOLS = setOf("code_run", "shell_exec", "execute_command", "termux_run")
     private val LOCAL_FILE_MUTATIONS = setOf("file_apply_patch", "file_edit", "file_write", "file_move", "file_copy", "file_delete", "file_mkdir")
     private val DELETE_BRANCH_REQUEST = Regex("(احذف|حذف|delete)\\s+(ال)?(فرع|branch)", RegexOption.IGNORE_CASE)
     private val DESTRUCTIVE_ASK = Regex(
@@ -268,7 +268,7 @@ object ToolAgent {
     internal val LEAN_TOOLS = setOf(
         "tools_schema", "tools_groups", "file_list", "file_search", "file_read", "file_read_many",
         "file_write", "file_edit", "file_apply_patch", "file_diff", "repo_map", "code_analyze_file",
-        "build_diagnose", "shell_exec", "code_run", "android_build", "gate_run",
+        "build_diagnose", "shell_exec", "termux_run", "termux_status", "code_run", "android_build", "gate_run",
         "github_repo_overview", "github_list_tree", "github_read_file", "github_clone",
         "github_push_workspace", "github_wait_run", "github_run_logs", "github_create_branch",
         // github_commit_files ضمن الحزمة المختصرة كي لا يُضطر المزود لنداء tools_schema وسط المهمة لمعرفة معاملاته.
@@ -276,7 +276,7 @@ object ToolAgent {
         // أدوات تطلبها تعليمات الحلقة نفسها (دمج/تشغيل/تشخيص/حذف): يجب أن يرى المزود مخططها.
         "github_merge_pr", "github_dispatch", "github_get_run", "github_delete_branch",
         "code_doctor", "file_delete", "file_tree", "todo_write", "task_complete",
-        "mcp_call", "mcp_list_tools",
+        "mcp_call", "mcp_list_tools", "mcp_servers",
         "web_search", "news_search", "web_fetch", "web_images", "image_generate", "image_read",
         "media_present", "media_search", "media_fetch", "media_download", "media_library", "media_do"
     )
@@ -599,6 +599,11 @@ object ToolAgent {
                 "\nوضع القراءة فقط: $readOnly؛ الكتابة في الإعدادات: ${profile.allowWrite && !readOnly}؛ إذن المهمة: ${memory.writeGranted && !readOnly}" +
                 "\n" + modeBlock.take(1_000) + AiTools.contextHint(contextText, prefs).take(2_000) +
                 "\n" + resumeRaw.takeLast(2_000) + "\n" + WebToolBridge.CONTEXT_END
+            // مزودات الويب لا ترى قائمة أدوات الخوادم إلا من هنا: نمرّر فهرس MCP الحقيقي (مرة في أول رسالة فقط).
+            if (!readOnly && WebChatRuntime.handles(provider)) {
+                val mcp = runCatching { com.lion.ai.tools.McpToolIndex.promptBlock(prefs) }.getOrDefault("")
+                if (mcp.isNotBlank()) s += "\n" + WebToolBridge.MCP_START + "\n" + mcp.take(3_500) + "\n" + WebToolBridge.MCP_END
+            }
             return s
         }
         private val toolContext = ToolContext(
