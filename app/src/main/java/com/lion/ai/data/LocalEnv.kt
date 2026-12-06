@@ -34,6 +34,7 @@ data class DevToolStatus(val tool: DevTool, val ok: Boolean, val version: String
  * بيئة العمل المحلية:
  * 1) مساحة العمل (ملفات/ZIP/مجلدات/مشاريع) تعمل بـ Kotlin صرف، فلا تعتمد على أي أداة خارجية.
  * 2) أدوات التطوير تُفحص وتُثبَّت إن وُجد مدير حزم (pkg/apt)، وإلا تُعرض للمستخدم بأمر جاهز للنسخ.
+ * 3) Termux أداة اختيارية يثبّتها المستخدم عند الحاجة (TermuxEnv) لتوفير pkg/apt/dpkg الحقيقية.
  */
 object LocalEnv {
     private val DIRS = listOf("projects", "downloads", "tools/bin")
@@ -51,7 +52,9 @@ object LocalEnv {
         DevTool("java", "Java 17", "/usr/lib/jvm/java-17-openjdk/bin/java -version", "java", "apk add openjdk17-jdk"),
         DevTool("gradle", "Gradle (JDK 17)", "JAVA_HOME=/usr/lib/jvm/java-17-openjdk gradle --version", "gradle", "apk add openjdk17-jdk gradle"),
         DevTool("jq", "jq", "jq --version", "jq", "apk add jq"),
-        DevTool("unzip", "ZIP tools", "unzip -v", "unzip", "apk add unzip zip")
+        DevTool("unzip", "ZIP tools", "unzip -v", "unzip", "apk add unzip zip"),
+        // اختيارية: تُنزَّل من termux-packages عند ضغط «تثبيت» ولا تُضمَّن في APK. الأوامر: termux pkg install ...
+        DevTool("termux", "Termux (pkg / apt / dpkg)", "", null, "termux pkg install -y <حزمة>")
     )
 
     /** ينشئ مساحة العمل والمجلدات الأساسية ويختبرها فعلياً (كتابة/قراءة/ضغط/فك/حذف). */
@@ -132,10 +135,19 @@ object LocalEnv {
         return DevToolStatus(tool, found, if (found) "installed (النظام)" else "غير موجودة")
     }
 
+    /** Termux لا تُفحص داخل Alpine؛ حالتها من علامة التثبيت وملفاتها. */
+    private fun termuxStatus(context: Context, tool: DevTool): DevToolStatus {
+        val ok = TermuxEnv.ready(context)
+        val version = if (ok) "Termux " + TermuxEnv.version(context) else "غير مثبتة (اختيارية؛ لا تزيد حجم التطبيق)"
+        return DevToolStatus(tool, ok, version)
+    }
+
     fun inventory(context: Context): List<DevToolStatus> {
         val inEnv = LinuxEnv.ready(context)
         val statuses = TOOLS.map { tool ->
-            if (inEnv) {
+            if (tool.id == "termux") {
+                termuxStatus(context, tool)
+            } else if (inEnv) {
                 val res = LinuxEnv.run(context, tool.probe, 25)
                 val line = res.output.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty().take(120)
                 DevToolStatus(tool, res.ok, if (res.ok) line else "غير مثبتة")
@@ -148,8 +160,9 @@ object LocalEnv {
         return statuses
     }
 
-    /** تثبيت أداة ناقصة داخل بيئة Linux (apk). يتطلب تفعيل البيئة أولاً. */
+    /** تثبيت أداة ناقصة: Termux عبر bootstrap الرسمي، وغيرها داخل بيئة Linux (apk) بعد تفعيلها. */
     fun install(context: Context, tool: DevTool): ShellResult {
+        if (tool.id == "termux") return TermuxEnv.installBlocking(context)
         if (!LinuxEnv.ready(context)) {
             return ShellResult(false, "فعّل بيئة Linux أولاً (زر التفعيل أعلى الشاشة) ثم ثبّت الأداة.", 1, 0)
         }
