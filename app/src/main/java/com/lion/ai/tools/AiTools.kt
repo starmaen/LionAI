@@ -179,7 +179,7 @@ object AiTools {
         Def("news_search", ToolGroup.WEB, """{"query":"..."}""", "بحث أخبار حية عبر خلاصات RSS العالمية"),
         Def("image_generate", ToolGroup.WEB, """{"prompt":"a red lion at sunset, digital art","width":1024,"height":1024}""", "توليد صورة من وصف نصي (الوصف بالإنجليزية يعطي نتيجة أفضل) وحفظها في media/ وعرضها في الدردشة بطاقة قابلة للتنزيل والمشاركة"),
         Def("web_images", ToolGroup.WEB, """{"url":"https://site.com/news-article","query":""}""", "روابط صور حقيقية لعرضها في الرد: url لصفحة خبر (صورة الخبر الرئيسية) أو query لبحث صور حرة؛ تعيد أسطر ![..](..) جاهزة للصق فتظهر للمستخدم"),
-        Def("web_api", ToolGroup.WEB, """{"url":"https://...","method":"GET","body":"","content_type":"application/json"}""", "استدعاء API وإرجاع JSON/نص"),
+        Def("web_api", ToolGroup.WEB, """{"url":"https://...","method":"POST","body":"{\"key\":\"value\"}","content_type":"application/json"}""", "استدعاء HTTP/API وإرجاع JSON/نص (بما فيها الجسور المحلية مثل Termux-MCP Bridge) — استخدمه بدل curl دائماً لتجنب أخطاء تنسيق JSON و400 Bad Request"),
         Def("web_download", ToolGroup.WEB, """{"url":"https://...","name":"file.bin"}""", "تنزيل ملف إلى مساحة العمل"),
         Def("docs_lookup", ToolGroup.WEB, """{"query":"useState compose","url":"","max_chars":6000}""", "توثيق رسمي (Android وKotlin وGradle وMDN وPython وNode وReact وGitHub): يختار الصفحات الأنسب ويستخرج المقاطع"),
         Def("package_info", ToolGroup.WEB, """{"ecosystem":"npm","name":"react"}""", "آخر إصدار مستقر لحزمة من npm أو pypi أو maven بصيغة groupId:artifactId قبل تعديل الاعتماديات"),
