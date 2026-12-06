@@ -2,7 +2,6 @@ package com.lion.ai.tools
 
 import com.lion.ai.data.DependencyAudit
 import com.lion.ai.web.DocsLookup
-import com.lion.ai.web.ResearchKit
 import org.json.JSONObject
 
 // أدوات التوثيق والحزم والبحث المعمّق — تُوزَّع بالنمط نفسه لـ ToolRunConnectors.
@@ -24,12 +23,6 @@ internal suspend fun AiTools.aiRunWebDocs(
         req(args, "query"),
         int(args, "pages", 3),
         int(args, "max_chars", 3_000)
-    )
-    "research_search" -> ResearchKit.search(
-        req(args, "query"),
-        args.optString("source", "auto"),
-        int(args, "limit", 5),
-        args.optString("lang")
     )
     "dependency_audit" -> DependencyAudit.audit(
         ctx.context,

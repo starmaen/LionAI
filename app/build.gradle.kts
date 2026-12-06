@@ -116,18 +116,11 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     implementation("com.google.mlkit:text-recognition:16.0.1")
-        implementation("org.apache.commons:commons-compress:1.28.0")
+        implementation("org.apache.commons:commons-compress:1.27.1")
     implementation("io.coil-kt:coil-compose:2.7.0")
-    // عرض GIF المتحرك وتشغيل الفيديو داخل الدردشة
-    implementation("io.coil-kt:coil-gif:2.7.0")
-    implementation("androidx.media3:media3-exoplayer:1.4.1")
-    implementation("androidx.media3:media3-ui:1.4.1")
-    // البث المباشر والقنوات (m3u8) وDASH (mpd): الامتدادان مصنَّفان «فيديو» في MediaLinks،
-    // وبلا هاتين الوحدتين يفشل ExoPlayer بـUnrecognizedInputFormatException ولا يُسمع شيء.
-    implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
-    implementation("androidx.media3:media3-exoplayer-dash:1.4.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.1")
 }
+

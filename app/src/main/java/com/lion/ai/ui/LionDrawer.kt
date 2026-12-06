@@ -31,7 +31,6 @@ internal fun LionDrawerContent(
     onGitHub: () -> Unit,
     onDevTools: () -> Unit,
     onConnectors: () -> Unit,
-    onMediaLibrary: () -> Unit = {},
     onOpenChat: (String) -> Unit,
     onRename: (ChatMeta) -> Unit,
     onAutoTitle: (String) -> Unit,
@@ -109,13 +108,6 @@ internal fun LionDrawerContent(
             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E2E2E))
         ) {
             Text("أدوات المطوّر", color = Color.White)
-        }
-        Button(
-            onClick = onMediaLibrary,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E2E2E))
-        ) {
-            Text("🎬 مكتبة الوسائط والتلفزيون", color = Color.White)
         }
         Button(
             onClick = onConnectors,

@@ -440,39 +440,6 @@
   "connector": null
  },
  {
-  "name": "news_search",
-  "group": "web",
-  "args": {
-   "query": "..."
-  },
-  "description": "بحث أخبار حية عبر خلاصات RSS العالمية",
-  "write": false,
-  "connector": null
- },
- {
-  "name": "image_generate",
-  "group": "web",
-  "args": {
-   "prompt": "a red lion at sunset, digital art",
-   "width": 1024,
-   "height": 1024
-  },
-  "description": "توليد صورة من وصف نصي (الوصف بالإنجليزية يعطي نتيجة أفضل) وحفظها في media/ وعرضها في الدردشة بطاقة قابلة للتنزيل والمشاركة",
-  "write": false,
-  "connector": null
- },
- {
-  "name": "web_images",
-  "group": "web",
-  "args": {
-   "url": "https://site.com/news-article",
-   "query": ""
-  },
-  "description": "روابط صور حقيقية لعرضها في الرد: url لصفحة خبر (صورة الخبر الرئيسية) أو query لبحث صور حرة؛ تعيد أسطر ![..](..) جاهزة للصق فتظهر للمستخدم",
-  "write": false,
-  "connector": null
- },
- {
   "name": "web_api",
   "group": "web",
   "args": {
@@ -528,31 +495,6 @@
    "max_chars": 3000
   },
   "description": "بحث عام ثم قراءة أفضل الصفحات كاملة بالتوازي للمسائل التقنية والأخطاء",
-  "write": false,
-  "connector": null
- },
- {
-  "name": "research_search",
-  "group": "web",
-  "args": {
-   "query": "transformer attention mechanism",
-   "source": "auto|arxiv|scholar|crossref|books|wikidata",
-   "limit": 5,
-   "lang": "ar"
-  },
-  "description": "بحث علمي موثوق بلا مفتاح: أوراق arXiv وSemantic Scholar وCrossref (بـDOI) وكتب Open Library وحقائق Wikidata. استخدمه عند طلب دراسة/ورقة بحثية/كتاب/مرجع أو أي سؤال علمي يحتاج مصادر، ثم أجب مستنداً إلى العناوين والروابط المعادة",
-  "write": false,
-  "connector": null
- },
- {
-  "name": "dependency_audit",
-  "group": "web",
-  "args": {
-   "path": "",
-   "online": true,
-   "max_files": 5000
-  },
-  "description": "تدقيق الاعتماديات الثابتة ومقارنة النسخ؛ وعند online=true يستعلم OSV عن الثغرات المعروفة ويذكر نسخة الإصلاح",
   "write": false,
   "connector": null
  },
@@ -648,210 +590,6 @@
   },
   "description": "معلومات صورة أو PDF: الصيغة الحقيقية من المحتوى، الأبعاد، الحجم، اتجاه EXIF، الجهاز والتاريخ، وتحذير GPS",
   "write": false,
-  "connector": null
- },
- {
-  "name": "video_read",
-  "group": "files",
-  "args": {
-   "path": "uploads/clip.mp4",
-   "frames": 5,
-   "mode": "auto",
-   "question": "",
-   "engine": "auto"
-  },
-  "description": "قراءة فيديو من مساحة العمل: يستخرج 1-8 إطارات موزعة على المقطع ويحلّلها كنص (وصف + OCR) فيفهمه أي مزود حتى لو لم يكن يرى الصور؛ الصوت غير مُحلَّل",
-  "write": false,
-  "connector": null
- },
- {
-  "name": "image_edit",
-  "group": "files",
-  "args": {
-   "path": "uploads/photo.jpg",
-   "ops": [
-    {
-     "op": "resize",
-     "max_side": 1024
-    },
-    {
-     "op": "crop",
-     "x": 0,
-     "y": 0,
-     "width": 500,
-     "height": 500
-    },
-    {
-     "op": "rotate",
-     "degrees": 90
-    },
-    {
-     "op": "flip",
-     "axis": "h"
-    },
-    {
-     "op": "grayscale"
-    },
-    {
-     "op": "brightness",
-     "value": 20
-    },
-    {
-     "op": "contrast",
-     "value": 10
-    },
-    {
-     "op": "text",
-     "text": "Lion AI",
-     "x": 20,
-     "y": 60,
-     "size": 48,
-     "color": "#FFFFFF"
-    }
-   ],
-   "output": {
-    "format": "jpg",
-    "quality": 90
-   }
-  },
-  "description": "تعديل صورة من مساحة العمل بسلسلة عمليات (resize/crop/rotate/flip/grayscale/brightness/contrast/text) أو تحويل صيغتها (jpg/png/webp)؛ تحفظ النتيجة في media/ وتعرضها في الدردشة والأصل لا يتغيّر",
-  "write": false,
-  "connector": null
- },
- {
-  "name": "video_trim",
-  "group": "files",
-  "args": {
-   "path": "uploads/clip.mp4",
-   "start_ms": 0,
-   "end_ms": 10000
-  },
-  "description": "قص مقطع من فيديو بلا إعادة ترميز (start_ms/end_ms، وend_ms=0 حتى النهاية) وحفظه في media/ وعرضه في الدردشة؛ القص يبدأ من أقرب إطار مفتاحي والأصل لا يتغيّر",
-  "write": false,
-  "connector": null
- },
- {
-  "name": "media_capabilities",
-  "group": "media",
-  "args": {},
-  "description": "جدول قدرات الوسائط الفعلية على هذا الجهاز (ما يعمل، حالة ffmpeg/yt-dlp، ومعرّفات media_do) — ابدأ به إن لم تتأكد من الأداة المناسبة",
-  "write": false,
-  "connector": null
- },
- {
-  "name": "media_library",
-  "group": "media",
-  "args": {
-   "query": "",
-   "kind": "image|video|audio|pdf",
-   "limit": 20
-  },
-  "description": "مكتبة وسائط المستخدم (منزَّل/مولَّد/معدَّل/مستورد) مع المصدر والحجم والمسار؛ تُعرض في المشغّل",
-  "write": false,
-  "connector": null
- },
- {
-  "name": "media_present",
-  "group": "media",
-  "args": {
-   "url": "https://youtu.be/VIDEO_ID",
-   "title": ""
-  },
-  "description": "عرض وسيط في شاشة التلفزيون: يوتيوب (watch/youtu.be/shorts/live/قائمة) أو فيديو/صوت/صورة/مسار ملف — يعيد [[MEDIA:..]] قابلة للتكبير وملء الشاشة",
-  "write": false,
-  "connector": null
- },
- {
-  "name": "media_search",
-  "group": "media",
-  "args": {
-   "query": "اسم أغنية أو فيلم",
-   "limit": 8
-  },
-  "description": "بحث يوتيوب: يحوّل الاسم إلى روابط حقيقية بعناوينها (yt-dlp يُثبَّت تلقائياً، وبدون أدوات يعرض بحثاً حيّاً) — يعمل مع أي مزود ضعيف",
-  "write": false,
-  "connector": null
- },
- {
-  "name": "media_probe",
-  "group": "media",
-  "args": {
-   "url": "https://example.com/clip.mp4"
-  },
-  "description": "فحص رابط قبل العرض: حيّ؟ نوعه الحقيقي؟ يدعم التقديم؟ بث HLS؟ يمنع التضمين؟ بدل مشغّل فارغ يعطيك سبباً صريحاً",
-  "write": false,
-  "connector": null
- },
- {
-  "name": "media_info",
-  "group": "media",
-  "args": {
-   "path": "media/song.mp3"
-  },
-  "description": "معلومات وسيط في مساحة العمل: المدة والأبعاد والترميز (ffprobe ثم قراءة أساسية بلا أدوات)",
-  "write": false,
-  "connector": null
- },
- {
-  "name": "media_fetch",
-  "group": "media",
-  "args": {
-   "url": "https://youtu.be/VIDEO_ID",
-   "what": "info|audio|video",
-   "format": "mp3"
-  },
-  "description": "يوتيوب: معلومات بلا تنزيل (what=info)، أو تنزيل الأغنية mp3 (what=audio) أو الفيديو mp4 (what=video) إلى media/ مع حفظ المصدر في المكتبة؛ يقبل اسم الأغنية بدل الرابط",
-  "write": true,
-  "connector": null
- },
- {
-  "name": "media_download",
-  "group": "media",
-  "args": {
-   "url": "https://example.com/clip.mp4",
-   "name": "clip.mp4"
-  },
-  "description": "تنزيل صوت/فيديو/صورة من رابط مباشر إلى media/ وتسجيله في المكتبة؛ روابط يوتيوب تُحوَّل تلقائياً إلى media_fetch",
-  "write": true,
-  "connector": null
- },
- {
-  "name": "media_convert",
-  "group": "media",
-  "args": {
-   "path": "media/clip.mkv",
-   "format": "mp4",
-   "max_side": 720,
-   "bitrate": "",
-   "start_ms": 0,
-   "end_ms": 0,
-   "mute": false
-  },
-  "description": "تحويل/ضغط/تصغير/قص فيديو (mp4/webm/mkv/gif) أو تحويل صيغة صوت بـ ffmpeg (يُثبَّت تلقائياً)؛ النتيجة في media/ والأصل لا يتغيّر",
-  "write": true,
-  "connector": null
- },
- {
-  "name": "media_extract_audio",
-  "group": "media",
-  "args": {
-   "path": "media/clip.mp4",
-   "format": "mp3",
-   "bitrate": "192k"
-  },
-  "description": "استخراج الأغنية/الصوت من فيديو إلى mp3/m4a/wav/flac وتشغيله فوراً في المشغّل",
-  "write": true,
-  "connector": null
- },
- {
-  "name": "media_do",
-  "group": "media",
-  "args": {
-   "op": "extract_audio",
-   "path": "media/clip.mp4"
-  },
-  "description": "الموجّه الموحّد للمزودات الضعيفة: op من media_capabilities (present/search_youtube/fetch_youtube/download_video/download_audio/convert_video/extract_audio/trim/info/library) مع بقية الوسائط، ويوزّعه على الأداة نفسها بلا نقص قدرات",
-  "write": true,
   "connector": null
  },
  {
@@ -1340,18 +1078,6 @@
   "connector": null
  },
  {
-  "name": "code_search",
-  "group": "code",
-  "args": {
-   "query": "أين يُستخدم McpToolIndex",
-   "top": 6,
-   "max_chars": 4000
-  },
-  "description": "بحث دلالي هجين في مساحة العمل: يعيد أفضل المقاطع مع path:line (يفهم العربية والإنجليزية وتطبيع الهمزات و«ال» التعريف، ويطابق أسماء الدوال CamelCase). استخدمه بدل file_search حين تسأل «أين/كيف يُنفَّذ شيء» قبل قراءة الملفات كاملة",
-  "write": false,
-  "connector": null
- },
- {
   "name": "code_project_analyze",
   "group": "code",
   "args": {
@@ -1413,6 +1139,18 @@
   },
   "description": "ترجمة كود إلى لغة أخرى وحفظ الناتج داخل مساحة العمل",
   "write": true,
+  "connector": null
+ },
+ {
+  "name": "dependency_audit",
+  "group": "code",
+  "args": {
+   "path": "",
+   "online": true,
+   "max_files": 5000
+  },
+  "description": "تدقيق المكتبات: Gradle/Maven/npm/Python/Dart/Rust/Go + ثغرات OSV + تعارض الإصدارات",
+  "write": false,
   "connector": null
  },
  {
@@ -2402,7 +2140,7 @@
   "name": "tools_schema",
   "group": "meta",
   "args": {
-   "group": "github|web|files|media|database|firebase|code|util|connectors|comms|shell|quality|control|memory|mcp|meta"
+   "group": "github|web|files|database|firebase|code|util|connectors|comms|shell|quality|control|memory|mcp|meta"
   },
   "description": "تحميل مخطط أدوات مجموعة لم تظهر في السياق",
   "write": false,

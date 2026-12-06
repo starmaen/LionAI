@@ -1,7 +1,6 @@
 package com.lion.ai.tools
 import com.lion.ai.connectors.ConnectorAuth
 import com.lion.ai.connectors.Connectors
-import com.lion.ai.web.GlobalSearch
 import com.lion.ai.web.WebGrounding
 import com.lion.ai.web.WebTools
 import org.json.JSONObject
@@ -161,21 +160,11 @@ internal suspend fun AiTools.aiRunConnectors(
                 }
             }
             "web_search" -> {
-                val q = req(args, "query")
-                val results = GlobalSearch.search(q).ifEmpty { WebGrounding.search(q) }
+                val results = WebGrounding.search(req(args, "query"))
                 if (results.isEmpty()) "لا نتائج." else results.joinToString("\n\n") {
                     "• ${it.title}\n${it.url}\n${it.snippet.take(240)}"
                 }
             }
-            "news_search" -> {
-                val q = args.optString("query").ifBlank { "أخبار اليوم" }
-                val results = GlobalSearch.searchNews(q)
-                if (results.isEmpty()) "لا أخبار حالية." else results.joinToString("\n\n") {
-                    "• ${it.title}\n${it.url}\n${it.snippet.take(240)}"
-                }
-            }
-            "image_generate" -> MediaGen.generateImage(ctx, args)
-            "web_images" -> WebImages.run(args)
             "web_api" -> {
                 val raw = WebTools.httpRequest(
                     req(args, "url"),

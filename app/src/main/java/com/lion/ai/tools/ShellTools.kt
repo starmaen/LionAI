@@ -4,7 +4,6 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import com.lion.ai.data.LinuxEnv
-import com.lion.ai.data.TermuxEnv
 
 data class ShellResult(
     val ok: Boolean,
@@ -24,12 +23,10 @@ object ShellTools {
         "awk", "wc", "head", "tail", "sort", "uniq", "mkdir", "cp", "mv", "rm", "touch",
         "zip", "unzip", "tar", "adb", "emulator", "avdmanager", "sdkmanager", "apkanalyzer",
         "apksigner", "bundletool", "java", "node", "npm", "npx", "python", "python3", "pip",
-        "pip3", "pkg", "apt", "apt-get", "dpkg", "termux", "which", "command",
+        "pip3", "pkg", "apt", "apt-get", "which", "command",
         "make", "cmake", "clang", "clang++", "go", "cargo", "rustc", "php", "ruby", "sqlite3", "shellcheck",
         "patch", "diff", "wget", "tree", "fd", "openssl", "ruff", "flake8", "black", "mypy", "pytest",
-        "eslint", "prettier", "tsc", "curl", "ssh", "opencode",
-        // أدوات الوسائط: كانت غائبة فكانت كل أوامر ffmpeg/yt-dlp تُرفض بـ«الأمر غير مسموح» حتى بعد التثبيت.
-        "ffmpeg", "ffprobe", "yt-dlp"
+        "eslint", "prettier", "tsc", "curl", "ssh", "opencode"
     )
 
     /** حزم مسموح تثبيتها فقط (لا يُمرَّر اسم الحزمة من النموذج مباشرة إلى الصدفة). */
@@ -61,7 +58,6 @@ object ShellTools {
         "zip" to listOf("zip"),
         "tar" to listOf("tar"),
         "ffmpeg" to listOf("ffmpeg"),
-        "yt-dlp" to listOf("yt-dlp"),
         "build-essential" to listOf("build-essential"),
         "openssh" to listOf("openssh"),
         // أدوات تطوير اختيارية (المفتاح = اسم الأمر الذي يُفحص وجوده)
@@ -84,7 +80,7 @@ object ShellTools {
         "adb" to listOf("android-tools")
     )
     /** أدوات مسموح استيرادها عبر pip/npm من الإنترنت (اختيارياً): الاسم يجب أن يكون في القائمة. */
-    private val PIP_TOOLS = setOf("ruff", "flake8", "black", "mypy", "pytest", "pylint", "bandit", "yt-dlp")
+    private val PIP_TOOLS = setOf("ruff", "flake8", "black", "mypy", "pytest", "pylint", "bandit")
     private val NPM_TOOLS = setOf("typescript", "eslint", "prettier", "tsx", "jshint")
     private val BLOCKED = listOf(
         Regex("(^|\\s)(sudo|su|mount|umount|reboot|shutdown|mkfs|dd|iptables|setenforce)(\\s|$)"),
@@ -131,36 +127,6 @@ object ShellTools {
         return null
     }
 
-    private val TERMUX_COMMANDS = setOf("pkg", "apt", "apt-get", "dpkg", "termux")
-
-    /**
-     * أوامر pkg/apt/apt-get/dpkg لا تعمل في Alpine (مديرها apk) ولا على صدفة أندرويد، لذا تُوجَّه لبيئة Termux
-     * الاختيارية. «termux <أمر>» يشغّل أي أمر داخلها. يعيد النص الذي يُنفَّذ داخل Termux أو null إن لم ينطبق التوجيه.
-     */
-    internal fun termuxScript(command: String): String? {
-        val first = command.substringBefore(' ').substringBefore('\t')
-        if (first !in TERMUX_COMMANDS) return null
-        return if (first == "termux") command.removePrefix("termux").trim() else command
-    }
-
-    private fun execTermux(context: Context, script: String, timeoutSec: Int, cwd: String): ShellResult {
-        if (script.isBlank()) {
-            return ShellResult(false, "الاستخدام: termux <أمر> — مثال: termux pkg install -y python", 1, 0)
-        }
-        if (!TermuxEnv.ready(context)) {
-            return ShellResult(
-                false,
-                "Termux غير مثبّتة. ثبّتها من «البيئة المحلية ← الأدوات المطلوبة ← Termux» (اختيارية ولا تزيد حجم التطبيق). " +
-                    "داخل Alpine استعمل apk مباشرة، مثل: apk add python3",
-                127,
-                0
-            )
-        }
-        val dir = FileTools.file(context, cwd)
-        if (!dir.exists()) return ShellResult(false, "❌ مجلد العمل غير موجود: $cwd", 1, 0)
-        return TermuxEnv.run(context, script, timeoutSec, dir)
-    }
-
     fun exec(
         context: Context,
         command: String,
@@ -181,13 +147,6 @@ object ShellTools {
         pushViolation(cleaned)?.let { return ShellResult(false, it, 126, 0) }
         BLOCKED.firstOrNull { it.containsMatchIn(cleaned) }?.let { pattern ->
             return ShellResult(false, "⛔ أمر مرفوض أمنياً: ${pattern.pattern}", 126, 0)
-        }
-        // pkg/apt/dpkg وبادئة termux → بيئة Termux عند تثبيتها أو عند تفعيل Alpine (حيث لا apt)،
-        // وإلا يبقى المسار القديم (صدفة الجهاز) كما كان.
-        termuxScript(cleaned)?.let { script ->
-            if (first == "termux" || TermuxEnv.ready(context) || LinuxEnv.ready(context)) {
-                return execTermux(context, script, timeoutSec, cwd)
-            }
         }
         if (first == "git" && !gitReady(context)) {
             val installed = install(context, "git", 600)
@@ -412,7 +371,7 @@ object ShellTools {
             if (name !in allowed) {
                 return ShellResult(false, "⛔ أداة غير مسموحة: $name. المسموح ($kind): " + allowed.sorted().joinToString("، "), 126, 0)
             }
-            val command = if (kind == "pip") "pip install --user --break-system-packages $name" else "npm install -g $name"
+            val command = if (kind == "pip") "pip install --user $name" else "npm install -g $name"
             val result = exec(context, command, timeoutSec)
             return result.copy(output = "=== $kind ===\n" + result.output.takeLast(12_000))
         }

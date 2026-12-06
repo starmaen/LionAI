@@ -74,7 +74,7 @@ object McpCatalog {
             needsToken = false,
             description = "بحث ذكي في توثيق Cloudflare كامل (Workers وPages وR2 وغيرها) مع اقتباسات مباشرة."
         ),
-        McpCatalogEntry(
+                McpCatalogEntry(
             "exa", "Exa — بحث ويب دلالي", remote = true,
             target = "https://mcp.exa.ai/mcp",
             needsToken = true,
@@ -104,7 +104,7 @@ object McpCatalog {
             needsToken = false,
             description = "قراءة أي رابط كنص نظيف، بحث الويب، وبحث الصور؛ بديل بعيد عن fetch المحلي بلا استهلاك ذاكرة الهاتف. المفتاح اختياري (يرفع الحدود)."
         ),
-        McpCatalogEntry(
+                McpCatalogEntry(
             "socket", "Socket — فحص أمان الاعتماديات", remote = true,
             target = "https://mcp.socket.dev/",
             needsToken = false,
@@ -133,6 +133,12 @@ object McpCatalog {
             target = "https://mcp.data.gouv.fr/mcp",
             needsToken = false,
             description = "البحث في مجموعات البيانات الفرنسية المفتوحة وتحليلها (قراءة فقط)."
+        ),
+        McpCatalogEntry(
+            "openagents", "OpenAgents Docs — وثائق وأسعار", remote = true,
+            target = "https://openagents.com/mcp/docs",
+            needsToken = false,
+            description = "وثائق OpenAgents وأسعار النماذج (قراءة فقط)."
         ),
         McpCatalogEntry(
             "svelte", "Svelte Docs — توثيق Svelte وSvelteKit الرسمي", remote = true,
@@ -203,12 +209,6 @@ object McpCatalog {
             target = "BRAVE_API_KEY=<ضع-مفتاحك-هنا> npx -y @brave/brave-search-mcp-server --transport stdio",
             needsToken = false,
             description = "بحث Brave الرسمي: ويب وأخبار وصور. لا يوفّر رابطاً بعيداً عاماً، فيعمل محلياً عبر npx ويحتاج مفتاح BRAVE_API_KEY مجانياً من brave.com/search/api — استبدل <ضع-مفتاحك-هنا> بمفتاحك قبل التشغيل."
-        ),
-        McpCatalogEntry(
-            "duckduckgo", "DuckDuckGo — بحث ويب بلا مفتاح", remote = false,
-            target = "uvx duckduckgo-mcp-server",
-            needsToken = false,
-            description = "بحث DuckDuckGo وجلب محتوى الصفحات بلا مفتاح API (خادم مجتمعي، غير رسمي من MCP)؛ يعمل بـ uvx/Python وهو البديل المجاني الأقرب لمحرك بحث عام."
         )
     )
 
@@ -232,8 +232,7 @@ object McpCatalog {
             append("• ").append(e.id).append(" (محلي عبر Termux) — ").append(e.description).append('\n')
             append("  الأمر: ").append(e.target).append('\n')
         }
-        append("ملاحظة: الأوامر المحلية (npx) تُدار من قسم «خوادم MCP المحلية» في إعدادات المطوّر، أما البعيدة فتُضاف مباشرة.\n\n")
-        append(SearchHubs.describe())
+        append("ملاحظة: الأوامر المحلية (npx) تُدار من قسم «خوادم MCP المحلية» في إعدادات المطوّر، أما البعيدة فتُضاف مباشرة.")
     }
 
     /**

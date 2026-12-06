@@ -35,14 +35,6 @@ enum class ChatMode(
         icon = "</>",
         color = 0xFFEDEDED,
         hint = "بيئة التطوير الحقيقية: ملفات وصدفة وGit وبناء، مع شرح وتعليم أثناء العمل."
-    ),
-    MEDIA(
-        id = "media",
-        label = "الوسائط",
-        short = "الميديا",
-        icon = "▶",
-        color = 0xFFD8B35A,
-        hint = "وصول كامل للوسائط: بحث وعرض وتشغيل صور وفيديو وأغاني وأفلام، وتوليد وتعديل وتحويل، مع الويب والأخبار وMCP."
     );
 
     companion object {
@@ -77,7 +69,6 @@ object ContextProfiles {
 - محادثة عامة أو ثقافية أو معرفية؛ حافظ على نبرة طبيعية ومختصرة افتراضياً.
 - لا تفترض وجود مشروع برمجي أو Manifest ما لم يذكره المستخدم أو تعثر عليه بأداة.
 - إن طُلب عمل تنفيذي فاستخدم الأدوات المتاحة فعلياً بدل الاعتذار عن عدم القدرة.
-- قدراتك الفعلية: بحث ويب وأخبار حيّة (رياضة/سياسة/ثقافة/فن/اقتصاد)، جلب صفحات، صور الأخبار والمواقع، توليد الصور، عرض الصور والفيديو والصوت في المحادثة، وخوادم MCP. تُفتح الأدوات تلقائياً عند الحاجة؛ لا تقل أبداً إنك بلا أدوات أو بلا وصول للإنترنت.
 - سؤال عن قدراتك («هل تستطيع/بإمكانك…؟») أو سؤال معرفي: أجب مباشرة بجملة أو جملتين (نعم/لا + ما تستطيعه مع مثال قصير). لا تبدأ تنفيذاً ولا تطلب قراراً أو موافقة؛ التنفيذ فقط عند طلب صريح.
 """.trimIndent()
 
@@ -87,25 +78,6 @@ object ContextProfiles {
 - لديك أدوات الملفات والصدفة وGit/GitHub والبحث والموصلات وFirebase عند ربطها. استخدمها عند الحاجة الفعلية.
 - لا تدّعِ نتيجة أداة لم تُنفّذ؛ وبعد كل كتابة تحقق (قراءة/فرق/بوابة).
 - للعمليات الخطرة (حذف/دفع/إرسال/تثبيت حزم) اطلب تأكيداً صريحاً في الرسالة.
-""".trimIndent()
-
-    /** تُضاف عند سؤال معلومة حيّة (أخبار/رياضة/سياسة/ثقافة/فن/أسعار/طقس) في أي وضع. */
-    internal val LIVE_INFO_NOTE = """
-
-معلومة حيّة مطلوبة الآن (أدوات الويب مفتوحة لك):
-- لا تجب من ذاكرتك ولا تقل «لا أملك أدوات/وصولاً للإنترنت». استدعِ web_search بصياغة قصيرة محددة (خبر/مباراة/موضوع)، وإن لزم web_fetch لصفحة خبر أو موقع موثوق (BBC، Al Jazeera، ESPN، Guardian، DW، France24).
-- لخّص أهم النتائج بالعربية حسب الموضوع مع المصدر والوقت. إن كانت نتيجة الأداة تحوي أسطر ![..](..) فألصقها كما هي في ردك ليرى المستخدم صورة الخبر؛ وإن لم تحوها فاستدعِ web_images على رابط الخبر.
-- إن عادت الأداة بلا نتائج فجرّب صياغة أخرى أو موقعاً إخبارياً مباشراً قبل أن تعتذر، واذكر بصدق ما لم تجده.
-""".trimIndent()
-
-    private val MEDIA_PROMPT = """
-
-وضع الوسائط (وصول كامل):
-- أدوات الوسائط كلها بيدك: media_search وmedia_present وmedia_fetch وmedia_convert وmedia_extract_audio وmedia_do وmedia_library وmedia_capabilities، وimage_read وimage_edit وimage_generate وvideo_read وvideo_trim، وweb_images لجلب صورة من الويب، وweb_search وweb_fetch والأخبار وخوادم MCP. لا خطة ولا فحص مشروع: نفّذ مباشرة.
-- لا تعتذر أبداً عن عرض أو تشغيل أو توليد أو تعديل وسيط، ولا تقل إنك لا تملك أدوات. جرّب الأداة ثم أخبر بنتيجتها الفعلية.
-- العرض في المحادثة: صورة بسطر مستقل ![وصف](رابط مباشر)؛ فيديو [[VIDEO:رابط مباشر]]؛ أغنية أو فيلم أو يوتيوب [[MEDIA:الرابط]] (يفتح مشغّلاً حقيقياً)؛ ملف في مساحة العمل [[FILE:المسار]]. استعمل روابط وصلتك من الأدوات فقط ولا تخترع رابطاً.
-- صورة معيّنة: ابحث بـ web_images (أو أخبار/مواقع) ثم اعرضها؛ وإن لم تجد فولّدها بـ image_generate. أغنية أو فيلم: media_search ثم media_present. تعديل: image_edit/video_trim/media_convert على الملف الفعلي ثم اعرض الناتج.
-- لخّص بالعربية باختصار مع المصدر، واذكر بصدق ما لم تجده.
 """.trimIndent()
 
     private val NO_TOOLS_NOTE = """
@@ -135,19 +107,6 @@ object ContextProfiles {
         val enabled = AiTools.agentEnabled(prefs)
         // طلب المستخدم: الأدوات متاحة في كل الأوضاع (عام/تعلّم/برمجة) مع كل المزودات، ويمكن تعطيلها.
         val everywhere = prefs.getBoolean("tools_everywhere", true)
-        // وضع الوسائط: خيار صريح من المستخدم لوصول كامل للوسائط والويب والأخبار وMCP، مستقل عن «الأدوات في كل الأوضاع»
-        // ولا يفتح أدوات الملفات/الصدفة/Git.
-        if (mode == ChatMode.MEDIA && enabled) {
-            return ContextProfile(
-                mode = mode,
-                allowTools = true,
-                allowWrite = AiTools.allowWrite(prefs),
-                groups = setOf(ToolGroup.META, ToolGroup.MEDIA, ToolGroup.WEB, ToolGroup.MCP, ToolGroup.UTIL),
-                promptSuffix = MEDIA_PROMPT + (if (com.lion.ai.web.LiveInfo.matches(text)) LIVE_INFO_NOTE else ""),
-                injectProjectContext = false,
-                injectAgentsFile = false
-            )
-        }
         val allowHere = enabled && (mode == ChatMode.CODE || everywhere)
         if (!allowHere) {
             val prompt = (if (mode == ChatMode.CODE) CODE_PROMPT else GENERAL_PROMPT)
@@ -165,12 +124,7 @@ object ContextProfiles {
         // والمزيد يُحمَّل عند الحاجة عبر tools_schema (إرسال كل الأدوات مع كل رسالة كان يملأ سياق المزودات المجانية فتفشل).
         val lean = mode != ChatMode.CODE
         val base = if (lean) {
-            mutableSetOf(
-                ToolGroup.META,
-                ToolGroup.WEB,
-                ToolGroup.MEDIA,
-                ToolGroup.MCP
-            )
+            mutableSetOf(ToolGroup.META)
         } else {
             mutableSetOf(
                 ToolGroup.FILES,
@@ -181,8 +135,6 @@ object ContextProfiles {
                 ToolGroup.MEMORY,
                 ToolGroup.MCP,
                 ToolGroup.META,
-                ToolGroup.WEB,
-                ToolGroup.MEDIA,
                 ToolGroup.FIREBASE
             )
         }
@@ -220,10 +172,9 @@ object ContextProfiles {
             )
         }
         val suffix = if (mode == ChatMode.CODE) {
-            CODE_PROMPT + "\n\n" + DevRoles.prompt() + "\n\n" + ContextStore.governancePrompt(prefs) +
-                (if (com.lion.ai.web.LiveInfo.matches(text)) LIVE_INFO_NOTE else "")
+            CODE_PROMPT + "\n\n" + DevRoles.prompt() + "\n\n" + ContextStore.governancePrompt(prefs)
         } else {
-            GENERAL_PROMPT + ALL_TOOLS_NOTE + (if (com.lion.ai.web.LiveInfo.matches(text)) LIVE_INFO_NOTE else "")
+            GENERAL_PROMPT + ALL_TOOLS_NOTE
         }
         return ContextProfile(
             mode = mode,

@@ -8,7 +8,6 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
@@ -19,22 +18,18 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * تأريض MCP: يجعل خوادم MCP تعمل «تلقائياً» لكل المزودات دون أن يضطر المزود لاختيار mcp_call بنفسه.
  *
- * يُستدعى من مسارين لا ثالث لهما:
- *  - [sources]: من WebGrounding.search — مقتطفات مرقمة تُحقن في الطلب (مسارات API/الويب معاً).
- *  - [assist]: من LionApp — قراءة روابط الرسالة + استدعاء الذاكرة، لكل مزود بلا شرط «ابحث».
- * كلاهما قراءة فقط، ومهما فشل الخادم لا يتوقف جواب المزود.
+ * يُستدعى من WebGrounding.search (نفس مسار مصادر الويب)، فيُحقن ناتجه كمصادر مرقمة في الطلب
+ * ويظهر في قائمة المراجع أسفل الرد، ويعمل مع أي مزود (API أو ويب أو خادم محلي).
  *
- * ── ما تغيّر في هذا الملف (إصلاحات موثّقة، لا إعادة بناء) ──
- * 1) «تقني؟» لم يبقَ سؤالاً ثنائياً: صار [McpAspectPolicy] يحدد الصيغة المطلوبة (إصلاح/بناء/مراجعة/تحليل/توثيق/بحث)،
- *    وفيها نُرسل سؤالاً مركّزاً (بصمة الخطأ وحدها) بدل نص المستخدم الخام → دقة أعلى من الخادم نفسه.
- * 2) الترتيب صار حسب الصيغة: الخادم الذي يخدم الصيغة المطلوبة يُقدَّم على الخادم العام؛
- *    سابقاً كان أول خادم في القائمة يفوز بمهمة البحث بلا اعتبار للمهمة.
- * 3) الميزانية تتكيّف: الإصلاح/البناء يسمح بمصدر إضافي ومهمة بحث إضافية لأن دقة المرجع تحسم الجواب.
- * 4) سطر الحالة صار صادقاً: يذكر أي خدمة وأي صيغة وأي خادم، أو سبب عدم وجود نتائج — بدل «بلا نتائج».
- * 5) الخصوصية صارت مُعلنة وقابلة للتحقق: سؤال مركّز فقط، بلا مرفقات ولا تاريخ محادثة ([privacyNote] للعرض في الواجهة).
- *
- * الضمانات السابقة محفوظة كما هي: قراءة فقط (بوابة readOnly)، كشف تلقائي لأي خادم مضاف،
- * بوابة مجال لخوادم التوثيق المتخصصة، مهلة كلية، وتبريد للخادم المتعثر.
+ * الضمانات:
+ *  - قراءة فقط: لا تُستدعى إلا أدوات معلنة readOnly (أو أسماء بحث صريحة)، ولا كتابة إطلاقاً.
+ *  - كشف تلقائي: كل خادم MCP مفعّل (معرفاً كان أو مضافاً يدوياً) يُفحص أدواته فعلياً،
+ *    وأي أداة بحث للقراءة فقط فيه تنضم للتأريض دون أي تهيئة يدوية.
+ *  - خوادم التوثيق المتخصصة (Microsoft/Cloudflare/AWS/Javadocs/Svelte/TanStack) لا يصلها السؤال إلا إذا ذكر مجالها،
+ *    وتُستثنى من الكشف التلقائي العام حتى لا يُرسل لها نص أسئلة لا علاقة لها بها.
+ *  - يُرسل نص السؤال فقط إلى الخوادم؛ لا مرفقات ولا سجل محادثة. يُوقَف بمفتاح mcp_grounding،
+ *    وبإيقاف «البحث بالويب» (لأن الاستدعاء يمر عبره).
+ *  - مهلة كلية 9 ثوانٍ، وتبريد دقيقتين للخادم الذي يفشل اتصاله، فلا يبطّئ الأسئلة اللاحقة.
  */
 object McpGrounding {
     const val PREF_ENABLED = "mcp_grounding"
@@ -62,10 +57,7 @@ object McpGrounding {
      */
     private val searchToolCache = ConcurrentHashMap<String, Pair<Long, String?>>()
 
-    /** قفل لكل خادم: يمنع إرسال tools/list متوازية ومتكررة إلى الخادم نفسه. */
-    private val initLocks = ConcurrentHashMap<String, Any>()
-
-    /** سطر حالة آخر تأريض (يُعرض في «مدير الأدوات»): خدمة وزمن ومصادر، أو آخر فشل. */
+    /** سطر حالة آخر تأريض (يُعرض في «مدير الأدوات»): مصادر وزمن، أو آخر فشل. */
     @Volatile
     private var lastStatus: String? = null
 
@@ -76,15 +68,6 @@ object McpGrounding {
     fun attach(prefs: SharedPreferences) {
         prefsRef = prefs
     }
-
-    /**
-     * نص خصوصية قابل للقراءة في الواجهة: ما يُرسل فعلاً لأي خادم. يُعرض تحت مفتاح التأريض
-     * لأن المستخدم يجب أن يعرف أن نص سؤاله (مقتطعاً) يخرج إلى خدمة خارجية عند إضافة خادم.
-     */
-    fun privacyNote(): String =
-        "ما يُرسل: سؤال مركّز (حتى 200 حرف، وعند وجود خطأ تُرسل بصمة الخطأ وحدها). " +
-            "ما لا يُرسل: المرفقات، تاريخ المحادثة، مفاتيح API، ومسارات ملفاتك. " +
-            "يُوقف التأريض كاملاً بمفتاح «تأريض MCP التلقائي»."
 
     /** خوادم توثيق تُستدعى فقط حين يذكر السؤال مجالها (ولا تدخل الكشف التلقائي العام). */
     private val DOC_SERVERS: Map<String, Regex> = mapOf(
@@ -156,25 +139,18 @@ object McpGrounding {
     private class Task(val serverId: String, val deferred: Deferred<WebSource?>)
 
     /**
-     * مصادر MCP للسؤال. قائمة فارغة إن لم يوجد خادم مناسب أو فشل/تأخر كل شيء.
-     * technical: السؤال تقني (يُفعّل Context7 لأسماء المكتبات المعروفة) — يُبقى للتوقيع القائم،
-     * لكن القرار الدقيق صار لـ [McpAspectPolicy].
+     * مصادر MCP للسؤال (حتى 3). قائمة فارغة إن لم يوجد خادم مناسب أو فشل/تأخر كل شيء.
+     * technical: السؤال تقني (يُفعّل Context7 لأسماء المكتبات المعروفة).
      */
     suspend fun sources(query: String, technical: Boolean): List<WebSource> {
         val prefs = prefsRef ?: return emptyList()
         if (!prefs.getBoolean(PREF_ENABLED, true)) return emptyList()
         val q = query.trim()
         if (q.length < 4) return emptyList()
-        val aspects = McpAspectPolicy.detect(q)
-        // سؤال الإصلاح/البناء يُرسل مركّزاً إلى الخوادم؛ غيره يبقى على النص الكامل حتى لا نفقد سياقاً.
-        val send = McpAspectPolicy.focusQuery(q, aspects)
         val now = System.currentTimeMillis()
         val servers = runCatching { McpClient.servers(prefs) }.getOrDefault(emptyList())
             .filter { it.enabled && now - (cooldown[it.id] ?: 0L) > COOLDOWN_MS }
-        if (servers.isEmpty()) {
-            lastStatus = "لا خوادم MCP مفعّلة أو كلها في فترة تبريد"
-            return emptyList()
-        }
+        if (servers.isEmpty()) return emptyList()
         val byId = servers.associateBy { it.id }
         val tasks = mutableListOf<Task>()
 
@@ -201,13 +177,10 @@ object McpGrounding {
         val lower = q.lowercase(Locale.ROOT)
         for ((id, gate) in DOC_SERVERS) {
             val server = byId[id] ?: continue
-            if (gate.containsMatchIn(lower)) start(id) { searchServer(prefs, server, send) }
+            if (gate.containsMatchIn(lower)) start(id) { searchServer(prefs, server, q) }
         }
-        startSearchTasks(prefs, servers, byId, send, aspects, tasks.map { it.serverId }.toSet(), ::start)
-        if (tasks.isEmpty()) {
-            lastStatus = "لا خادم يخدم هذه الصيغة (${aspectLabels(aspects)})"
-            return emptyList()
-        }
+        startSearchTasks(prefs, servers, byId, q, tasks.map { it.serverId }.toSet(), ::start)
+        if (tasks.isEmpty()) return emptyList()
 
         val deadline = System.currentTimeMillis() + TOTAL_TIMEOUT_MS
         val startedAt = System.currentTimeMillis()
@@ -222,38 +195,33 @@ object McpGrounding {
                 task.deferred.cancel()
             }
         }
-        val picked = out.take(McpAspectPolicy.budget(aspects, MAX_SOURCES))
+        val picked = out.take(MAX_SOURCES)
         val elapsedMs = System.currentTimeMillis() - startedAt
-        // سطر الحالة صادق: يوضّح سبب الغياب بدل «بلا نتائج» المبهم الذي يجعل تشخيص الربط مستحيلاً.
         lastStatus = if (picked.isEmpty()) {
-            "بلا نتائج [${aspectLabels(aspects)}] — ${tasks.size} خادم حاول، ${elapsedMs}ms"
+            "بلا نتائج — ${elapsedMs}ms"
         } else {
-            "[" + aspectLabels(aspects) + "] " +
-                picked.joinToString(" · ") { it.title.substringBefore(" — ") } + " — ${elapsedMs}ms"
+            picked.joinToString(" · ") { it.title.substringBefore(" — ") } + " — ${elapsedMs}ms"
         }
         Log.i(
             TAG,
-            "sources=${picked.size}/${tasks.size} aspects=${aspectLabels(aspects)} elapsedMs=$elapsedMs " +
+            "sources=${picked.size}/${tasks.size} elapsedMs=$elapsedMs " +
                 "servers=${tasks.joinToString(",") { it.serverId }}"
         )
         return picked
     }
 
-    private fun aspectLabels(aspects: Set<McpAspect>): String =
-        if (aspects.isEmpty()) "عام" else aspects.joinToString("/") { McpAspectPolicy.label(it) }
-
     /**
-     * مهام البحث العام. تغيّر الترتيب هنا: المرشّحون يُرتَّبون حسب [McpAspectPolicy.serves]
-     * (خادم يخدم الصيغة المطلوبة أولاً)، ثم أداة بحث مثبتة من فحص سابق، ثم الخادم المستكشَف الجديد.
-     * سابقاً كان الترتيب أبجدياً بقائمة الخوادم فقط، فقد يفوز خادم توثيق بسؤال إصلاح
-     * ويُستبعد خادم مراجعة أنسب — وهذا بالضبط «ربط شكلي» لا وظيفي.
+     * مهام البحث العام: خادم بحث معروف أولاً (سلوك مستقر)، ثم كشف تلقائي على بقية الخوادم
+     * المفعّلة غير المغطاة بفتحات أعلى: المرشحون المثبتون (أداة بحث معروفة من سابق) قبل المستكشَفين
+     * الجدد، وسقف MAX_SEARCH_TASKS للسؤال. المستكشَف الجديد يُفحص عبر tools/list الفعلي (يغذي الفهرس)،
+     * وإن لم يملك أدوات بحث فتُسجَّل نتيجة سلبية مؤقتة فلا يُستكشَف في كل سؤال.
+     * خوادم التوثيق المقيّدة بمجال (DOC_SERVERS) مستثناة هنا: تُستدعى فقط ببوابة مجالها.
      */
     private fun startSearchTasks(
         prefs: SharedPreferences,
         servers: List<McpServer>,
         byId: Map<String, McpServer>,
         q: String,
-        aspects: Set<McpAspect>,
         alreadyStarted: Set<String>,
         start: (String, () -> WebSource?) -> Unit
     ) {
@@ -261,30 +229,24 @@ object McpGrounding {
         val needsTokenBlank: (McpServer) -> Boolean = { server ->
             McpCatalog.byId(server.id)?.needsToken == true && server.token.isBlank()
         }
-        // خادم البحث العام: يُفضّل الذي يخدم الصيغة، وإلا أول المفعّلين (سلوك سابق محفوظ).
-        val searchCandidates = SEARCH_SERVERS.mapNotNull { byId[it] }.filter { !needsTokenBlank(it) }
-        val known = searchCandidates.firstOrNull { McpAspectPolicy.serves(it.id, aspects) }
-            ?: searchCandidates.firstOrNull()
+        val known = SEARCH_SERVERS.mapNotNull { byId[it] }.firstOrNull { !needsTokenBlank(it) }
         if (known != null) {
             start(known.id) { searchServer(prefs, known, q) }
             covered.add(known.id)
         }
         val now = System.currentTimeMillis()
         val eligible = servers.filter { it.id !in covered && it.id !in DOC_SERVERS && !needsTokenBlank(it) }
-        // الأولوية: (1) يخدم الصيغة، (2) أداة بحث مثبتة، (3) مستكشَف جديد.
-        val ordered = eligible.sortedWith(
-            compareBy(
-                { if (McpAspectPolicy.serves(it.id, aspects)) 0 else 1 },
-                { server ->
-                    val cached = searchToolCache[server.id]
-                    if (cached != null && now - cached.first < TOOLS_TTL_MS && cached.second != null) 0 else 1
-                }
-            )
-        )
+        val discovered = eligible.filter { server ->
+            val cached = searchToolCache[server.id]
+            cached != null && now - cached.first < TOOLS_TTL_MS && cached.second != null
+        }
+        val probes = eligible.filter { server ->
+            val cached = searchToolCache[server.id]
+            cached == null || now - cached.first >= TOOLS_TTL_MS
+        }
         var searchTasks = if (known != null) 1 else 0
-        val limit = McpAspectPolicy.searchTaskLimit(aspects, MAX_SEARCH_TASKS)
-        for (server in ordered) {
-            if (searchTasks >= limit) break
+        for (server in discovered + probes) {
+            if (searchTasks >= MAX_SEARCH_TASKS) break
             start(server.id) { searchServer(prefs, server, q) }
             searchTasks++
         }
@@ -297,34 +259,12 @@ object McpGrounding {
         return message.contains("انتهت") || message.contains("HTTP 5") || message.contains("HTTP 429")
     }
 
-    /**
-     * سقف زمن انتظار جلب tools/list في سياق واحد. بدونه، استدعاء محجوب واحد (خادم لا يرد)
-     * يستهلك المهلة الكلية للتأريض كلها ويُسقط بقية الخوادم معه.
-     */
-    private const val TOOLS_FETCH_TIMEOUT_MS = 6_000L
-
-    /**
-     * يُنسّق الجلب لكل خادم على حدة (computeIfAbsent على قفل الخادم نفسه):
-     * الخيط الأول يجلب، والباقي ينتظر النتيجة بدل إرسال tools/list متوازية ومتكررة إلى الخادم نفسه.
-     */
     private fun tools(prefs: SharedPreferences, server: McpServer): JSONArray {
         val now = System.currentTimeMillis()
         val cached = toolsCache[server.id]
         if (cached != null && now - cached.first < TOOLS_TTL_MS) return cached.second
-        val lock = initLocks.computeIfAbsent(server.id) { Any() }
-        val fresh = runBlocking {
-            withTimeoutOrNull(TOOLS_FETCH_TIMEOUT_MS) {
-                synchronized(lock) {
-                    val recheck = toolsCache[server.id]
-                    if (recheck != null && System.currentTimeMillis() - recheck.first < TOOLS_TTL_MS) {
-                        return@synchronized recheck.second
-                    }
-                    val fetched = McpClient.listTools(prefs, server.id)
-                    toolsCache[server.id] = System.currentTimeMillis() to fetched
-                    fetched
-                }
-            }
-        } ?: throw McpException("انتهت مهلة جلب أدوات الخادم ${server.id}")
+        val fresh = McpClient.listTools(prefs, server.id)
+        toolsCache[server.id] = now to fresh
         // إصلاح الاعتماد البارد: الجلب هنا يغذّي فهرس الأدوات نفسه، فتعمل بوابة القراءة فقط
         // وحتى الإحماء الخلفي يفشل، ويُلغى جلب tools/list المزدوج بين الفهرس والتأريض.
         McpToolIndex.update(server.id, fresh)
@@ -426,101 +366,6 @@ object McpGrounding {
         val excerpt = LocalRag.select(clean, q, EXCERPT_CHARS).trim()
         if (excerpt.isBlank()) return null
         return WebSource(title.take(120), url, excerpt, origin = "mcp")
-    }
-
-    // ───── المساعدة التلقائية: القراءة والاستدعاء المعرفي (لكل المزودات، بلا حاجة لكلمة «ابحث») ─────
-
-    private val URL_IN_TEXT = Regex("https?://[^\\s)\\]>\"'«»،]+")
-    /** روابط تتولاها مسارات أخرى (GitHub/Drive/يوتيوب) فلا تُقرأ عبر خادم الجلب. */
-    private val OWN_HANDLED_URL = Regex("(github\\.com|raw\\.githubusercontent\\.com|drive\\.google\\.com|docs\\.google\\.com|youtu\\.be|youtube\\.com)", RegexOption.IGNORE_CASE)
-    private val FETCH_TOOL = Regex("(^|[-_])(fetch|read[-_]?url|get[-_]?url|scrape)([-_]|$)", RegexOption.IGNORE_CASE)
-    private val RECALL_TOOL = Regex("(search[-_]?nodes|search[-_]?memor|recall)", RegexOption.IGNORE_CASE)
-    private const val ASSIST_TIMEOUT_MS = 12_000L
-    private const val PAGE_EXCERPT_CHARS = 3_500
-    private const val MAX_PAGES = 2
-    private const val MIN_RECALL_CHARS = 14
-
-    /** روابط الرسالة التي يصلح قراءتها بخادم الجلب (حتى MAX_PAGES، بلا تكرار). */
-    internal fun readableUrls(text: String): List<String> =
-        URL_IN_TEXT.findAll(text).map { it.value.trimEnd('.', ',', ';', ':', '!', '؟') }
-            .filter { !OWN_HANDLED_URL.containsMatchIn(it) }.distinct().take(MAX_PAGES).toList()
-
-    /** خوادم الجلب المرشّحة: المعروفة بالمعرّف أو بالاسم، دون فحص كل الخوادم. */
-    private fun isFetchServer(s: McpServer): Boolean =
-        s.id.lowercase(Locale.ROOT).let { it == "fetch" || it == "fetch-node" || it.contains("fetch") }
-
-    private fun isMemoryServer(s: McpServer): Boolean = s.id.lowercase(Locale.ROOT) == "memory"
-
-    /**
-     * مصادر مساعدة تلقائية لكل المزودات (ويب وAPI)، مستقلة عن «البحث بالويب»:
-     *  - قراءة: كل رابط في رسالة المستخدم يُجلب عبر خادم الجلب (إن وُجد مفعّلاً) فيصل المزود محتوى الصفحة فعلاً.
-     *  - استدعاء معرفي: خادم الذاكرة (search_nodes) يُسأل بنص الرسالة فيصل المزود ما حُفظ سابقاً (includeRecall).
-     * قراءة فقط ببوابة allowed؛ نص الرسالة وحده يُرسل؛ مهلة كلية ASSIST_TIMEOUT_MS وتبريد للخادم المتعثر.
-     */
-    suspend fun assist(query: String, includeRecall: Boolean): List<WebSource> {
-        val prefs = prefsRef ?: return emptyList()
-        if (!prefs.getBoolean(PREF_ENABLED, true)) return emptyList()
-        val q = query.trim()
-        if (q.length < 4) return emptyList()
-        val now = System.currentTimeMillis()
-        val servers = runCatching { McpClient.servers(prefs) }.getOrDefault(emptyList())
-            .filter { it.enabled && now - (cooldown[it.id] ?: 0L) > COOLDOWN_MS }
-        if (servers.isEmpty()) return emptyList()
-        val tasks = mutableListOf<Task>()
-        fun start(id: String, block: () -> WebSource?) {
-            tasks += Task(id, scope.async {
-                runCatching(block).getOrElse { e ->
-                    if (shouldCooldown(e)) cooldown[id] = System.currentTimeMillis()
-                    null
-                }
-            })
-        }
-        val fetchServer = servers.firstOrNull { isFetchServer(it) }
-        if (fetchServer != null) {
-            for (url in readableUrls(q)) start(fetchServer.id) { readPage(prefs, fetchServer, url, q) }
-        }
-        val memoryServer = servers.firstOrNull { isMemoryServer(it) }
-        if (includeRecall && memoryServer != null && q.length >= MIN_RECALL_CHARS) {
-            start(memoryServer.id) { recall(prefs, memoryServer, q) }
-        }
-        if (tasks.isEmpty()) return emptyList()
-        val deadline = System.currentTimeMillis() + ASSIST_TIMEOUT_MS
-        val out = mutableListOf<WebSource>()
-        for (task in tasks) {
-            val left = (deadline - System.currentTimeMillis()).coerceAtLeast(1L)
-            val value = withTimeoutOrNull(left) { task.deferred.await() }
-            if (value != null) out += value
-            else if (!task.deferred.isCompleted) {
-                cooldown[task.serverId] = System.currentTimeMillis()
-                task.deferred.cancel()
-            }
-        }
-        lastAssist = if (out.isEmpty()) "بلا نتائج" else out.joinToString(" · ") { it.title.substringBefore(" — ") }
-        return out
-    }
-
-    @Volatile
-    private var lastAssist: String? = null
-
-    /** آخر مساعدة تلقائية (قراءة/ذاكرة) للعرض في «مدير الأدوات». */
-    fun assistStatusLine(): String? = lastAssist
-
-    private fun readPage(prefs: SharedPreferences, server: McpServer, url: String, q: String): WebSource? {
-        val tool = findTool(tools(prefs, server), FETCH_TOOL) ?: return null
-        if (!allowed(server.id, tool)) return null
-        val args = buildArgs(tool, mapOf("url" to url, "uri" to url)) ?: return null
-        val text = McpClient.callTool(prefs, server.id, tool.optString("name"), args).trim()
-        if (text.length < 40) return null
-        val excerpt = LocalRag.select(text, q, PAGE_EXCERPT_CHARS).trim().ifBlank { text.take(PAGE_EXCERPT_CHARS) }
-        return WebSource("قراءة الرابط — " + url.removePrefix("https://").removePrefix("http://").take(80), url, excerpt, origin = "mcp")
-    }
-
-    private fun recall(prefs: SharedPreferences, server: McpServer, q: String): WebSource? {
-        val tool = findTool(tools(prefs, server), RECALL_TOOL) ?: return null
-        if (!allowed(server.id, tool)) return null
-        val args = buildArgs(tool, searchValues(q)) ?: return null
-        val text = McpClient.callTool(prefs, server.id, tool.optString("name"), args)
-        return toSource("ذاكرة المعرفة — ${server.name}", originOf(server), text, q)
     }
 
     /**

@@ -207,7 +207,6 @@ CORE_INTENTS = {
     "code_analyze_file": ["حلّل ملف src/Main.kt", "افحص جودة ملف Kotlin هذا"],
     "code_review": ["راجع المشروع سريعاً واكتشف المخاطر", "أعطني مراجعة كود للمشروع"],
     "code_patch": ["عدّل Main.kt: استبدل foo بـ bar", "طبّق تعديلاً دقيقاً في ملف Utils.kt"],
-    "code_search": ["أين يُستخدم McpToolIndex في المشروع؟", "ابحث في الكود عن مكان بناء تعليمات MCP"],
     "code_doctor": ["أعطني تقرير جاهزية المشروع", "هل المشروع جاهز للإصدار؟"],
     "dependency_audit": ["دقّق مكتبات المشروع عن ثغرات", "هل توجد مكتبات قديمة أو متعارضة؟"],
     "build_diagnose": ["شخّص فشل البناء في starmaen/LionAI", "لماذا فشل آخر بناء؟"],
@@ -283,15 +282,7 @@ def extra():
     return rows
 
 def main():
-    # حقائق المشروع وأمثلة التشخيص: بلا هذا القسم تكون 78% من البيانات عن الهوية والنبرة،
-    # ولا يجد النموذج ما يستند إليه حين يسأله المستخدم عن التطبيق نفسه فيخمّن بثقة.
-    try:
-        import diagnose_build
-        diag_rows = diagnose_build.all_examples()
-    except Exception as e:  # لا تُفشل التوليد بسبب بيانات إضافية
-        print(f"⚠️ diagnose_build.py لم يُستورد ({e}) — تخطّي حقائق المشروع")
-        diag_rows = []
-    rows = identity() + tasks() + trajectories() + catalog_tools() + catalog_followups() + diag_rows + extra()
+    rows = identity() + tasks() + trajectories() + catalog_tools() + catalog_followups() + extra()
     seen, uniq = set(), []
     for r in rows:
         k = json.dumps(r, ensure_ascii=False, sort_keys=True)

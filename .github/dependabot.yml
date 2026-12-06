@@ -10,18 +10,20 @@ updates:
       interval: "weekly"
     # حد صارم لعدد PR المفتوحة: نتجنب إغراق قائمة Actions بعدد كبير من البناءات
     open-pull-requests-limit: 3
-    # مجلد /app لا يحتاج إدخالاً منفصلاً: مشروع Gradle واحد جذره "/" فيغطي app/build.gradle.kts أيضاً.
-    # الإدخال المنفصل كان يفشل في كل تشغيل («Dependabot encountered an error»: لا settings.gradle في /app).
-    ignore:
-      # Kotlin وCompose compiler: ترقيتهما تكسر detekt وAGP والبناء (kotlinOptions أزيل في 2.4)؛ تُرقّى يدوياً وبقرار.
-      - dependency-name: "org.jetbrains.kotlin.*"
-        update-types: ["version-update:semver-major", "version-update:semver-minor"]
-      # AGP (الرئيسي والثانوي): 8.7→8.13 يفشل في خطوة الترجمة (PR #197 حتى بعد إعادة البناء على Gradle 9.9.3)،
-      # والترقية غير ضرورية الآن؛ تبقى تحديثات patch فقط، والقفزات تُجرى يدوياً بقرار وبقراءة سبب الفشل.
-      - dependency-name: "com.android.application"
-        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:
       gradle-minor-patch:
+        update-types:
+          - "minor"
+          - "patch"
+
+  - package-ecosystem: "gradle"
+    directory: "/app"
+    schedule:
+      interval: "weekly"
+    # حد صارم لعدد PR المفتوحة: نتجنب إغراق قائمة Actions بعدد كبير من البناءات
+    open-pull-requests-limit: 3
+    groups:
+      app-libs-minor-patch:
         update-types:
           - "minor"
           - "patch"

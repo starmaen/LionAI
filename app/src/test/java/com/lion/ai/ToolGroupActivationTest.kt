@@ -56,26 +56,6 @@ class ToolGroupActivationTest {
         assertTrue(ToolGroup.MEMORY in AiTools.groupsFor("احفظ التقدم في ذاكرة المشروع", prefs()))
     }
 
-    @Test fun imageGenerationActivatesWebAndMediaGroups() {
-        // شكوى المستخدم: «أطلب من مزود صورة مع خبر لا يستطيع رغم توفر الأرضية الكاملة» —
-        // كانت كلمات الصورة/الخبر لا تفعّل مجموعة أدوات فتُحرم المزود من image_generate وweb_images.
-        val g = AiTools.groupsFor("ولّد صورة أسد عند الغروب", prefs())
-        assertTrue(ToolGroup.WEB in g)
-        assertTrue(ToolGroup.MEDIA in g)
-    }
-
-    @Test fun newsImageRequestActivatesWebGroup() {
-        val g = AiTools.groupsFor("أرفق صورة مع خبر اقتصادي جديد", prefs())
-        assertTrue(ToolGroup.WEB in g)
-        assertTrue(ToolGroup.MEDIA in g)
-    }
-
-    @Test fun englishImageWordsActivateWebGroup() {
-        val g = AiTools.groupsFor("generate an image of a lion for this article", prefs())
-        assertTrue(ToolGroup.WEB in g)
-        assertTrue(ToolGroup.MEDIA in g)
-    }
-
     @Test fun plainQuestionActivatesNoGroup() {
         assertTrue(AiTools.groupsFor("ما هي عاصمة فرنسا؟", prefs()).isEmpty())
     }

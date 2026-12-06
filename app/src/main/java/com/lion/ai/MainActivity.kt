@@ -169,10 +169,6 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         McpServerControl.autoStart(this) { termuxPermission.launch(McpServerControl.PERMISSION) }
-        // المشغّل المشترك يحتاج سياق التطبيق ليعمل بعد إغلاق الشاشات (إشعار التشغيل).
-        com.lion.ai.media.MediaPlaybackService.install(this)
-        // MediaStash (صور المزود المولّدة b64) يحتاج cacheDir — tmpdir غير موجود على أندرويد.
-        com.lion.ai.data.MediaStash.attach(this)
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(

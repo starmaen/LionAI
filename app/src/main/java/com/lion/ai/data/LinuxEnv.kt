@@ -64,7 +64,7 @@ object LinuxEnv {
         "git" to "git", "python" to "python3 py3-pip", "node" to "nodejs npm",
         "java" to "openjdk17-jdk", "gradle" to "openjdk17-jdk gradle", "curl" to "curl", "jq" to "jq",
         "icu" to "icu-data-full", "sqlite" to "sqlite sqlite-dev",
-        "unzip" to "unzip", "zip" to "zip", "tar" to "tar", "ffmpeg" to "ffmpeg", "yt-dlp" to "yt-dlp nodejs",
+        "unzip" to "unzip", "zip" to "zip", "tar" to "tar", "ffmpeg" to "ffmpeg",
         "build-essential" to "build-base", "openssh" to "openssh-client", "rg" to "ripgrep",
         "make" to "make", "cmake" to "cmake", "clang" to "clang", "go" to "go", "cargo" to "cargo",
         "ruby" to "ruby", "sqlite3" to "sqlite", "shellcheck" to "shellcheck", "patch" to "patch",
@@ -413,14 +413,7 @@ object LinuxEnv {
                 "jq" -> " && jq --version"
                 else -> ""
             }
-            val command = if (key == "yt-dlp") {
-                // حزمة Alpine أولاً، وإن لم تتوفر فـpip (PEP 668 يتطلب --break-system-packages).
-                "(apk add --no-cache yt-dlp nodejs ffmpeg || (apk add --no-cache python3 py3-pip ca-certificates ffmpeg && " +
-                    "pip install --break-system-packages -U yt-dlp)) && yt-dlp --version"
-            } else {
-                "apk add --no-cache $pkgs$verification"
-            }
-            runPackageCommand(context, command, timeoutSec)
+            runPackageCommand(context, "apk add --no-cache $pkgs$verification", timeoutSec)
         }
         return result.copy(output = "=== ${if (result.ok) "نجحت" else "فشلت"} عملية $toolId فقط (exit ${result.exitCode}) ===\n" + result.output.takeLast(16_000))
     }

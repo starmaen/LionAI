@@ -3,7 +3,6 @@ import org.json.JSONArray
 import java.util.concurrent.ConcurrentHashMap
 import com.lion.ai.core.LionEngine
 import com.lion.ai.core.LionLearn
-import com.lion.ai.knowledge.LionFacts
 import com.lion.ai.data.ContextHolder
 import com.lion.ai.data.ImageAttachment
 import com.lion.ai.data.SecurePrefs
@@ -44,11 +43,10 @@ internal object LionOne {
     class Route(val key: String, val url: String, val token: String, val model: String, val label: String)
 
     enum class Task(val temp: Double, val prompt: String) {
-        CODE(0.2, "المهمة: برمجة (دور المبرمج). افهم المطلوب ثم أعطِ كوداً كاملاً يعمل داخل كتل كود مع تسمية اللغة (```python مثلاً) ودون اختصار بـ«...»، ثم شرحاً موجزاً وطريقة التشغيل. إن استندت إلى مصادر مرفقة فاذكر رقمها."),
-        RESEARCH(0.3, "المهمة: بحث (دور الباحث). أجب اعتماداً على المصادر المرفقة عند وجودها واذكر رقم المصدر مثل [1]؛ وإن لم تكفِ فقل صراحة ما لم تجده ولا تخترع معلومة أو رابطاً."),
+        CODE(0.2, "المهمة: برمجة. أعطِ كوداً كاملاً يعمل داخل كتل كود، ثم شرحاً قصيراً."),
         TEACH(0.4, "المهمة: تعليم. اشرح خطوة بخطوة بمثال عملي ثم اقترح تمريناً صغيراً."),
         WRITE(0.8, "المهمة: كتابة. اكتب نصاً سليماً ومنظماً يناسب الغرض."),
-        REASON(0.3, "المهمة: تحليل (دور المحلل). اذكر الافتراضات، فكّر بخطوات واضحة، قارن الخيارات بمعايير محددة، ثم قدّم خلاصة وتوصية."),
+        REASON(0.3, "المهمة: تحليل. فكّر بخطوات واضحة وقارن الخيارات ثم قدّم خلاصة."),
         TRANSLATE(0.2, "المهمة: ترجمة. ترجم بدقة وبأسلوب طبيعي دون إضافات."),
         SUMMARY(0.3, "المهمة: تلخيص. لخّص النقاط الجوهرية فقط."),
         GENERAL(0.6, "المهمة: محادثة عامة. كن ودوداً ومباشراً.")
@@ -69,7 +67,6 @@ internal object LionOne {
         fun has(vararg k: String) = k.any { t.contains(it) }
         return when {
             has("```", "كود", "برمج", "خطأ", "error", "function", "kotlin", "python", "gradle", "bug") -> Task.CODE
-            has("ابحث", "مصادر", "توثيق", "documentation", "latest version", "آخر إصدار", "آخر اصدار", "search for") -> Task.RESEARCH
             has("اشرح", "علمني", "تعلم", "explain", "teach") -> Task.TEACH
             has("ترجم", "translate") -> Task.TRANSLATE
             has("لخص", "تلخيص", "summar") -> Task.SUMMARY
@@ -140,16 +137,14 @@ internal object LionOne {
 
     /**
      * وضع «أولاً بلا إنترنت»: يُبقي المحرّك المحلي في الصدارة (للاستخدام دون شبكة).
-     * الافتراضي true اتساقاً مع هوية Lion-1 في ترويسة الملف: يعتمد على نفسه أولاً
-     * والمسارات البعيدة احتياط، والتعلم من التجربة (LionExperience) يصحّح الاختيار لاحقاً.
-     * إيقافه يقلب الترتيب: مزودات البوابة بمفتاح أولاً والمحرّك المحلي احتياطاً.
+     * الافتراضي false: نموذج 1.5B على الهاتف أبطأ وأضعف من مزودات البوابة، فتُجرَّب البوابة
+     * أولاً (إن كان لها مفتاح) ويبقى المحرّك المحلي احتياطاً عند انقطاع الشبكة أو فشل المزودات.
      */
     @Volatile var offlineFirst: Boolean = true
 
     /**
      * هل تسبق مزوداتُك القوية (البوابة بمفتاح ثم «العقل» = مزوداتك المضبوطة) المحرّك المحلي؟
-     * مرتبط بـ [offlineFirst]: يعكسه — فيصير false افتراضياً (وضع أولاً بلا إنترنت)،
-     * ويصير true حين يُوقف المستخدم ذلك الوضع فيُقدَّم البعيد. يحكم كذلك مسار الأدوات وميزانية التعليمات.
+     * نعم افتراضياً؛ يتوقف فقط في وضع «أولاً بلا إنترنت». يحكم كذلك مسار الأدوات وميزانية التعليمات.
      */
     fun remoteFirstActive(userKey: String = ""): Boolean = !offlineFirst
 
@@ -194,22 +189,6 @@ internal object LionOne {
                 return runCatching { com.lion.ai.tools.McpToolIndex.promptBlock(prefs) }.getOrDefault("")
     }
 
-    /**
-     * حقائق المشروع للنموذج المحلي فقط. السحابي يعرف المشروع من السياق أو الأدوات؛ وحقن تفاصيل
-     * داخلية في طلب خارجي تسريب لا فائدة منه. الشرط: يوجد مسار محلي/مدمج في القائمة.
-     */
-    fun factsBlock(): String = LionFacts.promptBlock(routes("").any { it.key == "engine" || it.key == "local" })
-
-    /**
-     * مقاطع مساحة العمل ذات الصلة بالسؤال (path:line + أسطر). تُمرَّر للمحرّك المحلي فقط:
-     * النموذج 1.5B لا يستطيع حمل ملف كامل في 4096 رمز، فيقتبس من مقتطفات مختارة بدل التخمين.
-     * محسوبة على المسار المحلي وحده حتى لا نضيف زمن استرجاع لطلبات البوابة.
-     */
-    fun retrievalBlock(question: String): String = runCatching {
-        if (!routes("").any { it.key == "engine" || it.key == "local" }) return ""
-        com.lion.ai.knowledge.ProjectIndex.contextFor(question)
-    }.getOrDefault("")
-
     fun markGood(r: Route) { lastGood = r.key; badUntil.remove(r.key) }
     fun markBad(r: Route) { badUntil[r.key] = System.currentTimeMillis() + COOLDOWN_MS; if (lastGood == r.key) lastGood = null }
 
@@ -234,15 +213,8 @@ internal fun LlmClient.callLionOne(
     systemPrompt: String
 ): String {
     val task = LionOne.task(model, message)
-    // محادثة عادية (لا بروتوكول أدوات): فقط فيها نبحث حياً ونفحص الكود ونصعّد الصعب.
-    val plainChat = systemPrompt == LLM_SYSTEM_PROMPT
-    // الباحث: قاعدة المعرفة المحلية أولاً، ثم بحث حيّ بمهلة قصيرة إن لم تغطِّ السؤال.
-    val sources = runCatching {
-        com.lion.ai.knowledge.LionResearch.block(message, allowLive = plainChat && LionLoop.needsResearch(task, message))
-    }.getOrDefault("")
     // معارف تعلّمها Lion-1 من المزودين والمصادر (فارغة إن لم يوجد ما يناسب السؤال).
-    val system = LionOne.systemFor(systemPrompt, task) + LionLearn.contextFor(message) +
-        LionOne.factsBlock() + LionOne.retrievalBlock(message) + sources
+    val system = LionOne.systemFor(systemPrompt, task) + LionLearn.contextFor(message)
     val errors = mutableListOf<String>()
 
     /** محاولة مسار واحد من مسارات Lion-1 نفسه. يعيد الرد أو null عند الفشل (ويسجّل السبب). */
@@ -284,67 +256,6 @@ internal fun LlmClient.callLionOne(
         }
     }
 
-    /** إصلاح رد فشل فحصه على المسار نفسه بتقرير الفاحص الحقيقي (درجة حرارة منخفضة). */
-    fun repairOn(route: LionOne.Route, prior: String, report: String): String? = try {
-        val turns = history + ChatTurn("user", message) + ChatTurn("assistant", prior)
-        val ask = LionLoop.repairPrompt(report)
-        val local = route.key == "engine" || route.key == "local"
-        val r = callOpenAiCompatible(
-            route.url, route.token, route.model,
-            if (local) LionOne.fitHistory(turns, system, ask) else turns, ask,
-            extraHeaders = if (route.token.isBlank()) emptyMap() else mapOf("X-Api-Key" to route.token),
-            maxTokens = LLM_OPENAI_MAX_TOKENS, image = null, systemPrompt = system, temperature = 0.1
-        )
-        if (!isErrorReply(r) && !LionOne.badReply(r)) r else null
-    } catch (e: Exception) {
-        null
-    }
-
-    /**
-     * الفاحص + المصعِّد: يفحص الكود فعلاً، يصلحه على المسار نفسه حتى جولتين، وإن بقي فاشلاً يصعّده إلى
-     * مزوداتك القوية. إجابات المزودات القوية تُحفظ (مع علم التحقق) لتدريب Lion-1 لاحقاً.
-     */
-    fun finish(reply: String, route: LionOne.Route?, viaBrain: Boolean): String {
-        if (!plainChat) return reply
-        var current = reply
-        var check = LionLoop.verify(current)
-        var rounds = 0
-        var firstReport = ""
-        while (task == LionOne.Task.CODE && check.checked && !check.ok && rounds < 2 && route != null) {
-            rounds++
-            if (firstReport.isEmpty()) firstReport = check.report
-            current = repairOn(route, current, check.report) ?: break
-            check = LionLoop.verify(current)
-        }
-        if (rounds > 0 && check.checked && check.ok) {
-            runCatching { com.lion.ai.knowledge.LionLessons.rememberFix(message, firstReport, current) }
-        }
-        if (task == LionOne.Task.CODE && check.checked && !check.ok && !viaBrain) {
-            val ask = message + "\n\n(محاولة محلية فشل فحصها الآلي: " + check.report.take(400) +
-                " — أعطِ كوداً سليماً كاملاً)"
-            val escalated = callLionBrain(task, ask, history, image, system, errors)
-            if (escalated != null) {
-                val c2 = LionLoop.verify(escalated)
-                LionLoop.teach(message, escalated, task, c2.checked && c2.ok)
-                if (LionLoop.codeBlocks(escalated).isEmpty() || (c2.checked && c2.ok)) {
-                    runCatching { com.lion.ai.knowledge.LionLessons.rememberQa(message, escalated) }
-                }
-                return escalated
-            }
-        }
-        val clean = current
-        if (task == LionOne.Task.CODE && check.checked) {
-            current += if (check.ok) "\n\n✅ اجتاز فحص الصياغة الآلي."
-            else "\n\n⚠️ فحص الصياغة الآلي وجد مشكلة لم أتمكن من إصلاحها: " + check.report.take(300)
-        }
-        if (viaBrain) LionLoop.teach(message, clean, task, check.checked && check.ok)
-        // ذاكرة التجربة: لا يُحفظ إلا الناجح (كود بلا فحص ناجح لا يُحفظ).
-        if (LionLoop.codeBlocks(clean).isEmpty() || (check.checked && check.ok)) {
-            runCatching { com.lion.ai.knowledge.LionLessons.rememberQa(message, clean) }
-        }
-        return current
-    }
-
     // الترتيب: ١) بوابة بمفتاح ← ٢) «العقل»: مزوداتك ومفاتيحك المضبوطة في التطبيق (Gemini/Groq/…/جلسات الويب)
     // ← ٣) المحرّك/الخادم المحلي (للعمل دون إنترنت). بلا هذا الدور كان Lion-1 يتوقف تماماً
     // حين لا يكون المحرّك مثبّتاً ولا للبوابة مفتاح، رغم وجود مزودات تعمل في بقية التطبيق.
@@ -352,18 +263,13 @@ internal fun LlmClient.callLionOne(
     val remote = if (LionOne.offlineFirst) emptyList() else
         all.filter { it.key.startsWith("gw:") && it.token.isNotBlank() }
     val local = all.filterNot { it in remote }
-    // الطلب الصعب يذهب أولاً إلى مزوداتك القوية حتى في وضع «أولاً بلا إنترنت»، والمحلي احتياط.
-    val hard = plainChat && LionLoop.isHard(task, message, history.size)
-    if (hard && LionOne.offlineFirst) {
-        callLionBrain(task, message, history, image, system, errors)?.let { return finish(it, null, true) }
-    }
-    for (r in remote) attempt(r)?.let { return finish(it, r, false) }
+    for (r in remote) attempt(r)?.let { return it }
     if (!LionOne.offlineFirst) {
-        callLionBrain(task, message, history, image, system, errors)?.let { return finish(it, null, true) }
+        callLionBrain(task, message, history, image, system, errors)?.let { return it }
     }
-    for (r in local) attempt(r)?.let { return finish(it, r, false) }
-    if (LionOne.offlineFirst && !hard) {
-        callLionBrain(task, message, history, image, system, errors)?.let { return finish(it, null, true) }
+    for (r in local) attempt(r)?.let { return it }
+    if (LionOne.offlineFirst) {
+        callLionBrain(task, message, history, image, system, errors)?.let { return it }
     }
     return "⚠️ Lion-1: تعذّرت كل المسارات.\n" + errors.joinToString("\n") + "\n" +
         LionHint.nextStep()
@@ -443,8 +349,7 @@ internal fun LlmClient.callLionOneTools(
 ): LlmClient.ToolReply {
         val task = LionOne.task(model, message)
     val system = LionOne.systemFor(systemPrompt, task) + LionLearn.contextFor(message) +
-        LionOne.factsBlock() + LionOne.retrievalBlock(message) + LionOne.mcpBlock(systemPrompt) +
-        runCatching { com.lion.ai.knowledge.LionResearch.block(message, allowLive = false) }.getOrDefault("")
+        LionOne.mcpBlock(systemPrompt)
     // لا نغادر مسار الأدوات عند تفعيل تفضيل المزودات البعيدة: نجرّب الأدوات الأصلية على كل
     // المسارات بالترتيب (البوابة أولاً حين تكون مفضّلة) ونعيد أول رد يحمل tool_calls حقيقية.
     // الرد النصي من مسار لا يدعم الأدوات يُحفظ احتياطاً ولا يقطع المحاولة على المحرّك المحلي.

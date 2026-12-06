@@ -63,64 +63,36 @@ import com.lion.ai.data.FileDelivery
 import com.lion.ai.tools.CodeRunner
 import com.lion.ai.tools.FileTools
 import com.lion.ai.tools.ShellResult
+import coil.compose.AsyncImage
+import androidx.compose.ui.layout.ContentScale
 
 
-/** أجزاء الرد بالترتيب: نص، كتلة كود، بطاقة ملف، صورة، فيديو، صوت. */
+/** أجزاء الرد بالترتيب: نص، كتلة كود، بطاقة ملف. */
 internal sealed interface Seg {
     data class Text(val text: String) : Seg
     data class Code(val lang: String, val code: String) : Seg
     data class FileRef(val path: String) : Seg
     data class Image(val url: String) : Seg
-    data class Video(val url: String) : Seg
-    /** صوت (أغنية/تسجيل/بودكاست): مشغّل صوت حقيقي داخل الدردشة. */
-    data class Audio(val url: String) : Seg
-    /** وسيط يُفتح في شاشة التلفزيون الموحّدة (يوتيوب/صوت/بث/ملف). */
-    data class Tv(val url: String) : Seg
 }
 
-/**
- * المجموعات: 1-2 كتلة كود، 3 علامة [[FILE:..]]، 4 رابط صورة/فيديو/صوت بصيغة ![](..)
- * (http/https وdata:image وdata:video وdata:audio وfile://)، 5 علامة [[VIDEO:..]]،
- * 6 علامة [[AUDIO:..]]، 7 علامة [[MEDIA:..]] لشاشة التلفزيون.
- */
 private val SEG_PATTERN = Regex(
-    "```([\\w+#.-]*)[ \\t]*\\r?\\n([\\s\\S]*?)```|\\[\\[FILE:([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]|!\\[(?:.*?)\\]\\(((?:https?://|data:image/|data:video/|data:audio/|file://)(?:[^()\\s]|\\([^()\\s]*\\))+)\\)|\\[\\[VIDEO:([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]|\\[\\[AUDIO:([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]|\\[\\[MEDIA:([^\\]]+)\\]\\]"
+    "```([\\w+#.-]*)[ \\t]*\\r?\\n([\\s\\S]*?)```|\\[\\[FILE:([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]|!\\[(?:.*?)\\]\\((https?://[^\\)]+)\\)"
 )
 
-/** بقايا ترقيم/نقاط قائمة تبقى بعد استخراج رابط الوسيط من بند («- » أو «1.»): لا تُعرض نصاً. */
-private val STRAY_MARKS = Regex("^[\\s\\-*•·:>.()\\d]*$")
-
-internal fun parseSegments(rawText: String): List<Seg> {
-    val text = com.lion.ai.core.MediaGuide.normalizeBareMedia(rawText)
+internal fun parseSegments(text: String): List<Seg> {
     val out = mutableListOf<Seg>()
     var cursor = 0
     SEG_PATTERN.findAll(text).forEach { m ->
         if (m.range.first > cursor) {
             val chunk = text.substring(cursor, m.range.first).trim()
-            if (chunk.isNotBlank() && !STRAY_MARKS.matches(chunk)) out.add(Seg.Text(chunk))
+            if (chunk.isNotBlank()) out.add(Seg.Text(chunk))
         }
-        val filePath = m.groups[3]?.value
-        val mediaUrl = m.groups[4]?.value
-        val videoUrl = m.groups[5]?.value
-        val audioUrl = m.groups[6]?.value
-        val tvUrl = m.groups[7]?.value
-        if (tvUrl != null) {
-            if (tvUrl.isNotBlank()) out.add(Seg.Tv(tvUrl.trim()))
-        } else if (filePath != null) {
+                val filePath = m.groups[3]?.value
+        val imageUrl = m.groups[4]?.value
+        if (filePath != null) {
             if (filePath.isNotBlank()) out.add(Seg.FileRef(filePath.trim()))
-        } else if (audioUrl != null) {
-            if (audioUrl.isNotBlank()) out.add(Seg.Audio(audioUrl.trim()))
-        } else if (videoUrl != null) {
-            if (videoUrl.isNotBlank()) out.add(Seg.Video(videoUrl.trim()))
-        } else if (mediaUrl != null) {
-            val clean = mediaUrl.trim()
-            out.add(
-                when {
-                    isAudioUrl(clean) -> Seg.Audio(clean)
-                    isVideoUrl(clean) -> Seg.Video(clean)
-                    else -> Seg.Image(clean)
-                }
-            )
+        } else if (imageUrl != null) {
+            out.add(Seg.Image(imageUrl.trim()))
         } else {
             out.add(Seg.Code(m.groupValues[1].ifBlank { "code" }, m.groupValues[2].trimEnd()))
         }
@@ -128,7 +100,7 @@ internal fun parseSegments(rawText: String): List<Seg> {
     }
     if (cursor < text.length) {
         val tail = text.substring(cursor).trim()
-        if (tail.isNotBlank() && !STRAY_MARKS.matches(tail)) out.add(Seg.Text(tail))
+        if (tail.isNotBlank()) out.add(Seg.Text(tail))
     }
     return out
 }
@@ -333,7 +305,21 @@ internal fun CodeCard(lang: String, code: String, context: Context) {
     }
 }
 
-// ImageCard وVideoCard وFileOrMediaCard معرّفة في MediaCards.kt (عرض + تكبير + تنزيل + مشاركة).
+@Composable
+internal fun ImageCard(url: String) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = Color(0xFF1E1E1E),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)
+    ) {
+        AsyncImage(
+            model = url,
+            contentDescription = "صورة من المحادثة",
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)),
+            contentScale = ContentScale.FillWidth
+        )
+    }
+}
 
 /** بطاقة ملف/مجلد قابلة للتنزيل والمشاركة (المجلد يصل كملف ZIP). */
 @Composable
@@ -469,7 +455,7 @@ internal fun AskCard(body: String, enabled: Boolean, onSend: (String) -> Unit) {
     }
 }
 
-/** محتوى الرسالة مرتّباً: نص منسّق، أكواد قابلة للنسخ والحفظ، بطاقات ملفات، صور وفيديو، وبطاقة قرار عند انتظار الرد. */
+/** محتوى الرسالة مرتّباً: نص منسّق، أكواد قابلة للنسخ والحفظ، بطاقات ملفات، وبطاقة قرار عند انتظار الرد. */
 @Composable
 internal fun MessageContent(
     text: String,
@@ -489,17 +475,13 @@ internal fun MessageContent(
                     // فقرات الشرح (لماذا أسأل/نطاق الموافقة/لو رفضت…) تبقى نصاً غير قابل للتحديد؛
                     // القرار عبر زرّي «موافق/رفض» الثابتين في AskCard بدل تحويلها إلى خيارات ◉/○.
                     AskCard(AnswerGuard.sanitizeForDisplay(seg.text.trim()), askEnabled, onAskReply)
-                } else {
-                    // المستخدم: نصه كما هو. المزود: نصه يُنقّى للعرض فقط داخل AssistantTextWithReport بعد فصل
-                    // خلاصة النظام القديمة (كان التنقية قبل الفصل تحذف علامة ** فلا يُعثر على عنوان الخلاصة أبداً).
-                    if (isUser) MdText(seg.text, color) else AssistantTextWithReport(seg.text, color)
+                                } else {
+                    val displayText = if (isUser) seg.text else Glyphs.modernize(AnswerGuard.sanitizeForDisplay(seg.text))
+                    if (isUser) MdText(displayText, color) else AssistantTextWithReport(displayText, color)
                 }
-                is Seg.Code -> CodeCard(seg.lang, seg.code, context)
-                is Seg.FileRef -> FileOrMediaCard(seg.path, context)
+                                is Seg.Code -> CodeCard(seg.lang, seg.code, context)
+                is Seg.FileRef -> FileCard(seg.path, context)
                 is Seg.Image -> ImageCard(seg.url)
-                is Seg.Video -> VideoCard(seg.url)
-                is Seg.Audio -> AudioCard(seg.url)
-                is Seg.Tv -> TvMediaCard(seg.url)
             }
         }
         if (askAt >= 0 && (segs.isEmpty() || segs.last() !is Seg.Text)) {
@@ -510,24 +492,21 @@ internal fun MessageContent(
 
 private val STATUS_REPORT_HEADING = Regex("(?m)^\\*\\*(?:ملخص العمل|تقرير مرحلي)\\*\\*")
 
-private fun displayForm(text: String): String = Glyphs.modernize(AnswerGuard.sanitizeForDisplay(text))
-
 @Composable
-private fun AssistantTextWithReport(rawText: String, color: Color) {
-    // الفصل على النص الخام (قبل التنقية): رسائل قديمة ما زالت تحمل «ملخص العمل» داخل نص المزود.
-    val heading = STATUS_REPORT_HEADING.find(rawText)
+private fun AssistantTextWithReport(text: String, color: Color) {
+    val heading = STATUS_REPORT_HEADING.find(text)
     if (heading == null) {
-        MdText(displayForm(rawText), color)
+        MdText(text, color)
         return
-    }
-    val before = rawText.substring(0, heading.range.first).trimEnd().removeSuffix("---").trimEnd()
+        }
+    val before = text.substring(0, heading.range.first).trimEnd().removeSuffix("---").trimEnd()
     if (before.isNotEmpty()) {
-        MdText(displayForm(before), color)
+        MdText(before, color)
         Spacer(Modifier.height(18.dp))
         SystemReportSeparator()
         Spacer(Modifier.height(12.dp))
     }
-    StatusReportCard(displayForm(rawText.substring(heading.range.first).trim()), color)
+    StatusReportCard(text.substring(heading.range.first).trim(), color)
 }
 
 @Composable
@@ -564,3 +543,4 @@ private fun StatusReportCard(text: String, color: Color) {
         }
     }
 }
+

@@ -196,7 +196,7 @@ object LionEngine {
         if (!f.exists() || f.length() < 1024L * 1024L) return false
         // نموذج الكتالوج: نتأكد أن التنزيل اكتمل (الملف الجزئي له امتداد .part).
         if (f.name.endsWith(".part")) return false
-        // نموذج الكتالوج: حجمه المتوقع معلوم، فنرفض أي ملف ناقص بدل تشغيله ثم فشل تحميله
+        // نموذج من الكتالوج: حجمه المتوقع معلوم، فنرفض أي ملف ناقص بدل تشغيله ثم فشل تحميله
         // بخطأ غامض. التسامح 5% لاختلافات إعادة الرفع. الرابط المخصص (0) لا يُفحص حجمه.
         val expected = expectedModelBytes(prefs)
         return expected <= 0L || f.length() >= expected * 95 / 100
@@ -548,8 +548,8 @@ object LionEngine {
             if (!moved) {
                 part.copyTo(target, overwrite = true)
                 part.delete()
-                        }
-            // تحقق نهائي بعد النقل: نرفض ملفاً ناقصاً بدل تشغيله ثم فشل تحميله بخطأ غامض.
+            }
+                                    // تحقق نهائي بعد النقل: نرفض ملفاً ناقصاً بدل تشغيله ثم فشل تحميله بخطأ غامض.
             val got = target.length()
             val want = expectedModelBytes(prefs)
             if (want > 0L && got < want * 95 / 100) {
@@ -746,10 +746,11 @@ object LionEngine {
     /** فحص من طرف إلى طرف: صحة المنفذ + رد فعلي من النموذج على الجهاز. */
     fun selfTest(context: Context): String {
         if (!isRunning() && !ensureReady()) {
-            return "❌ المحرّك لا يعمل: " + (lastError.ifBlank { phaseLabel(phase) })
+                        return "❌ المحرّك لا يعمل: " + (lastError.ifBlank { phaseLabel(phase) })
         }
         val prefs = prefsOrNull()
-        val model = prefs?.let { if (customUrl(it).isNotBlank()) "lion-1" else "lion-1" } ?: "lion-1"
+        // المحرّك يعلن الاسم المستعار lion-1 عبر --alias، فالمطلوب هنا اسم واحد ثابت.
+        val model = "lion-1"
         return try {
             val started = System.currentTimeMillis()
             val body = JSONObject()
