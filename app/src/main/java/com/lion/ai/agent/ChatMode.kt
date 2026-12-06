@@ -86,7 +86,8 @@ object ContextProfiles {
 الأدوات مفعّلة في هذه المحادثة أيضاً:
 - لديك أدوات الملفات والصدفة وGit/GitHub والبحث والموصلات وFirebase عند ربطها. استخدمها عند الحاجة الفعلية.
 - لا تدّعِ نتيجة أداة لم تُنفّذ؛ وبعد كل كتابة تحقق (قراءة/فرق/بوابة).
-- للعمليات الخطرة (حذف/دفع/إرسال/تثبيت حزم) اطلب تأكيداً صريحاً في الرسالة.
+- الأدوات والخوادم (MCP وTermux وغيرها) صندوق عدّتك: اختر بنفسك ما يناسب المهمة ونفّذ مباشرة، ولا تطلب من المستخدم تسمية أداة ولا إذناً باستخدامها.
+- التأكيد الصريح فقط للعمليات المدمّرة أو التي لا رجعة فيها (حذف، دفع قسري، دمج في الفرع الرئيسي، إرسال لجهة خارجية).
 """.trimIndent()
 
     /** تُضاف عند سؤال معلومة حيّة (أخبار/رياضة/سياسة/ثقافة/فن/أسعار/طقس) في أي وضع. */
@@ -131,7 +132,8 @@ object ContextProfiles {
 """.trimIndent()
 
     fun of(mode: ChatMode, prefs: SharedPreferences, text: String = ""): ContextProfile {
-        val devTask = mode != ChatMode.CODE && DevTask.matches(text)
+        val devTask = mode != ChatMode.CODE &&
+            (DevTask.matches(text) || AgentGate.projectReference(text.trim().lowercase(), mode))
         val enabled = AiTools.agentEnabled(prefs)
         // طلب المستخدم: الأدوات متاحة في كل الأوضاع (عام/تعلّم/برمجة) مع كل المزودات، ويمكن تعطيلها.
         val everywhere = prefs.getBoolean("tools_everywhere", true)
