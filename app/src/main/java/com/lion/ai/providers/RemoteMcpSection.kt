@@ -74,7 +74,7 @@ fun RemoteMcpSection() {
         } catch (e: McpOAuth.McpAuthRequiredException) {
             status[id] = "🔐 يتطلب تسجيل دخول OAuth — سيُفتح المتصفح…"
             val server = McpClient.find(prefs, id) ?: error("خادم غير موجود: $id")
-            val message = McpOAuth.authorizeBlocking(context.applicationContext, prefs, server, e.wwwAuthenticate)
+            val message = McpOAuth.ensureAuthorized(context.applicationContext, prefs, server, e.wwwAuthenticate, interactive = true)
             status[id] = message
             return message + "\n" + McpClient.ping(prefs, id)
         }

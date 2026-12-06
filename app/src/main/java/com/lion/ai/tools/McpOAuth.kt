@@ -52,9 +52,16 @@ object McpOAuth {
     private const val CLIENT_SECRET_SUFFIX = "_client_secret"
     private const val REDIRECT_HOST = "127.0.0.1"
     private const val TIMEOUT_MS = 3 * 60 * 1000
+    /** لا نفتح المتصفح مرة أخرى لنفس الخادم خلال هذه المدة بعد فشل/إلغاء (يمنع حلقة نوافذ من إعادة المزود). */
+    private const val RETRY_WINDOW_MS = 60_000L
+    /** توكن بلا expires_in ولا refresh: يُستعمل حتى يرفضه الخادم بـ401 (عندها يُبطَل). */
+    private const val EXPIRES_NEVER = Long.MAX_VALUE
+    /** علامة «منتهٍ» تفرض التجديد/إعادة الدخول عند الاستعمال التالي. */
+    private const val EXPIRES_FORCED = 1L
 
     private val PREFERRED_PORTS = listOf(53730, 53731, 53732, 53733, 53734)
     private val refreshLocks = ConcurrentHashMap<String, Any>()
+    private val lastFailure = ConcurrentHashMap<String, Pair<Long, String>>()
 
     // ───────────── مفاتيح التخزين ─────────────
 
@@ -63,6 +70,10 @@ object McpOAuth {
     private fun expiresKey(id: String) = "mcp_oauth_${id}$EXPIRES_SUFFIX"
     private fun clientIdKey(id: String) = "mcp_oauth_${id}$CLIENT_ID_SUFFIX"
     private fun clientSecretKey(id: String) = "mcp_oauth_${id}$CLIENT_SECRET_SUFFIX"
+    private fun redirectsKey(id: String) = "mcp_oauth_${id}_redirects"
+    private fun resourceKey(id: String) = "mcp_oauth_${id}_resource"
+
+    private fun redirectFor(port: Int) = "http://$REDIRECT_HOST:$port/callback"
 
     /** هل خادم مُصادق بـ OAuth (لديه توكن وصول محفوظ)؟ */
     fun isConfigured(prefs: SharedPreferences, serverId: String): Boolean =
@@ -73,7 +84,16 @@ object McpOAuth {
         prefs.edit()
             .remove(accessKey(serverId)).remove(refreshKey(serverId)).remove(expiresKey(serverId))
             .remove(clientIdKey(serverId)).remove(clientSecretKey(serverId))
+            .remove(redirectsKey(serverId)).remove(resourceKey(serverId)).remove(tokenEndpointKey(serverId))
             .apply()
+        lastFailure.remove(serverId)
+    }
+
+    /** الخادم رفض توكن الوصول (401): نُبطله فيُجدَّد بصمت أو يُعاد الدخول، بدل إعادة إرسال توكن ميت. */
+    fun invalidateAccess(prefs: SharedPreferences?, serverId: String) {
+        if (prefs == null) return
+        if (prefs.getString(accessKey(serverId), "").orEmpty().isBlank()) return
+        prefs.edit().putLong(expiresKey(serverId), EXPIRES_FORCED).apply()
     }
 
     /**
@@ -85,15 +105,21 @@ object McpOAuth {
         val access = prefs.getString(accessKey(server.id), "").orEmpty()
         if (access.isBlank()) return null
         val expires = prefs.getLong(expiresKey(server.id), 0L)
-        if (System.currentTimeMillis() < expires - 60_000L) return access
+        if (expires == EXPIRES_NEVER || (expires > EXPIRES_FORCED && System.currentTimeMillis() < expires - 60_000L)) return access
         val refresh = prefs.getString(refreshKey(server.id), "").orEmpty()
-        if (refresh.isBlank()) return access.ifBlank { null }
+        if (refresh.isBlank()) {
+            // لا تجديد ممكن: إرسال توكن منتهٍ يعيد 401 للأبد. نمسحه فيعود الخادم بـ401 + WWW-Authenticate
+            // ويبدأ الدخول التلقائي من جديد (أو يُستعمل التوكن الثابت إن وُجد).
+            prefs.edit().remove(accessKey(server.id)).remove(expiresKey(server.id)).apply()
+            return null
+        }
         val lock = refreshLocks.getOrPut(server.id) { Any() }
         return synchronized(lock) {
             // قد يكون خيط آخر جدّد التوكن أثناء انتظار القفل.
             val current = prefs.getString(accessKey(server.id), "").orEmpty()
             val currentExpires = prefs.getLong(expiresKey(server.id), 0L)
-            if (current.isNotBlank() && System.currentTimeMillis() < currentExpires - 60_000L) {
+            if (current.isNotBlank() && (currentExpires == EXPIRES_NEVER ||
+                    (currentExpires > EXPIRES_FORCED && System.currentTimeMillis() < currentExpires - 60_000L))) {
                 current
             } else {
                 refreshTokens(prefs, server, refresh)
@@ -111,6 +137,9 @@ object McpOAuth {
         )
         prefs.getString(clientSecretKey(server.id), "").orEmpty().takeIf { it.isNotBlank() }?.let {
             fields.add("client_secret" to it)
+        }
+        prefs.getString(resourceKey(server.id), "").orEmpty().takeIf { it.isNotBlank() }?.let {
+            fields.add("resource" to it) // RFC 8707: يلزم أيضاً في التجديد لدى بعض الخوادم
         }
         val json = try {
             postForm(server.url, prefs.getString(tokenEndpointKey(server.id), "").orEmpty(), form(*fields.toTypedArray()))
@@ -134,14 +163,18 @@ object McpOAuth {
     private fun saveTokens(prefs: SharedPreferences, serverId: String, json: JSONObject): String {
         val access = json.optString("access_token")
         if (access.isBlank()) throw McpAuthRequiredException("لم يُعَد access_token من خادم التفويض")
-        val expiresIn = json.optLong("expires_in", 3600L).coerceAtLeast(60L)
+        val newRefresh = json.optString("refresh_token").takeIf { it.isNotBlank() }
+        val hasRefresh = newRefresh != null || prefs.getString(refreshKey(serverId), "").orEmpty().isNotBlank()
+        val expiresAt = when {
+            json.has("expires_in") -> System.currentTimeMillis() + json.optLong("expires_in", 3600L).coerceAtLeast(60L) * 1000
+            hasRefresh -> System.currentTimeMillis() + 3_600_000L
+            else -> EXPIRES_NEVER
+        }
         prefs.edit()
             .putString(accessKey(serverId), access)
-            .putLong(expiresKey(serverId), System.currentTimeMillis() + expiresIn * 1000)
+            .putLong(expiresKey(serverId), expiresAt)
             .apply()
-        json.optString("refresh_token").takeIf { it.isNotBlank() }?.let {
-            prefs.edit().putString(refreshKey(serverId), it).apply()
-        }
+        newRefresh?.let { prefs.edit().putString(refreshKey(serverId), it).apply() }
         return access
     }
 
@@ -164,6 +197,13 @@ object McpOAuth {
         if (header.isNullOrBlank()) return null
         val match = Regex("resource_metadata\\s*=\\s*\"?([^\",\\s]+)\"?", RegexOption.IGNORE_CASE).find(header)
         return match?.groupValues?.get(1)?.takeIf { it.startsWith("http") }
+    }
+
+    /** scope="…" من ترويسة WWW-Authenticate: مواصفة MCP تفضّله على كل النطاقات المعلنة. */
+    private fun scopeFromHeader(header: String?): List<String>? {
+        if (header.isNullOrBlank()) return null
+        val raw = Regex("\\bscope\\s*=\\s*\"([^\"]*)\"", RegexOption.IGNORE_CASE).find(header)?.groupValues?.get(1)
+        return raw?.split(' ')?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() }
     }
 
     private fun originOf(url: URL): String = buildString {
@@ -243,8 +283,23 @@ object McpOAuth {
 
     private fun authServerMeta(issuer: String): JSONObject? {
         val base = issuer.trimEnd('/')
-        return httpJson("$base/.well-known/oauth-authorization-server")
-            ?: httpJson("$base/.well-known/openid-configuration")
+        val parsed = runCatching { URL(base) }.getOrNull()
+        val path = parsed?.path.orEmpty().trimEnd('/')
+        val origin = parsed?.let { originOf(it) }
+        // RFC 8414 §3: عند وجود مسار في المُصدِر يُدرج /.well-known/... بين المضيف والمسار (لا يُلحق بنهايته).
+        val candidates = buildList {
+            if (origin != null && path.isNotEmpty()) {
+                add("$origin/.well-known/oauth-authorization-server$path")
+                add("$origin/.well-known/openid-configuration$path")
+            }
+            add("$base/.well-known/oauth-authorization-server")
+            add("$base/.well-known/openid-configuration")
+        }
+        for (c in candidates) {
+            val json = httpJson(c) ?: continue
+            if (parseAuthMeta(json) != null) return json
+        }
+        return null
     }
 
     // ───────────── تسجيل الدخول ─────────────
@@ -268,19 +323,27 @@ object McpOAuth {
         val meta = discovered.meta
         val serverSocket = bindLoopback()
         try {
-            val redirect = "http://$REDIRECT_HOST:${serverSocket.localPort}"
-            val clientId = prefs.getString(clientIdKey(server.id), "").orEmpty().ifBlank {
+            val redirect = redirectFor(serverSocket.localPort)
+            val cachedClient = prefs.getString(clientIdKey(server.id), "").orEmpty()
+            val registeredRedirects = prefs.getString(redirectsKey(server.id), "").orEmpty().split(' ').filter { it.isNotBlank() }
+            // client_id المخزّن مسجّل لمسارات إعادة توجيه محددة؛ منفذ مختلف اليوم يعني رفض الخادم redirect_uri.
+            val needsRegistration = cachedClient.isBlank() ||
+                (meta.registrationEndpoint != null && redirect !in registeredRedirects)
+            val scopeList = (scopeFromHeader(wwwAuthenticate) ?: discovered.scopes).take(12)
+            val clientId = if (!needsRegistration) cachedClient else {
                 val endpoint = meta.registrationEndpoint
                     ?: throw McpAuthRequiredException(
                         "خادم التفويض لـ ${server.name} لا يدعم التسجيل الديناميكي للعملاء (لا registration_endpoint)، " +
                             "فلا يمكن إتمام الدخول تلقائياً."
                     )
-                registerClient(prefs, server.id, endpoint, redirect, discovered.scopes)
+                val redirects = (PREFERRED_PORTS.map { redirectFor(it) } + redirect).distinct()
+                registerClient(prefs, server.id, endpoint, redirects, scopeList)
             }
+            discovered.resource?.let { prefs.edit().putString(resourceKey(server.id), it).apply() }
             val verifier = random(64)
             val challenge = base64Url(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.UTF_8)))
             val state = random(32)
-            val scope = discovered.scopes.take(12).joinToString(" ").ifBlank { "" }
+            val scope = scopeList.joinToString(" ")
             val authUrl = buildString {
                 append(meta.authorizationEndpoint)
                 append(if (meta.authorizationEndpoint.contains('?')) '&' else '?')
@@ -307,6 +370,7 @@ object McpOAuth {
             prefs.getString(clientSecretKey(server.id), "").orEmpty().takeIf { it.isNotBlank() }?.let {
                 fields.add("client_secret" to it)
             }
+            discovered.resource?.let { fields.add("resource" to it) } // RFC 8707 في طلب التوكن أيضاً
             saveTokenEndpoint(prefs, server.id, meta.tokenEndpoint)
             val json = postForm(server.url, meta.tokenEndpoint, form(*fields.toTypedArray()))
             saveTokens(prefs, server.id, json)
@@ -316,16 +380,53 @@ object McpOAuth {
         }
     }
 
+    /**
+     * الدخول التلقائي الموحَّد (للأزرار وللأدوات التي يستدعيها المزودون):
+     *  1) تجديد صامت إن وُجد refresh_token (لا متصفح ولا تدخل من المستخدم)،
+     *  2) وإلا تدفق المتصفح مرة واحدة، مع تبريد دقيقة بعد الفشل حتى لا تتكرر النوافذ من حلقة المزود.
+     * [interactive] = ضغطة مستخدم صريحة: تتجاوز التبريد.
+     */
+    fun ensureAuthorized(
+        context: Context,
+        prefs: SharedPreferences,
+        server: McpServer,
+        wwwAuthenticate: String? = null,
+        interactive: Boolean = false
+    ): String {
+        val refresh = prefs.getString(refreshKey(server.id), "").orEmpty()
+        if (refresh.isNotBlank() && prefs.getString(clientIdKey(server.id), "").orEmpty().isNotBlank()) {
+            try {
+                val lock = refreshLocks.getOrPut(server.id) { Any() }
+                synchronized(lock) { refreshTokens(prefs, server, refresh) }
+                lastFailure.remove(server.id)
+                return "✅ جُدّد توكن OAuth لخادم ${server.name} تلقائياً."
+            } catch (_: McpAuthRequiredException) {
+                // التجديد مرفوض نهائياً: ننتقل لتسجيل دخول جديد. أخطاء الشبكة تُمرَّر كما هي ولا تفتح المتصفح.
+            }
+        }
+        if (!interactive) {
+            lastFailure[server.id]?.let { (at, message) ->
+                if (System.currentTimeMillis() - at < RETRY_WINDOW_MS) throw McpAuthRequiredException(message, wwwAuthenticate)
+            }
+        }
+        return try {
+            authorizeBlocking(context, prefs, server, wwwAuthenticate).also { lastFailure.remove(server.id) }
+        } catch (e: McpAuthRequiredException) {
+            lastFailure[server.id] = System.currentTimeMillis() to (e.message ?: "فشل تسجيل الدخول")
+            throw e
+        }
+    }
+
     private fun registerClient(
         prefs: SharedPreferences,
         serverId: String,
         endpoint: String,
-        redirect: String,
+        redirects: List<String>,
         scopes: List<String>
     ): String {
         val body = JSONObject()
             .put("client_name", "LionAI")
-            .put("redirect_uris", org.json.JSONArray().put(redirect))
+            .put("redirect_uris", org.json.JSONArray().also { arr -> redirects.forEach { arr.put(it) } })
             .put("grant_types", org.json.JSONArray().put("authorization_code").put("refresh_token"))
             .put("response_types", org.json.JSONArray().put("code"))
             .put("token_endpoint_auth_method", "none")
@@ -354,6 +455,7 @@ object McpOAuth {
             prefs.edit()
                 .putString(clientIdKey(serverId), clientId)
                 .putString(clientSecretKey(serverId), json.optString("client_secret"))
+                .putString(redirectsKey(serverId), redirects.joinToString(" "))
                 .apply()
             return clientId
         } finally {

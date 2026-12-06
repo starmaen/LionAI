@@ -44,6 +44,7 @@ import com.lion.ai.data.ManifestStore
 import com.lion.ai.data.PipelinePhase
 import com.lion.ai.data.PipelineState
 import com.lion.ai.data.PipelineStore
+import com.lion.ai.data.TermuxEnv
 import com.lion.ai.data.ProjectMemory
 import com.lion.ai.data.WorkspaceSnapshot
 import com.lion.ai.ui.TextEdit
@@ -437,9 +438,11 @@ object AiTools {
         Def("memory_delete", ToolGroup.MEMORY, """{"id":""}""", "حذف قرار من الذاكرة", true),
 
         // Shell / Android build
-        Def("shell_exec", ToolGroup.SHELL, """{"command":"git status","cwd":"","timeout_sec":120}""", "تنفيذ أمر مسموح داخل مساحة العمل مع مهلة وسقف مخرجات", true),
+        Def("shell_exec", ToolGroup.SHELL, """{"command":"git status","cwd":"","timeout_sec":120}""", "تنفيذ أمر مسموح داخل مساحة العمل مع مهلة وسقف مخرجات (لأوامر pkg/apt وحزم Termux استخدم termux_run)", true),
         Def("execute_command", ToolGroup.SHELL, """{"command":"node --version","cwd":"","timeout_sec":30}""", "تنفيذ أمر داخل Alpine/مساحة العمل بمهلة قصوى 30 ثانية", true),
         Def("code_run", ToolGroup.SHELL, """{"language":"javascript","code":"console.log('ok')","timeout_sec":30}""", "تشغيل JavaScript/TypeScript أو Shell أو SQL وإرجاع stdout/stderr", true),
+        Def("termux_run", ToolGroup.SHELL, """{"command":"pkg install -y python","cwd":"","timeout_sec":300}""", "تشغيل أي أمر داخل بيئة Termux المثبّتة في التطبيق (pkg/apt/dpkg/python/node/git/curl...). أداة مشتركة لكل المزودين؛ إن لم تكن Termux مثبّتة فاستدعِ termux_status لمعرفة السبب", true),
+        Def("termux_status", ToolGroup.SHELL, "{}", "حالة بيئة Termux داخل التطبيق: مثبّتة؟ الإصدار؟ المساحة الحرة؟ مع تشخيص حقيقي سريع"),
         Def("shell_which", ToolGroup.SHELL, """{"name":"git"}""", "التحقق من وجود أداة على الجهاز"),
         Def("toolchain_status", ToolGroup.SHELL, "{}", "حالة الحزم الأساسية (git/java/gradle/node/python/jq...) على الجهاز/الخادم"),
         Def("lion_engine", ToolGroup.SHELL, """{"action":"status|models|install|download|start|stop|test"}""", "محرّك Lion-1 المدمج داخل جهاز المستخدم (llama.cpp + GGUF): الحالة، النماذج، التثبيت، تنزيل النموذج، التشغيل/الإيقاف، واختبار فعلي. يعمل بلا مزوّد خلفي."),
@@ -907,6 +910,37 @@ object AiTools {
         "apt-get" to "مدير الحزم apt"
     )
 
+    /**
+     * خادم MCP يتطلب OAuth: يجدّد التوكن بصمت أو يفتح المتصفح تلقائياً (مرة واحدة ضمن نافذة تبريد)
+     * ثم يعيد المحاولة، فلا يحتاج المزود ولا المستخدم لزر «فحص» يدوي.
+     */
+    private fun <T> withMcpAuth(ctx: ToolContext, serverRef: String, block: () -> T): T =
+        try {
+            block()
+        } catch (e: McpOAuth.McpAuthRequiredException) {
+            val server = McpClient.find(ctx.prefs, serverRef) ?: throw e
+            McpOAuth.ensureAuthorized(ctx.context.applicationContext, ctx.prefs, server, e.wwwAuthenticate)
+            block()
+        }
+
+    /** حالة Termux الفعلية (لا افتراض): جاهزية، إصدار، مساحة، وفحص apt/dpkg عند الجاهزية. */
+    internal fun termuxStatusReport(ctx: ToolContext): String {
+        val c = ctx.context
+        if (!TermuxEnv.ready(c)) {
+            val why = when {
+                !LinuxEnv.runtimeAvailable(c) -> "مكوّنات proot غير متوفرة في هذا الإصدار من التطبيق."
+                TermuxEnv.installing -> "التثبيت جارٍ الآن: ${TermuxEnv.progress}"
+                TermuxEnv.lastError.isNotBlank() -> "آخر محاولة تثبيت فشلت: ${TermuxEnv.lastError.take(300)}"
+                else -> "لم تُثبَّت بعد."
+            }
+            return "❌ Termux غير جاهزة — $why\nيثبّتها المستخدم من «البيئة المحلية ← الأدوات المطلوبة ← Termux» (تنزيل ≈100MB بزر تأكيد)؛ لا تحاول تثبيتها بأمر."
+        }
+        val diag = TermuxEnv.diagnose(c)
+        val freeMb = TermuxEnv.freeBytes(c) / (1024 * 1024)
+        return (if (diag.ok) "✅" else "⚠️") + " Termux ${TermuxEnv.version(c)} — المساحة الحرة ${freeMb}MB\n" +
+            "للتشغيل: termux_run {\"command\":\"pkg install -y python\"}\n" + diag.output.take(600)
+    }
+
     fun toolchainReport(ctx: ToolContext): String = buildString {
         append("حالة الأدوات على الجهاز/الخادم:\n")
         TOOLCHAIN.forEach { (binary, label) ->
@@ -921,6 +955,7 @@ object AiTools {
             append(if (available) "✅ " else "❌ ")
                 .append(label).append(" (").append(binary).append(")\n")
         }
+        append(if (TermuxEnv.ready(ctx.context)) "✅ " else "❌ ").append("بيئة Termux (termux_run)\n")
         append("\nللتحميل: استخدم toolchain_install باسم الحزمة (git/python/node/java/gradle/curl/jq/unzip/ffmpeg...).")
     }
 
@@ -1307,6 +1342,7 @@ object AiTools {
         "media_extract_audio" to listOf("path"),
         "media_do" to listOf("op"),
         "shell_exec" to listOf("command"),
+        "termux_run" to listOf("command"),
         "shell_which" to listOf("name"),
         "android_install_run" to listOf("apk"),
         "mcp_add_server" to listOf("name", "url"),
@@ -1560,7 +1596,7 @@ object AiTools {
                 retryable = false
             )
         }
-        val shellWrite = call.name in setOf("shell_exec", "execute_command", "code_run") &&
+        val shellWrite = call.name in setOf("shell_exec", "execute_command", "code_run", "termux_run") &&
             (call.name == "code_run" || ShellTools.looksLikeWrite(call.args.optString("command")))
         if ((call.name in CODE_WRITE_TOOLS || shellWrite) && ctx.mode == ChatMode.CODE &&
             ctx.chatId.isNotBlank() && !PipelineStore.canWrite(ctx.prefs, ctx.chatId)
@@ -2071,6 +2107,27 @@ object AiTools {
                     append('\n').append(result.output)
                 }
             }
+            "termux_run" -> {
+                val raw = req(args, "command").trim()
+                val heavy = ShellTools.isHeavy(raw)
+                val requested = int(args, "timeout_sec", if (heavy) 600 else 120)
+                val result = ShellTools.exec(
+                    ctx.context,
+                    if (raw.substringBefore(' ') == "termux") raw else "termux $raw",
+                    (if (heavy) maxOf(requested, 300) else requested).coerceAtMost(900),
+                    args.optString("cwd")
+                )
+                buildString {
+                    append(if (result.ok) "✅" else "❌").append(" exit=").append(result.exitCode)
+                    append(" (").append(result.elapsedMs).append("ms)")
+                    if (result.timedOut) {
+                        append(" — انتهت مهلة هذا الاستدعاء قبل اكتمال الأمر (ليس فشلاً منطقياً). ")
+                        append("أعد الأمر نفسه بـ timeout_sec أكبر (حتى 900) أو قسّمه لخطوات أصغر.")
+                    }
+                    append('\n').append(result.output)
+                }
+            }
+            "termux_status" -> termuxStatusReport(ctx)
             "code_run" -> {
                 val path = args.optString("path").trim()
                 val result = if (path.isNotBlank() && args.optString("code").isBlank()) {
@@ -2139,7 +2196,7 @@ object AiTools {
                 }
                 McpClient.addServer(ctx.prefs, server)
                 if (!server.enabled) "✅ أُضيف خادم MCP ${server.id} (معطّل)."
-                else runCatching { McpClient.ping(ctx.prefs, server.id) }.fold(
+                else runCatching { withMcpAuth(ctx, server.id) { McpClient.ping(ctx.prefs, server.id) } }.fold(
                     onSuccess = { "✅ أُضيف خادم MCP ${server.id} وتحقّقتُ منه فعلياً: $it" },
                     onFailure = {
                         "⚠️ أُضيف خادم MCP ${server.id} لكن فحص الاتصال فشل: ${it.message.orEmpty().take(200)}. " +
@@ -2149,7 +2206,8 @@ object AiTools {
             }
             "mcp_remove_server" -> if (McpClient.removeServer(ctx.prefs, req(args, "id"))) "✅ حُذف خادم MCP." else "❌ غير موجود."
             "mcp_list_tools" -> {
-                val tools = McpClient.listTools(ctx.prefs, req(args, "server"))
+                val listRef = req(args, "server")
+                val tools = withMcpAuth(ctx, listRef) { McpClient.listTools(ctx.prefs, listRef) }
                 if (tools.length() == 0) "لا أدوات في هذا الخادم."
                 else buildString {
                     append("🔗 ").append(tools.length()).append(" أداة:\n")
@@ -2193,8 +2251,10 @@ object AiTools {
                 // مهلة التأريض القصيرة (12ث) الافتراضية؛ 60 ثانية سقف عادل يمنع تعليق الخيط.
                 val started = System.currentTimeMillis()
                 runCatching {
-                    McpClient.withCallTimeout(MCP_CALL_TIMEOUT_MS) {
-                        McpClient.callTool(ctx.prefs, serverRef, toolName, toolArgs)
+                    withMcpAuth(ctx, serverRef) {
+                        McpClient.withCallTimeout(MCP_CALL_TIMEOUT_MS) {
+                            McpClient.callTool(ctx.prefs, serverRef, toolName, toolArgs)
+                        }
                     }
                 }.fold(
                     onSuccess = { out ->
@@ -2208,7 +2268,10 @@ object AiTools {
                     }
                 )
             }
-            "mcp_ping" -> McpClient.ping(ctx.prefs, req(args, "server"))
+            "mcp_ping" -> {
+                val pingRef = req(args, "server")
+                withMcpAuth(ctx, pingRef) { McpClient.ping(ctx.prefs, pingRef) }
+            }
             "mcp_catalog" -> McpCatalog.describe()
 
             else -> "❌ أداة غير معروفة: $name"
