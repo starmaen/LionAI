@@ -661,8 +661,11 @@ object ToolAgent {
         private val stats = RoundStats()
         private var syntaxVerified = false
         private var autoVerifyRuns = 0
-                private var planNudges = 0
+        private var planNudges = 0
         private var planGateNudges = 0
+
+        /** حاجز التأليف: قاعدة منع تخمين النتائج تُحقن مرة واحدة بعد أول فشل أداة في المهمة. */
+        private var fabricationNoteShown = false
         private var criteria: List<String> = emptyList()
         private val analysisRequest = AnalysisProtocol.isAnalysis(userRequest, readOnly)
         private var groundingNudges = 0
@@ -1631,9 +1634,12 @@ object ToolAgent {
             session?.markStopped(StopKind.ABORT)
             return Turn.Done(Result(askWithReport(question), used, complete = false, responded = memory.responded, stopKind = StopKind.ABORT))
         }
-        // بوابة الخطة: أول أداة تعديل في المهمة تتطلب خطة مكتوبة بـ todo_write، فلا تنفيذ أعمى.
+        // بوابة الخطة: أول أداة تعديل مشروعي (ملفات/Git) في المهمة تتطلب خطة مكتوبة بـ todo_write، فلا تنفيذ أعمى.
         // لا تُمنع القراءة ولا الأسئلة، ولا تُمنع المهمة إن كانت الخطة محفوظة من خطوة سابقة في المحادثة نفسها.
-        if (planGateNudges < 2 && !readOnly && !WriteIntent.isReadOnlyRequest(userRequest) && calls.any { AiTools.isMutation(it) }) {
+        // أوامر التنفيذ اللحظية (shell_exec/web_api/الوسائط...) معفاة: لا خطة لأمر طرفية بسيط (ExecRouting).
+        if (planGateNudges < 2 && !readOnly && !WriteIntent.isReadOnlyRequest(userRequest) &&
+            calls.any { AiTools.isMutation(it) && it.name !in ExecRouting.PLAN_EXEMPT_TOOLS }
+        ) {
             val block = TodoPlan.gate(
                 prefs, session?.chatId.orEmpty(),
                 mutationRequested = true,
@@ -1707,6 +1713,11 @@ object ToolAgent {
             ))
         }
         if (failHint.isNotBlank()) { extra.append("\n\n").append(failHint); failHint = "" }
+        // منع التأليف: بعد أول فشل أداة تُحقن القاعدة الملزمة مرة واحدة، فلا يؤلف النموذج نتيجة عند فشل shell_exec أو الجسور.
+        if (failCount > 0 && !fabricationNoteShown) {
+            fabricationNoteShown = true
+            extra.append("\n\n").append(ExecRouting.NO_FABRICATION)
+        }
         if ((!WriteIntent.hasMutationIntent(userRequest) || WriteIntent.isReadOnlyRequest(userRequest)) &&
             okCount >= 10 && reportNudges < 2
         ) {
@@ -1822,7 +1833,7 @@ object ToolAgent {
                     ToolResult(call.name, "⛔ الكتابة معطّلة من الإعدادات. فعّل «السماح للذكاء بالكتابة» ثم أعد المحاولة.", false)
                 mutating && !memory.writeGranted ->
                     ToolResult(call.name, "⛔ لم أنفذ التعديل: لا يوجد إذن صريح صالح لهذه المهمة.", false)
-                mutating && planRequired() -> {
+                mutating && call.name !in ExecRouting.PLAN_EXEMPT_TOOLS && planRequired() -> {
                     planRejects++
                     session?.recordNote("رُفض أول تعديل قبل كتابة الخطة ($planRejects/2)")
                     ToolResult(call.name, "⛔ اكتب خطة المهمة أولاً: استدعِ todo_write ببند لكل مطلوب من طلب المستخدم، ثم أعد هذا التعديل نفسه." +
