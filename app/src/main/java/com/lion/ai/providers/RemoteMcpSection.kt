@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import com.lion.ai.data.SecurePrefs
 import com.lion.ai.tools.McpCatalog
 import com.lion.ai.tools.McpClient
+import com.lion.ai.tools.McpOAuth
 import com.lion.ai.tools.McpServer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -61,6 +62,23 @@ fun RemoteMcpSection() {
     var customToken by remember { mutableStateOf("") }
 
     fun reload() { added = McpClient.servers(prefs) }
+
+    /**
+     * فحص يكمل تلقائياً ما يمكن: إن رفض الخادم التوكن بـ401 يتطلّب OAuth، يبدأ الدخول
+     * التلقائي فوراً (اكتشاف الخادم ← تسجيل العميل ← متصفح PKCE) ثم يعيد الفحص.
+     * بذلك يكفي إدخال الرابط وضغط «إضافة/فحص» لتصبح الخوادم التي تطلب OAuth مرتبطة.
+     */
+    fun pingWithAuth(id: String): String {
+        try {
+            return McpClient.ping(prefs, id)
+        } catch (e: McpOAuth.McpAuthRequiredException) {
+            status[id] = "🔐 يتطلب تسجيل دخول OAuth — سيُفتح المتصفح…"
+            val server = McpClient.find(prefs, id) ?: error("خادم غير موجود: $id")
+            val message = McpOAuth.authorizeBlocking(context.applicationContext, prefs, server, e.wwwAuthenticate)
+            status[id] = message
+            return message + "\n" + McpClient.ping(prefs, id)
+        }
+    }
 
     fun run(id: String, work: () -> String) {
         scope.launch {
@@ -121,7 +139,7 @@ fun RemoteMcpSection() {
                                         ?: error("تعذّر تجهيز الخادم")
                                     McpClient.addServer(prefs, resolved)
                                     tokens.remove(entry.id)
-                                    "✅ أُضيف. اضغط «فحص» للتأكد من الاتصال."
+                                    pingWithAuth(entry.id)
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = RG_GOLD)
@@ -129,7 +147,7 @@ fun RemoteMcpSection() {
                     } else {
                         Button(
                             enabled = !busy,
-                            onClick = { run(entry.id) { McpClient.ping(prefs, entry.id) } },
+                            onClick = { run(entry.id) { pingWithAuth(entry.id) } },
                             colors = ButtonDefaults.buttonColors(containerColor = RG_GOLD)
                         ) { Text("فحص", color = Color(0xFF0D0D0D), fontSize = 11.sp) }
                         Spacer(Modifier.width(4.dp))
@@ -168,7 +186,7 @@ fun RemoteMcpSection() {
                     Row {
                         Button(
                             enabled = !busy,
-                            onClick = { run(s.id) { McpClient.ping(prefs, s.id) } },
+                            onClick = { run(s.id) { pingWithAuth(s.id) } },
                             colors = ButtonDefaults.buttonColors(containerColor = RG_GOLD)
                         ) { Text("فحص", color = Color(0xFF0D0D0D), fontSize = 11.sp) }
                         TextButton(
@@ -203,7 +221,12 @@ fun RemoteMcpSection() {
                 val n = customName.trim(); val u = customUrl; val t = customToken
                 val id = n.lowercase().replace(Regex("[^a-z0-9_]+"), "_").trim('_').take(32).ifBlank { "mcp_" + (added.size + 1) }
                 customName = ""; customUrl = ""; customToken = ""
-                run(id) { McpClient.addServer(prefs, McpServer(id = id, name = n, url = u, token = t, enabled = true)); "✅ أُضيف. اضغط «فحص»." }
+                // بعد الإضافة فحص فوري: خادم يتطلب OAuth يفتح المتصفح تلقائياً من هذا الضغط نفسه
+                // (وهو تفاعل مستخدم حاضر، فلا قيود إطلاق نشاط الخلفية).
+                run(id) {
+                    McpClient.addServer(prefs, McpServer(id = id, name = n, url = u, token = t, enabled = true))
+                    pingWithAuth(id)
+                }
             },
             colors = ButtonDefaults.buttonColors(containerColor = RG_GOLD)
         ) { Text("إضافة", color = Color(0xFF0D0D0D)) }

@@ -52,7 +52,11 @@ object McpLink {
             } catch (e: Throwable) {
                 // الفشل يصل المزوّد كحالة لا كاستثناء صامت: يرى «غير متاح» ولا يخمّن.
                 McpToolIndex.fail(server.id, e.message ?: e.javaClass.simpleName)
-                lastLink[server.id] = "❌ لم يُربط: " + (e.message ?: e.javaClass.simpleName)
+                lastLink[server.id] = when (e) {
+                    is McpOAuth.McpAuthRequiredException ->
+                        "🔐 يتطلب تسجيل دخول OAuth — اضغط «فحص» وسيُفتح المتصفح تلقائياً"
+                    else -> "❌ لم يُربط: " + (e.message ?: e.javaClass.simpleName)
+                }
             } finally {
                 inFlight.remove(server.id)
             }

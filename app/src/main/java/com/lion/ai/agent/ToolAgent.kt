@@ -563,19 +563,25 @@ object ToolAgent {
         // تعليمات المهمة تُبنى في كل خطوة من جديد: قائمة الأدوات تُرتَّب حسب مرحلة المهمة الحالية،
         // فترى أدوات وقتها أولاً (استكشاف ← تعديل ← تحقق ← نشر) بدل قائمة جامدة.
         private fun assembleSystem(): String {
+            // هل وصلنا لآخر مستوى انضغاط (META فقط)؟ عندها يفقد النموذج رؤية قائمة الأدوات
+            // ويظن أنها غير موجودة فيدّعي «لا أملك أدوات». نكتشفه لتحصين التعليمات برسالة تصحيحية.
+            var metaOnlyTier = false
             val base = fitSystem(
                 toolBudget,
                 { buildSystem(effectiveGroups) },
                 { buildSystem(core) },
                 { buildSystem(core, AiTools.namesInPhase(currentPhase, core) + PHASE_ESSENTIALS) },
                 { buildSystem(core, LEAN_TOOLS) },
-                { buildSystem(setOf(ToolGroup.META)) }
+                { metaOnlyTier = true; buildSystem(setOf(ToolGroup.META)) }
             )
             var s = base + if (readOnly) "\nوضع جمع الأدلة (قراءة فقط): استخدم أدوات القراءة للتحقق من الوقائع، ولا تكتب ولا تعدّل ولا تنفّذ أي شيء." +
                 " لا تسأل المستخدم. أخرج حقائق موثقة بمصدرها (مسار الملف أو الرابط) وصرّح بما لم تستطع التحقق منه."
             else if (memory.writeGranted) "\n✅ إذن الكتابة ممنوح صراحةً لهذه المهمة. لا تطلب الإذن مجدداً ولا تستخدم [[ASK]] لطلبه؛ " +
                 "نفّذ الأداة المناسبة مباشرة، ولا تنفذ أعمالاً غير مرتبطة بالطلب الحالي."
             else "\nوضع القراءة والفحص فقط: المستخدم لم يأذن بتعديل. لا تكتب ولا ترفع ولا تنفذ أوامر تعديل؛ اسأل قبلها مرة واحدة فقط."
+            if (metaOnlyTier) s += "\nتصحيح مهم: اختُصر عرض الأدوات التفصيلي هنا لتلائم حدود سياق المزود فقط، لكن الأدوات كلها " +
+                "(${ToolGroup.values().size} مجموعات) موجودة ومتاحة لك فعلاً. استدعِ tools_schema لعرض قائمة أي مجموعة " +
+                "أو tools_groups ثم استدعِ الأداة مباشرة بصيغة [[TOOL]]. ممنوع منعاً باتاً أن تقول إنك لا تملك أدوات أو لا تصل إليها."
             if (!readOnly && effectiveGroups.isNotEmpty() && (provider != LionOne.ID || LionOne.remoteFirstActive())) s += WorkMethod.PROMPT
             if (analysisRequest && effectiveGroups.isNotEmpty()) s += AnalysisProtocol.PROMPT
             if (effectiveGroups.isNotEmpty()) s += ScopeGuard.DIRECTIVE
