@@ -162,14 +162,14 @@ internal suspend fun AiTools.aiRunConnectors(
             }
             "web_search" -> {
                 val q = req(args, "query")
-                val results = GlobalSearch.searchEngine(args.optString("engine"), q).ifEmpty { WebGrounding.search(q) }
+                val results = GlobalSearch.search(q).ifEmpty { WebGrounding.search(q) }
                 if (results.isEmpty()) "لا نتائج." else results.joinToString("\n\n") {
                     "• ${it.title}\n${it.url}\n${it.snippet.take(240)}"
                 }
             }
             "news_search" -> {
                 val q = args.optString("query").ifBlank { "أخبار اليوم" }
-                val results = GlobalSearch.searchNews(q, category = args.optString("category"))
+                val results = GlobalSearch.searchNews(q)
                 if (results.isEmpty()) "لا أخبار حالية." else results.joinToString("\n\n") {
                     "• ${it.title}\n${it.url}\n${it.snippet.take(240)}"
                 }

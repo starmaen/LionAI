@@ -219,9 +219,7 @@ fun LocalEnvTab() {
                             Text(status.tool.label, color = Color.White, fontWeight = FontWeight.Bold)
                             Text(status.version, color = ENV_MUTED, fontSize = 11.sp)
                         }
-                        // Termux مستقلة عن بيئة Alpine (bootstrap خاص + proot من APK): زرها يظهر دائماً
-                        // كي لا يظن المستخدم أن التثبيت «يفشل» وهو الزر أصلاً لا يظهر.
-                        if (status.tool.id != "ca" && (status.tool.id == "termux" || envReady)) {
+                        if (status.tool.id != "ca" && envReady) {
                             Button(
                                 enabled = !busy && activeTool == null,
                                 onClick = {

@@ -11,37 +11,17 @@ import kotlinx.coroutines.withTimeoutOrNull
  * تُحقن في تعليمات النموذج ليستند إليها ويشير لرقمها بدل التخمين.
  */
 internal object LionResearch {
-    private const val LIVE_TIMEOUT_MS = 6_000L
+    private const val LIVE_TIMEOUT_MS = 14_000L
     private const val MAX_CHARS = 1_800
     private const val PER_HIT = 480
 
-    @Volatile private var seeded = false
-
-    /** يدرج فهرس محركات البحث ومواقع الأخبار (SourceCatalog) في القاعدة مرة لكل تشغيل؛ الإدراج مكرر-آمن. */
-    internal fun seedReferences(kb: LionKb) {
-        if (seeded) return
-        seeded = true
-        runCatching {
-            com.lion.ai.web.SourceCatalog.knowledgeEntries().forEachIndexed { i, (title, text) ->
-                kb.ingest("https://lion.local/ref/v${com.lion.ai.web.SourceCatalog.VERSION}/$i", title, text, "ref")
-            }
-        }
-    }
-
-    /** لا نحقن مقطعاً ضعيف الصلة: المقطع الهامشي يضلّل النموذج الصغير أكثر من غيابه. */
-    internal fun relevant(h: KbHit): Boolean {
-        val strict = h.row.kind == "exp" || h.row.kind == "lesson" || h.row.kind == "ref"
-        return h.coverage >= (if (strict) 0.6 else 0.5)
-    }
-
     fun block(question: String, allowLive: Boolean): String {
         val kb = LionKb.get() ?: return ""
-        seedReferences(kb)
         if (allowLive) runCatching { packageFacts(question, kb) }
         var hits = runCatching { kb.search(question, 4) }.getOrDefault(emptyList())
         if (allowLive && !KbRank.confident(hits)) {
             val sources = runCatching {
-                runBlocking { withTimeoutOrNull(LIVE_TIMEOUT_MS) { WebGrounding.search(question, deep = false) } }
+                runBlocking { withTimeoutOrNull(LIVE_TIMEOUT_MS) { WebGrounding.search(question, deep = true) } }
             }.getOrNull().orEmpty()
             var added = 0
             for (s in sources.take(6)) {
@@ -51,7 +31,7 @@ internal object LionResearch {
             }
             if (added > 0 || hits.isEmpty()) hits = runCatching { kb.search(question, 4) }.getOrDefault(hits)
         }
-        return render(hits.filter(::relevant))
+        return render(hits)
     }
 
     private val PKG = Regex("(?i)\\b(npm|pip|pypi|maven)\\s+(?:install\\s+|i\\s+|add\\s+)?([@\\w./:-]{2,80})")

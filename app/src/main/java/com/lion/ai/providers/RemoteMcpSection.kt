@@ -37,6 +37,7 @@ import com.lion.ai.tools.McpCatalog
 import com.lion.ai.tools.McpClient
 import com.lion.ai.tools.McpOAuth
 import com.lion.ai.tools.McpServer
+import android.content.Intent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -60,38 +61,8 @@ fun RemoteMcpSection() {
     var customName by remember { mutableStateOf("") }
     var customUrl by remember { mutableStateOf("") }
     var customToken by remember { mutableStateOf("") }
-    var customClientId by remember { mutableStateOf("") }
-    var customClientSecret by remember { mutableStateOf("") }
 
     fun reload() { added = McpClient.servers(prefs) }
-
-    /**
-     * فحص يكمل تلقائياً ما يمكن: إن رفض الخادم التوكن بـ401 يتطلّب OAuth، يبدأ الدخول
-     * التلقائي فوراً (اكتشاف الخادم ← تسجيل العميل ← متصفح PKCE) ثم يعيد الفحص.
-     * بذلك يكفي إدخال الرابط وضغط «إضافة/فحص» لتصبح الخوادم التي تطلب OAuth مرتبطة.
-     *
-     * الفحص بعد المصادقة يستعمل التوكن الجديد فعلاً (tools/list كان يخرج بلا Authorization فيفشل بـ401).
-     * وإن بقي الرفض بعد مصادقة ناجحة نُظهر سببه صراحة بدل أن نبدو كأننا نطلب المصادقة من جديد دون فتح المتصفح.
-     */
-    fun pingWithAuth(id: String): String {
-        try {
-            return McpClient.ping(prefs, id)
-        } catch (e: McpOAuth.McpAuthRequiredException) {
-            status[id] = "🔐 يتطلب تسجيل دخول OAuth — سيُفتح المتصفح…"
-            val server = McpClient.find(prefs, id) ?: error("خادم غير موجود: $id")
-            val message = McpOAuth.ensureAuthorized(context.applicationContext, prefs, server, e.wwwAuthenticate, interactive = true)
-            status[id] = message + "\n⏳ جارٍ التحقق من الأدوات…"
-            return try {
-                message + "\n" + McpClient.ping(prefs, id)
-            } catch (again: McpOAuth.McpAuthRequiredException) {
-                throw IllegalStateException(
-                    "تمت المصادقة لكن الخادم ما زال يرفض التوكن (HTTP 401). " +
-                        "تحقق أن الحساب الذي سجّلت به يملك صلاحية على هذا الخادم، " +
-                        "ثم احذف الخادم وأضفه من جديد إن استمر ذلك."
-                )
-            }
-        }
-    }
 
     fun run(id: String, work: () -> String) {
         scope.launch {
@@ -152,7 +123,7 @@ fun RemoteMcpSection() {
                                         ?: error("تعذّر تجهيز الخادم")
                                     McpClient.addServer(prefs, resolved)
                                     tokens.remove(entry.id)
-                                    pingWithAuth(entry.id)
+                                    "✅ أُضيف. اضغط «فحص» للتأكد من الاتصال."
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = RG_GOLD)
@@ -160,7 +131,7 @@ fun RemoteMcpSection() {
                     } else {
                         Button(
                             enabled = !busy,
-                            onClick = { run(entry.id) { pingWithAuth(entry.id) } },
+                            onClick = { run(entry.id) { McpClient.ping(prefs, entry.id) } },
                             colors = ButtonDefaults.buttonColors(containerColor = RG_GOLD)
                         ) { Text("فحص", color = Color(0xFF0D0D0D), fontSize = 11.sp) }
                         Spacer(Modifier.width(4.dp))
@@ -197,11 +168,26 @@ fun RemoteMcpSection() {
                 Column(Modifier.fillMaxWidth()) {
                     Text("🟢 " + s.name + " · " + s.url, color = Color.White, fontSize = 11.sp, maxLines = 2)
                     Row {
-                        Button(
+                                                Button(
                             enabled = !busy,
-                            onClick = { run(s.id) { pingWithAuth(s.id) } },
+                            onClick = { run(s.id) { McpClient.ping(prefs, s.id) } },
                             colors = ButtonDefaults.buttonColors(containerColor = RG_GOLD)
                         ) { Text("فحص", color = Color(0xFF0D0D0D), fontSize = 11.sp) }
+                        TextButton(
+                            enabled = !busy,
+                            onClick = {
+                                run(s.id) {
+                                    val intent = McpOAuth.begin(context, s.id, s.url)
+                                    if (intent == null) {
+                                        McpOAuth.lastMessage
+                                    } else {
+                                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        withContext(Dispatchers.Main) { runCatching { context.startActivity(intent) } }
+                                        McpOAuth.lastMessage
+                                    }
+                                }
+                            }
+                        ) { Text("🔐 مصادقة", color = RG_GOLD, fontSize = 11.sp) }
                         TextButton(
                             enabled = !busy,
                             onClick = { run(s.id) { if (McpClient.removeServer(prefs, s.id)) "✅ حُذف." else "❌ غير موجود." } }
@@ -228,35 +214,24 @@ fun RemoteMcpSection() {
             label = { Text("التوكن (اختياري)") }, visualTransformation = PasswordVisualTransformation(),
             colors = colors, modifier = Modifier.fillMaxWidth()
         )
-        OutlinedTextField(
-            value = customClientId, onValueChange = { customClientId = it.trim() }, singleLine = true,
-            label = { Text("Client ID (اختياري — فقط إن لم يدعم الخادم التسجيل التلقائي)") },
-            colors = colors, modifier = Modifier.fillMaxWidth()
-        )
-        if (customClientId.isNotBlank()) {
-            OutlinedTextField(
-                value = customClientSecret, onValueChange = { customClientSecret = it.trim() }, singleLine = true,
-                label = { Text("Client Secret (اختياري)") }, visualTransformation = PasswordVisualTransformation(),
-                colors = colors, modifier = Modifier.fillMaxWidth()
-            )
-            Text(
-                "سجّل لدى مزوّد OAuth عنوان إعادة التوجيه: " + McpOAuth.redirectHints(),
-                color = RG_MUTED, fontSize = 10.sp
-            )
-        }
-        Button(
+                                Button(
             enabled = !busy && customName.isNotBlank() && customUrl.startsWith("https://"),
             onClick = {
                 val n = customName.trim(); val u = customUrl; val t = customToken
-                val cid = customClientId; val csec = customClientSecret
                 val id = n.lowercase().replace(Regex("[^a-z0-9_]+"), "_").trim('_').take(32).ifBlank { "mcp_" + (added.size + 1) }
-                customName = ""; customUrl = ""; customToken = ""; customClientId = ""; customClientSecret = ""
-                // بعد الإضافة فحص فوري: خادم يتطلب OAuth يفتح المتصفح تلقائياً من هذا الضغط نفسه
-                // (وهو تفاعل مستخدم حاضر، فلا قيود إطلاق نشاط الخلفية).
+                customName = ""; customUrl = ""; customToken = ""
                 run(id) {
-                    if (cid.isNotBlank()) McpOAuth.saveManualClient(prefs, id, cid, csec)
                     McpClient.addServer(prefs, McpServer(id = id, name = n, url = u, token = t, enabled = true))
-                    pingWithAuth(id)
+                    
+                    // مصادقة تلقائية فور الإضافة
+                    val intent = McpOAuth.begin(context, id, u)
+                    if (intent != null) {
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        withContext(Dispatchers.Main) { runCatching { context.startActivity(intent) } }
+                        "✅ أُضيف وبدأت المصادقة."
+                    } else {
+                        "✅ أُضيف. اضغط «فحص»."
+                    }
                 }
             },
             colors = ButtonDefaults.buttonColors(containerColor = RG_GOLD)

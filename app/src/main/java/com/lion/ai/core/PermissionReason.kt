@@ -20,7 +20,7 @@ internal object PermissionReason {
                     .joinToString(" · ") + s("path").let { if (it.isNotBlank()) " · $it" else "" }
             "file_edit", "file_write", "file_apply_patch", "file_copy", "file_move", "file_delete", "file_mkdir" ->
                 s("path").ifBlank { s("from").ifBlank { "ملف المشروع" } }
-            "shell_exec", "execute_command", "code_run", "termux_run" -> s("command").replace('\n', ' ').take(160)
+            "shell_exec", "execute_command", "code_run" -> s("command").replace('\n', ' ').take(160)
             else -> s("path").ifBlank { s("repo").ifBlank { s("branch").ifBlank { s("url").ifBlank { s("resource") } } } }
         }.ifBlank { "أداة ${call.name}" }
     }
@@ -36,7 +36,7 @@ internal object PermissionReason {
             "الدمج في الفرع الأساسي يدمج الكود فوراً ويؤثر في كل من يستخدم المستودع."
         call.name in setOf("file_delete", "file_move") ->
             "تعديل مدمر للملفات المحلية: قد تحل محل نسخة أحدث أو تحذف عملاً سابقاً."
-        call.name in setOf("shell_exec", "execute_command", "termux_run") ->
+        call.name in setOf("shell_exec", "execute_command") ->
             "أمر تنفيذي على جهازك بصلاحيات التطبيق؛ قد يعدّل ملفات أو يثبّت حزماً أو يحذف بيانات."
         call.name == "code_run" ->
             "تشغيل كود سيكتب ملفات أو ينفذ أوامر على جهازك."
@@ -48,7 +48,7 @@ internal object PermissionReason {
     /** البديل الأقل أثراً إن أراد المستخدم الرفض دون إيقاف المهمة. */
     fun alternative(call: ToolCall): String = when {
         call.name == "github_push_workspace" -> "أو ارفض، وأكتفي بتجهيز الملفات محلياً وإعطائك patch ترفعه بنفسك."
-        call.name in setOf("shell_exec", "execute_command", "code_run", "termux_run") -> "أو ارفض، وأعرض الأمر عليك لتنفذه يدوياً بنفسك."
+        call.name in setOf("shell_exec", "execute_command", "code_run") -> "أو ارفض، وأعرض الأمر عليك لتنفذه يدوياً بنفسك."
         call.name.startsWith("github_delete") || call.name == "github_merge_pr" -> "أو ارفض، وأكمل بقية المهمة دون هذا الإجراء الحسّاس."
         else -> "أو ارفض، وأكتفي بالفحص والقراءة دون أي كتابة."
     }

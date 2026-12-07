@@ -241,7 +241,7 @@ object ToolAgent {
         }
     }
 
-    private val RERUNNABLE_TOOLS = setOf("code_run", "shell_exec", "execute_command", "termux_run")
+    private val RERUNNABLE_TOOLS = setOf("code_run", "shell_exec", "execute_command")
     private val LOCAL_FILE_MUTATIONS = setOf("file_apply_patch", "file_edit", "file_write", "file_move", "file_copy", "file_delete", "file_mkdir")
     private val DELETE_BRANCH_REQUEST = Regex("(احذف|حذف|delete)\\s+(ال)?(فرع|branch)", RegexOption.IGNORE_CASE)
     private val DESTRUCTIVE_ASK = Regex(
@@ -268,7 +268,7 @@ object ToolAgent {
     internal val LEAN_TOOLS = setOf(
         "tools_schema", "tools_groups", "file_list", "file_search", "file_read", "file_read_many",
         "file_write", "file_edit", "file_apply_patch", "file_diff", "repo_map", "code_analyze_file",
-        "build_diagnose", "shell_exec", "termux_run", "termux_status", "code_run", "android_build", "gate_run",
+        "build_diagnose", "shell_exec", "code_run", "android_build", "gate_run",
         "github_repo_overview", "github_list_tree", "github_read_file", "github_clone",
         "github_push_workspace", "github_wait_run", "github_run_logs", "github_create_branch",
         // github_commit_files ضمن الحزمة المختصرة كي لا يُضطر المزود لنداء tools_schema وسط المهمة لمعرفة معاملاته.
@@ -276,7 +276,7 @@ object ToolAgent {
         // أدوات تطلبها تعليمات الحلقة نفسها (دمج/تشغيل/تشخيص/حذف): يجب أن يرى المزود مخططها.
         "github_merge_pr", "github_dispatch", "github_get_run", "github_delete_branch",
         "code_doctor", "file_delete", "file_tree", "todo_write", "task_complete",
-        "mcp_call", "mcp_list_tools", "mcp_servers",
+        "mcp_call", "mcp_list_tools",
         "web_search", "news_search", "web_fetch", "web_images", "image_generate", "image_read",
         "media_present", "media_search", "media_fetch", "media_download", "media_library", "media_do"
     )
@@ -372,7 +372,6 @@ object ToolAgent {
         - لا تدفع إلى main ولا تحذف فرعاً إلا بطلب المستخدم الصريح؛ الدمج يمر دائماً ببطاقة الموافقة أو بإجازة المستخدم له.
         - أي مهمة تنفيذية: أول خطوة todo_write بالخطة أعلاه (بند لكل مطلوب)، وحدّث حالاتها (pending/in_progress/done) كلما أنجزت خطوة؛ يرفض التطبيق أول تعديل قبل الخطة. نفّذ الخطة بترتيبها دون العودة إلى بند مُنجز.
         - الإنهاء: في ختام أي مهمة تنفيذية استدعِ task_complete مرة واحدة ببنود الطلب وحالة كل بند (done/skipped/failed) ودليله؛ لا تُعتبر المهمة منتهية قبلها، وبند منجز بلا دليل مرفوض.
-        - الصندوق: كل الأدوات وخوادم MCP وTermux (termux_run) عدّتك أنت؛ اختر منها بنفسك ما يناسب كل خطوة واستدعِه مباشرة. لا تطلب من المستخدم تسمية أداة ولا إذناً باستخدامها؛ البطاقة للعمليات المدمّرة أو ما يحتاج ربط حساب/صلاحية نظام لا تملكها فقط.
         - الإذن: أمر المستخدم الواضح (أصلح/عدّل/أنشئ/نفّذ، أو وصف عطل ثم طلب إصلاحه) إذن كافٍ؛ نفّذ مباشرة ولا تكتب «هل تسمح؟». السؤال المعرفي أو الاستفهامي يُجاب ولا يُنفَّذ، وإن التبس فاقرأ وأجب ثم اسأل سطراً واحداً: «تريدني أن أنفّذ؟».
 
         الصدق:
@@ -390,12 +389,6 @@ object ToolAgent {
         - افحص قبل الإنشاء (مجلد/فرع/ملف موجود؟) واقرأ الملف قبل تعديله، ولا تعد خطوة نجحت.
         - ملف أو مجلد أو ZIP مطلوب: file_write ثم file_zip_create عند الحاجة ثم file_present؛ لا تلصق محتوى كبيراً في الرد، والمقاطع القصيرة في كتلة كود.
         - بيئة OpenCode/Alpine جزء من هذه الحلقة: execute_command/shell_exec للأوامر، read_file/write_file/list_dir أو file_read/file_write/file_list للملفات، code_run لـ JavaScript/TypeScript/Shell/SQL (30 ثانية) ثم اقرأ stdout/stderr وصحّح.
-        - توجيه الأدوات (قاعدة صارمة، لا تخلط المسارات):
-          أمر تنفيذي أو فحص نظام أو ملفات محلية عن طريق الأمر = execute_command/shell_exec فقط؛ لا file_read ولا file_write ولا أدوات Git/GitHub لأجل أمر صدفة.
-          تعديل نص ملف معروف المسار = file_read ثم file_edit/file_write مباشرة؛ لا تنشئ سكربتاً ثم تنفّذه لمهمة يكفيها تعديل ملف واحد.
-          عملية Git/GitHub عن بُعد (استنساخ/فرع/دفع/PR/Issue) = أدوات github_* فقط، ولا تفتح دورة تطوير كاملة (استنساخ ← فرع ← PR) لمهمة ليست تطويراً صريحاً؛ سؤال أو أمر تشغيل بسيط لا يحتاج أيها.
-          استدعاء HTTP/API بجسم JSON = web_api مباشرة (تتكفل بالترميز)، ولا تبني الأمر بـ curl داخل shell فالاقتباسات المتداخلة تفسد الجسم وتعيد 400.
-        - النتيجة الحقيقة: مخرجات الأداة هي الواقع الوحيد. إن فشل الأمر أو انتهت مهلته أو عاد بلا النتيجة المطلوبة فأبلغ المستخدم بالفشل فعلاً برمز الخطأ والسبب، ويُمنع منعاً باتاً اختلاق مخرجات أو نتائج أو أرقام لم يُعدها الأمر. لا تنتقل للخطوة التالية بناءً على نتيجة تتوقعها؛ انتقل بناءً على نتيجة رأيتها.
         - في جلسة مستمرة أو عند الانتقال من مزود آخر: نتائج الأدوات والجلسة هي مصدر الحقيقة؛ افحص الحالة أولاً ولا تكرر خطوة ناجحة.
 
         الفشل (قاعدة واحدة):
@@ -570,25 +563,19 @@ object ToolAgent {
         // تعليمات المهمة تُبنى في كل خطوة من جديد: قائمة الأدوات تُرتَّب حسب مرحلة المهمة الحالية،
         // فترى أدوات وقتها أولاً (استكشاف ← تعديل ← تحقق ← نشر) بدل قائمة جامدة.
         private fun assembleSystem(): String {
-            // هل وصلنا لآخر مستوى انضغاط (META فقط)؟ عندها يفقد النموذج رؤية قائمة الأدوات
-            // ويظن أنها غير موجودة فيدّعي «لا أملك أدوات». نكتشفه لتحصين التعليمات برسالة تصحيحية.
-            var metaOnlyTier = false
             val base = fitSystem(
                 toolBudget,
                 { buildSystem(effectiveGroups) },
                 { buildSystem(core) },
                 { buildSystem(core, AiTools.namesInPhase(currentPhase, core) + PHASE_ESSENTIALS) },
                 { buildSystem(core, LEAN_TOOLS) },
-                { metaOnlyTier = true; buildSystem(setOf(ToolGroup.META)) }
+                { buildSystem(setOf(ToolGroup.META)) }
             )
             var s = base + if (readOnly) "\nوضع جمع الأدلة (قراءة فقط): استخدم أدوات القراءة للتحقق من الوقائع، ولا تكتب ولا تعدّل ولا تنفّذ أي شيء." +
                 " لا تسأل المستخدم. أخرج حقائق موثقة بمصدرها (مسار الملف أو الرابط) وصرّح بما لم تستطع التحقق منه."
             else if (memory.writeGranted) "\n✅ إذن الكتابة ممنوح صراحةً لهذه المهمة. لا تطلب الإذن مجدداً ولا تستخدم [[ASK]] لطلبه؛ " +
                 "نفّذ الأداة المناسبة مباشرة، ولا تنفذ أعمالاً غير مرتبطة بالطلب الحالي."
             else "\nوضع القراءة والفحص فقط: المستخدم لم يأذن بتعديل. لا تكتب ولا ترفع ولا تنفذ أوامر تعديل؛ اسأل قبلها مرة واحدة فقط."
-            if (metaOnlyTier) s += "\nتصحيح مهم: اختُصر عرض الأدوات التفصيلي هنا لتلائم حدود سياق المزود فقط، لكن الأدوات كلها " +
-                "(${ToolGroup.values().size} مجموعات) موجودة ومتاحة لك فعلاً. استدعِ tools_schema لعرض قائمة أي مجموعة " +
-                "أو tools_groups ثم استدعِ الأداة مباشرة بصيغة [[TOOL]]. ممنوع منعاً باتاً أن تقول إنك لا تملك أدوات أو لا تصل إليها."
             if (!readOnly && effectiveGroups.isNotEmpty() && (provider != LionOne.ID || LionOne.remoteFirstActive())) s += WorkMethod.PROMPT
             if (analysisRequest && effectiveGroups.isNotEmpty()) s += AnalysisProtocol.PROMPT
             if (effectiveGroups.isNotEmpty()) s += ScopeGuard.DIRECTIVE
@@ -606,11 +593,6 @@ object ToolAgent {
                 "\nوضع القراءة فقط: $readOnly؛ الكتابة في الإعدادات: ${profile.allowWrite && !readOnly}؛ إذن المهمة: ${memory.writeGranted && !readOnly}" +
                 "\n" + modeBlock.take(1_000) + AiTools.contextHint(contextText, prefs).take(2_000) +
                 "\n" + resumeRaw.takeLast(2_000) + "\n" + WebToolBridge.CONTEXT_END
-            // مزودات الويب لا ترى قائمة أدوات الخوادم إلا من هنا: نمرّر فهرس MCP الحقيقي (مرة في أول رسالة فقط).
-            if (!readOnly && WebChatRuntime.handles(provider)) {
-                val mcp = runCatching { com.lion.ai.tools.McpToolIndex.promptBlock(prefs) }.getOrDefault("")
-                if (mcp.isNotBlank()) s += "\n" + WebToolBridge.MCP_START + "\n" + mcp.take(3_500) + "\n" + WebToolBridge.MCP_END
-            }
             return s
         }
         private val toolContext = ToolContext(

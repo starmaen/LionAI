@@ -800,7 +800,7 @@
    "what": "info|audio|video",
    "format": "mp3"
   },
-  "description": "يوتيوب: معلومات بلا تنزيل (what=info)، أو تنزيل الأغنية mp3 (what=audio) أو الفيديو mp4 (what=video) إلى media/ مع حفظ المصدر في المكتبة، ثم ينسخه تلقائياً إلى ذاكرة الهاتف Download/LionAI (save_to_device=false لتعطيله)؛ يقبل اسم الأغنية بدل الرابط",
+  "description": "يوتيوب: معلومات بلا تنزيل (what=info)، أو تنزيل الأغنية mp3 (what=audio) أو الفيديو mp4 (what=video) إلى media/ مع حفظ المصدر في المكتبة؛ يقبل اسم الأغنية بدل الرابط",
   "write": true,
   "connector": null
  },
@@ -811,7 +811,7 @@
    "url": "https://example.com/clip.mp4",
    "name": "clip.mp4"
   },
-  "description": "تنزيل صوت/فيديو/صورة من رابط مباشر إلى media/ وتسجيله في المكتبة ونسخه تلقائياً إلى ذاكرة الهاتف Download/LionAI (save_to_device=false لتعطيله)؛ روابط يوتيوب تُحوَّل تلقائياً إلى media_fetch",
+  "description": "تنزيل صوت/فيديو/صورة من رابط مباشر إلى media/ وتسجيله في المكتبة؛ روابط يوتيوب تُحوَّل تلقائياً إلى media_fetch",
   "write": true,
   "connector": null
  },
@@ -850,7 +850,7 @@
    "op": "extract_audio",
    "path": "media/clip.mp4"
   },
-  "description": "الموجّه الموحّد للمزودات الضعيفة (ومنه op=save_to_device مع path لنقل ملف من المكتبة إلى ذاكرة الهاتف): op من media_capabilities (present/search_youtube/fetch_youtube/download_video/download_audio/convert_video/extract_audio/trim/info/library) مع بقية الوسائط، ويوزّعه على الأداة نفسها بلا نقص قدرات",
+  "description": "الموجّه الموحّد للمزودات الضعيفة: op من media_capabilities (present/search_youtube/fetch_youtube/download_video/download_audio/convert_video/extract_audio/trim/info/library) مع بقية الوسائط، ويوزّعه على الأداة نفسها بلا نقص قدرات",
   "write": true,
   "connector": null
  },
@@ -3066,7 +3066,7 @@
    "cwd": "",
    "timeout_sec": 120
   },
-  "description": "تنفيذ أمر مسموح داخل مساحة العمل مع مهلة وسقف مخرجات (لأوامر pkg/apt وحزم Termux استخدم termux_run)",
+  "description": "تنفيذ أمر مسموح داخل مساحة العمل مع مهلة وسقف مخرجات",
   "write": true,
   "connector": null
  },
@@ -3092,26 +3092,6 @@
   },
   "description": "تشغيل JavaScript/TypeScript أو Shell أو SQL وإرجاع stdout/stderr",
   "write": true,
-  "connector": null
- },
- {
-  "name": "termux_run",
-  "group": "shell",
-  "args": {
-   "command": "pkg install -y python",
-   "cwd": "",
-   "timeout_sec": 300
-  },
-  "description": "تشغيل أي أمر داخل بيئة Termux المثبّتة في التطبيق (pkg/apt/dpkg/python/node/git/curl...). أداة مشتركة لكل المزودين؛ إن لم تكن Termux مثبّتة فاستدعِ termux_status لمعرفة السبب",
-  "write": true,
-  "connector": null
- },
- {
-  "name": "termux_status",
-  "group": "shell",
-  "args": {},
-  "description": "حالة بيئة Termux داخل التطبيق: مثبّتة؟ الإصدار؟ المساحة الحرة؟ مع تشخيص حقيقي سريع",
-  "write": false,
   "connector": null
  },
  {
