@@ -60,6 +60,24 @@ object WebImages {
         }
     }
 
+    /** (عنوان، رابط صورة) من صفحات أفضل نتائج البحث الموحّد (أخبار + محركات)؛ بلا اختراع روابط. */
+    internal fun imagesFromSearchPages(query: String, maxPages: Int = 4): List<Pair<String, String>> {
+        val results = kotlinx.coroutines.runBlocking {
+            runCatching { com.lion.ai.web.GlobalSearch.search(query, 8, includeNews = true) }.getOrDefault(emptyList())
+        }
+        val out = ArrayList<Pair<String, String>>()
+        for (r in results.filter { it.url.startsWith("http") }.take(maxPages)) {
+            val page = runCatching { WebTools.fetch(r.url, withLinks = true) }.getOrNull() ?: continue
+            val img = pick(page.metadata, page.images, limit = 1).firstOrNull() ?: continue
+            out += (page.title.ifBlank { r.title }.take(80)) to img
+        }
+        return out
+    }
+
+    private fun fromPagesText(query: String, found: List<Pair<String, String>>): String =
+        "صور من صفحات نتائج البحث لـ «$query» (اذكر المصدر عند العرض):\n" +
+            found.joinToString("\n") { (t, u) -> "![${t.ifBlank { "صورة" }}]($u)" } + "\n\n" + HOW
+
     private const val HOW = "انسخ سطر ![..](..) كما هو في ردّك لتظهر الصورة للمستخدم."
 
     /** حاجب: يُستدعى من خيط الأدوات لا الرئيسي. */
@@ -73,9 +91,17 @@ object WebImages {
             if (images.isEmpty()) return "لم أجد صورة صالحة في الصفحة: $url — لا تخترع صورة؛ أخبر المستخدم أن الخبر بلا صورة متاحة."
             return "صور من ${page.finalUrl}:\n" + images.joinToString("\n") { "![${page.title.take(60).ifBlank { "صورة" }}]($it)" } + "\n\n" + HOW
         }
-        val found = parseCommons(httpGet(commonsUrl(query)))
-        if (found.isEmpty()) return "لا توجد صور حرة لـ «$query». جرّب كلمات أخرى أو بالإنجليزية، ولا تخترع رابطاً."
-        return "صور حرة (ويكيميديا كومنز) لـ «$query»:\n" +
-            found.take(4).joinToString("\n") { (t, u) -> "![${t.ifBlank { "صورة" }}]($u)" } + "\n\n" + HOW
+        val newsLike = com.lion.ai.web.WebNews.isNewsQuery(query)
+        val fromPages = if (newsLike) imagesFromSearchPages(query) else emptyList()
+        if (fromPages.isNotEmpty()) return fromPagesText(query, fromPages)
+        val found = runCatching { parseCommons(httpGet(commonsUrl(query))) }.getOrDefault(emptyList())
+        if (found.isNotEmpty()) {
+            return "صور حرة (ويكيميديا كومنز) لـ «$query»:\n" +
+                found.take(4).joinToString("\n") { (t, u) -> "![${t.ifBlank { "صورة" }}]($u)" } + "\n\n" + HOW
+        }
+        // لا صور حرة: نبحث بمحركات البحث (Google/Bing/Yandex/…) ونأخذ صورة صفحات أفضل النتائج.
+        val viaEngines = if (newsLike) emptyList() else imagesFromSearchPages(query)
+        if (viaEngines.isNotEmpty()) return fromPagesText(query, viaEngines)
+        return "لا توجد صور لـ «$query». جرّب كلمات أخرى أو بالإنجليزية، ولا تخترع رابطاً."
     }
 }

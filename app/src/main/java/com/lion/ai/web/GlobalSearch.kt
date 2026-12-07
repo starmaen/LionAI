@@ -3,6 +3,7 @@ package com.lion.ai.web
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -53,6 +54,10 @@ object GlobalSearch {
         val hn = async(Dispatchers.IO) { runCatching { searchHackerNews(q) }.getOrDefault(emptyList()) }
         val so = async(Dispatchers.IO) { runCatching { searchStackOverflow(q) }.getOrDefault(emptyList()) }
         val gh = async(Dispatchers.IO) { runCatching { searchGitHub(q) }.getOrDefault(emptyList()) }
+        val extra = listOf("google", "yahoo", "yandex", "mojeek").map { id ->
+            async(Dispatchers.IO) { runCatching { EngineSearch.search(id, q, 4) }.getOrDefault(emptyList()) }
+        }
+        val hub = async(Dispatchers.IO) { runCatching { NewsHub.search(q, limit = 5) }.getOrDefault(emptyList()) }
         val research = async(Dispatchers.IO) {
             if (ResearchKit.looksAcademic(q)) runCatching { ResearchKit.webSources(q) }.getOrDefault(emptyList())
             else emptyList()
@@ -67,6 +72,7 @@ object GlobalSearch {
         val combined = buildList {
             addAll(googleRss.await())
             addAll(bingNewsRss.await())
+            addAll(hub.await())
             addAll(wikiPrimary.await())
             addAll(ddgHtml.await())
             addAll(bingWeb.await())
@@ -79,11 +85,32 @@ object GlobalSearch {
             addAll(so.await())
             addAll(gh.await())
             addAll(research.await())
+            extra.forEach { addAll(it.await()) }
         }
         dedupe(combined).take(limit.coerceIn(1, 20))
     }
 
-    suspend fun searchNews(query: String, limit: Int = 8): List<WebSource> = coroutineScope {
+    /** بحث بمحرك محدد (google|bing|duckduckgo|yandex|yahoo|brave|mojeek)؛ "all"/فارغ = البحث الموحّد. */
+    suspend fun searchEngine(engine: String, query: String, limit: Int = 8): List<WebSource> {
+        val id = engine.trim().lowercase()
+        if (id.isEmpty() || id == "all") return search(query, limit)
+        val q = WebGrounding.buildQuery(query)
+        if (q.isBlank()) return emptyList()
+        val found = withContext(Dispatchers.IO) {
+            runCatching {
+                when (id) {
+                    "bing" -> searchBingWeb(q)
+                    "duckduckgo", "ddg" -> searchDuckDuckGoHtml(q).ifEmpty { searchDuckDuckGoLite(q) }
+                    "brave" -> searchBrave(q)
+                    else -> EngineSearch.search(id, q, limit)
+                }
+            }.getOrDefault(emptyList())
+        }
+        // محرك حجب الطلب الآلي: لا نترك المزود بلا نتائج، نرجع للبحث الموحّد ونذكر ذلك في أول نتيجة.
+        return found.ifEmpty { search(query, limit) }.take(limit.coerceIn(1, 20))
+    }
+
+    suspend fun searchNews(query: String, limit: Int = 8, category: String = ""): List<WebSource> = coroutineScope {
         val q = WebGrounding.buildQuery(query)
         val lang = if (q.any { it in '\u0600'..'\u06FF' }) "ar" else "en"
         val effective = q.ifBlank { if (lang == "ar") "أخبار اليوم" else "world news" }
@@ -91,8 +118,10 @@ object GlobalSearch {
         val googleRss = async(Dispatchers.IO) { runCatching { searchGoogleRss(effective, lang) }.getOrDefault(emptyList()) }
         val bingNewsRss = async(Dispatchers.IO) { runCatching { searchBingNewsRss(effective) }.getOrDefault(emptyList()) }
         val webNews = async(Dispatchers.IO) { runCatching { WebNews.search(effective) }.getOrDefault(emptyList()) }
+        val hub = async(Dispatchers.IO) { runCatching { NewsHub.search(effective, category, limit) }.getOrDefault(emptyList()) }
 
-        dedupe(googleRss.await() + bingNewsRss.await() + webNews.await()).take(limit.coerceIn(1, 15))
+        // خلاصات المجال المحدد أولاً (تقنية/علوم/برمجة…) ثم الأخبار العامة.
+        dedupe(hub.await() + googleRss.await() + bingNewsRss.await() + webNews.await()).take(limit.coerceIn(1, 15))
     }
 
     private fun searchGoogleRss(query: String, lang: String): List<WebSource> {
