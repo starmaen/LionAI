@@ -166,7 +166,18 @@ object WebNews {
 
     suspend fun search(query: String): List<WebSource> = coroutineScope {
         val topic = topicOf(query)
-        val feeds = feedsFor(query, topic)
+        val arabicQuery = query.any { it in '\u0600'..'\u06FF' }
+        val hubCategory = SourceCatalog.categoryOf(query) ?: when (topic) {
+            Topic.TECH -> SourceCatalog.Category.TECH
+            Topic.POLITICS -> SourceCatalog.Category.POLITICS
+            Topic.ARTS -> SourceCatalog.Category.CULTURE
+            Topic.BUSINESS -> SourceCatalog.Category.BUSINESS
+            Topic.SPORTS -> SourceCatalog.Category.SPORTS
+            Topic.WORLD -> SourceCatalog.Category.WORLD
+            Topic.GENERAL -> null
+        }
+        val extra = hubCategory?.let { SourceCatalog.feeds(it, arabicQuery, 3) }.orEmpty()
+        val feeds = (feedsFor(query, topic) + extra).distinctBy { it.second }
         val items = feeds.map { (name, url) ->
             async(Dispatchers.IO) { runCatching { parseRss(httpGet(url), name) }.getOrDefault(emptyList()) }
         }.awaitAll().flatten()
@@ -239,7 +250,7 @@ object WebNews {
             .replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
             .replace(Regex("\\s+"), " ").trim()
 
-    private fun httpGet(url: String): String {
+    internal fun httpGet(url: String): String {
         val c = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 6_000
             readTimeout = 8_000

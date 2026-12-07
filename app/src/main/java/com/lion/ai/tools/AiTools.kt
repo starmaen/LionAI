@@ -175,8 +175,8 @@ object AiTools {
 
         // Web
         Def("web_fetch", ToolGroup.WEB, """{"url":"https://...","links":true,"max_chars":12000}""", "جلب صفحة واستخراج النص والروابط والصور"),
-        Def("web_search", ToolGroup.WEB, """{"query":"..."}""", "بحث ويب سريع بمصادر"),
-        Def("news_search", ToolGroup.WEB, """{"query":"..."}""", "بحث أخبار حية عبر خلاصات RSS العالمية"),
+        Def("web_search", ToolGroup.WEB, """{"query":"...","engine":"all"}""", "بحث ويب سريع بمصادر؛ engine اختياري: all|google|bing|yandex|duckduckgo|yahoo|brave|mojeek (الافتراضي كلها معاً)"),
+        Def("news_search", ToolGroup.WEB, """{"query":"...","category":""}""", "بحث أخبار حية عبر خلاصات RSS العالمية؛ category اختياري: tech|politics|world|science|culture|programming|history|business|sports لمصادر ذلك المجال"),
         Def("image_generate", ToolGroup.WEB, """{"prompt":"a red lion at sunset, digital art","width":1024,"height":1024}""", "توليد صورة من وصف نصي (الوصف بالإنجليزية يعطي نتيجة أفضل) وحفظها في media/ وعرضها في الدردشة بطاقة قابلة للتنزيل والمشاركة"),
         Def("web_images", ToolGroup.WEB, """{"url":"https://site.com/news-article","query":""}""", "روابط صور حقيقية لعرضها في الرد: url لصفحة خبر (صورة الخبر الرئيسية) أو query لبحث صور حرة؛ تعيد أسطر ![..](..) جاهزة للصق فتظهر للمستخدم"),
         Def("web_api", ToolGroup.WEB, """{"url":"https://...","method":"GET","body":"","content_type":"application/json"}""", "استدعاء API وإرجاع JSON/نص"),
