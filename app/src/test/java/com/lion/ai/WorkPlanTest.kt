@@ -48,6 +48,7 @@ class WorkPlanTest {
         assertEquals("in_progress", status(plan, "قراءة"))
 
         t.onTool("github_create_branch", true)
+        t.onTool("file_read", true)   // قراءة فعلية: بند «قراءة» لا يُعلّم إلا بقراءة حقيقية
         plan = WorkPlan.tick(plan, t)!!
         assertEquals("done", status(plan, "فرع"))
 
@@ -76,6 +77,20 @@ class WorkPlanTest {
         t.onTool("github_merge_pr", true)
         plan = WorkPlan.tick(plan, t)!!
         assertTrue(plan.all { it.status == "done" })
+    }
+
+    @Test fun readItemIsOnlyDoneByActualReads() {
+        // بند «قراءة» في الخطة لا يُعلَّم منجزاً بمجرد بدء التعديل — بل بعد أداة قراءة ناجحة فعلية.
+        val t = PhaseTracker()
+        t.onTool("github_clone", true)
+        t.onTool("github_create_branch", true)
+        t.onTool("file_edit", true, localMutation = true)   // تعديل بلا قراءة واحدة
+        var plan = WorkPlan.template("أضف ميزة في مستودع github")
+        plan = WorkPlan.tick(plan, t)!!
+        assertEquals("in_progress", status(plan, "قراءة"))   // أول بند مفتوح، لكن ليس منجزاً بلا قراءة فعلية
+        t.onTool("file_search", true)
+        plan = WorkPlan.tick(plan, t)!!
+        assertEquals("done", status(plan, "قراءة"))
     }
 
     @Test fun freeformPlanIsLeftToTheProvider() {

@@ -204,6 +204,36 @@ class PhaseTrackerTest {
         assertNotNull(t.blockReason("github_push_workspace"))
     }
 
+    @Test fun onlyRealReadToolsCountAsReads() {
+        val t = PhaseTracker()
+        assertTrue(!t.hasReads)
+        t.onTool("file_read", true)
+        t.onTool("github_read_file", true)
+        t.onTool("file_search", true)
+        assertTrue(t.hasReads)
+        // التعديل والفحص والدفع ليست قراءات
+        val u = PhaseTracker()
+        u.onTool("file_edit", true, localMutation = true)
+        u.onTool("code_doctor", true, verifyTool = true)
+        u.onTool("github_push_workspace", true)
+        assertTrue(!u.hasReads)
+    }
+
+    @Test fun requiredStepEscalatesWithFinalWarningThenFallsSilent() {
+        val t = PhaseTracker()
+        t.onTool("github_push_workspace", true)
+        val used = listOf("github_push_workspace")
+        val req = "ادفع وافتح PR نحو main"
+        assertNotNull(t.requiredStep(req, used))
+        assertNotNull(t.requiredStep(req, used))
+        assertNotNull(t.requiredStep(req, used))
+        val last = t.requiredStep(req, used)!!
+        assertTrue(last.contains("إنذار أخير"))
+        // بعد الإنذار الأخير يسكت الموجّه (لا حلقة دوران لا نهاية)
+        assertNull(t.requiredStep(req, used))
+        assertNull(t.requiredStep(req, used))
+    }
+
     @Test fun selectsBuildWorkflowInsteadOfCodeql() {
         val workflows = listOf(1L to "CodeQL Security Analysis", 2L to "Build Lion AI APK")
         assertEquals(listOf(2L to "Build Lion AI APK"), buildWorkflows(workflows))

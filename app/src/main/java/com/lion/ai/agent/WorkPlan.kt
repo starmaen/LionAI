@@ -77,7 +77,7 @@ internal object WorkPlan {
         return when (k) {
             CLONE -> t.cloned
             BRANCH -> t.branched || p >= PhaseTracker.Phase.PUSHED.ordinal
-            READ -> p >= PhaseTracker.Phase.EDITING.ordinal
+            READ -> t.hasReads && p >= PhaseTracker.Phase.EDITING.ordinal
             EDIT, VERIFY -> p >= PhaseTracker.Phase.VERIFIED.ordinal
             PUSH -> p >= PhaseTracker.Phase.PUSHED.ordinal
             PR -> t.prOpened

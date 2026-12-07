@@ -57,6 +57,11 @@ internal class PhaseTracker {
     /** المرحلة التي تغيّرت منذ آخر استدعاء (للسجل الحي)، أو null. */
     fun takeChange(): Phase? = if (changed) { changed = false; phase } else null
 
+    /** عدد القراءات الناجحة الفعلية (ملف/بحث/شجرة/ويب): يمنع تعليم بند «قراءة» منجزاً بلا قراءة واحدة. */
+    var readCalls = 0
+        private set
+    val hasReads: Boolean get() = readCalls > 0
+
     private fun go(p: Phase) { if (p != phase) { phase = p; changed = true } }
 
     fun onTool(name: String, ok: Boolean, dryRun: Boolean = false, localMutation: Boolean = false, verifyTool: Boolean = false) {
@@ -68,6 +73,7 @@ internal class PhaseTracker {
             tool == "create_pr" -> prOpened = true
             tool == "merge_pr" -> { unverifiedPush = false; go(Phase.MERGED) }
             tool in PUSH && !dryRun -> { localDirty = false; buildBroken = false; unverifiedPush = true; unverifiedEdit = false; ciMissing = false; go(Phase.PUSHED) }
+            tool in READS -> readCalls++
             localMutation -> { localDirty = true; unverifiedEdit = true; go(Phase.EDITING) }
             verifyTool -> { unverifiedEdit = false; if (phase == Phase.EDITING) go(Phase.VERIFIED) }
         }
@@ -132,14 +138,15 @@ internal class PhaseTracker {
 
     /**
      * خطوة طلبها المستخدم صراحةً ولم تُنفَّذ بعد، أو null. هذه الحلقة المفقودة: بعد دفع أو نجاح بناء كان المزود
-     * يكتب ملخصاً ويتوقف دون فتح PR أو دمجه مع أن المستخدم طلبهما. تنبيه حتى 3 مرات ثم يُترك الختام.
+     * يكتب ملخصاً ويتوقف دون فتح PR أو دمجه مع أن المستخدم طلبهما. تنبيه حتى 3 مرات، ثم إنذار أخير صريح
+     * مرة واحدة، بعدها يُترك الختام (لا حلقة دوران لا نهاية).
      * [used] أسماء الأدوات التي استُدعيت في هذه المهمة.
      */
     fun requiredStep(request: String, used: Collection<String>): String? {
-        if (stepNudges >= 3) return null
+        if (stepNudges >= 4) return null
         val pushed = used.any { it.removePrefix("github_") in PUSH }
         val prDone = prOpened || "github_create_pr" in used
-        val step = when {
+        var step = when {
             pushed && !prDone && (PR_REQUEST.containsMatchIn(request) || ciMissing) ->
                 "لم تكتمل المهمة: لا يوجد PR للفرع، والبناء لا يعمل على الفرع بدونه. استدعِ github_create_pr الآن من فرع العمل إلى الفرع الافتراضي، ثم تابع البناء بـ github_wait_run."
             phase == Phase.BUILD_OK && prDone && "github_merge_pr" !in used && MergeIntent.requested(request) ->
@@ -150,7 +157,11 @@ internal class PhaseTracker {
                     "(لا يُدمج شيء دون موافقته)، بدل الاكتفاء بسؤاله نصاً، ثم أعطِ الملخص مع رابط PR."
             else -> null
         }
-        if (step != null) stepNudges++
+        if (step != null) {
+            stepNudges++
+            if (stepNudges >= 4) step += "\n⛔ إنذار أخير: هذه الخطوة طلِبت صراحةً ولم تُنفَّذ رغم ثلاث توجيهات، ولن تُذكَّر بعدها. " +
+                "نفّذها الآن، أو أعلن صراحةً في ملخصك النهائي أنك تركتها وسبب تركها."
+        }
         return step
     }
 
@@ -165,6 +176,11 @@ internal class PhaseTracker {
 
     private companion object {
         val PUSH = setOf("push_workspace", "commit_files", "write_file", "delete_file")
+        /** أدوات القراءة الفعلية (ملف/بحث/شجرة/ويب) التي تُحسب لبند «قراءة» في الخطة. */
+        val READS = setOf(
+            "file_read", "read_file", "file_search", "file_tree", "list_dir",
+            "search_code", "web_search", "web_fetch"
+        )
         /** أدوات التعديل المحلي داخل نسخة المستودع المستنسخة: تُمنع قبل إنشاء فرع العمل (بوابة «لا تعديل إلا على الفرع»). */
         val LOCAL_EDITS = setOf(
             "file_write", "write_file", "file_append", "file_edit", "file_apply_patch",
