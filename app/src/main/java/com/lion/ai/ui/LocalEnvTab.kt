@@ -139,8 +139,11 @@ fun LocalEnvTab() {
         }
         Spacer(Modifier.height(8.dp))
         // محرّك Lion-1 المدمج: نفس بيئة Alpine تشغّل llama-server، فلا حاجة لخادم خلفي.
-        LionEngineCard()
+                LionEngineCard()
         LionLearnCard()
+        Spacer(Modifier.height(8.dp))
+        // مواقع الويب: إضافة/تفعيل/تعطيل/حذف — بنفس منطق خوادم MCP، والمفعّل يدخل فهرس المزود والتأريض.
+        SiteRegistrySection()
         Spacer(Modifier.height(8.dp))
         Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = ENV_CARD)) {
             Column(Modifier.padding(12.dp)) {

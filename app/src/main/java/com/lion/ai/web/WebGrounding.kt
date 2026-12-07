@@ -196,8 +196,12 @@ object WebGrounding {
             runCatching { GlobalSearch.search(q, MAX_SOURCES) }.getOrDefault(emptyList())
         }
         // خوادم MCP (Context7/DeepWiki/بحث): مصادر إضافية تلقائية لكل المزودات، بمهلة وتبريد داخليين.
-        val mcp = async<List<WebSource>>(Dispatchers.IO) {
+                val mcp = async<List<WebSource>>(Dispatchers.IO) {
             runCatching { McpGrounding.sources(q, technical) }.getOrDefault(emptyList())
+        }
+        // مواقع المستخدم المفعّلة: تأريض تلقائي كباقي المصادر، فلا يحتاج المزود استدعاء أداة.
+        val sites = async<List<WebSource>>(Dispatchers.IO) {
+            runCatching { SiteRegistry.sources(q) }.getOrDefault(emptyList())
         }
 
         val all = buildList {
@@ -208,7 +212,8 @@ object WebGrounding {
             stack?.await()?.let { addAll(it) }
             xda?.await()?.let { addAll(it) }
             papers?.await()?.let { addAll(it) }
-            addAll(mcp.await())
+                        addAll(mcp.await())
+            addAll(sites.await())
         }
         if (all.isEmpty()) {
             runCatching { GlobalSearch.search(q) }.getOrDefault(emptyList())

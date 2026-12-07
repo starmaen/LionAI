@@ -167,21 +167,43 @@ internal suspend fun AiTools.aiRunConnectors(
                     "• ${it.title}\n${it.url}\n${it.snippet.take(240)}"
                 }
             }
-            "site_add" -> {
+                        "site_add" -> {
                 val url = com.lion.ai.web.SiteRegistry.normalizeUrl(req(args, "url"))
                 if (url == null) "رابط غير صالح. اكتب رابطاً كاملاً مثل https://example.com" else {
                     val site = com.lion.ai.web.SiteRegistry.Site(
                         url, args.optString("name").ifBlank { com.lion.ai.web.SiteRegistry.domainOf(url) },
-                        com.lion.ai.web.SiteRegistry.normalizeCategory(args.optString("category")), args.optString("search")
+                        com.lion.ai.web.SiteRegistry.normalizeCategory(args.optString("category")), args.optString("search"),
+                        args.optBoolean("enabled", true)
                     )
                     val all = com.lion.ai.web.SiteRegistry.withSite(com.lion.ai.web.SiteRegistry.load(ctx.prefs), site)
                     com.lion.ai.web.SiteRegistry.save(ctx.prefs, all)
-                    "أُضيف الموقع: ${site.name} (${site.domain}) — تصنيف ${site.category}. إجمالي المواقع: ${all.size}."
+                    "أُضيف الموقع: ${site.name} (${site.domain}) — تصنيف ${com.lion.ai.web.SiteRegistry.label(site.category)}" +
+                        (if (site.enabled) " ومفعّل" else " ومعطّل") +
+                        ". إجمالي المواقع: ${all.size} (مفعّل: ${com.lion.ai.web.SiteRegistry.enabledSites(all).size})."
                 }
             }
             "site_list" -> {
-                val list = com.lion.ai.web.SiteRegistry.select(com.lion.ai.web.SiteRegistry.load(ctx.prefs), args.optString("category"))
-                if (list.isEmpty()) "لا مواقع مضافة." else list.joinToString("\n") { "• ${it.name} — ${it.url} [${it.category}]" }
+                val all = com.lion.ai.web.SiteRegistry.load(ctx.prefs)
+                val list = com.lion.ai.web.SiteRegistry.selectAll(all, args.optString("category"))
+                if (list.isEmpty()) "لا مواقع مضافة." else list.joinToString("\n") {
+                    (if (it.enabled) "🟢 " else "⚪ ") + "${it.name} — ${it.url} " +
+                        "[${com.lion.ai.web.SiteRegistry.label(it.category)}]"
+                }
+            }
+                        "site_toggle" -> {
+                val key = req(args, "site")
+                val before = com.lion.ai.web.SiteRegistry.load(ctx.prefs)
+                val target = before.firstOrNull {
+                    it.domain.equals(com.lion.ai.web.SiteRegistry.domainOf(key), ignoreCase = true) ||
+                        it.name.equals(key.trim(), ignoreCase = true)
+                }
+                if (target == null) "لم أجد هذا الموقع في القاعدة: $key" else {
+                    val on = if (args.has("enabled")) args.optBoolean("enabled") else !target.enabled
+                    val after = com.lion.ai.web.SiteRegistry.withEnabled(before, key, on)
+                    com.lion.ai.web.SiteRegistry.save(ctx.prefs, after)
+                    (if (on) "✅ فُعّل " else "⚪ عُطّل ") + "${target.name} (${target.domain}). " +
+                        "المفعّل الآن: ${com.lion.ai.web.SiteRegistry.enabledSites(after).size} من ${after.size}."
+                }
             }
             "site_remove" -> {
                 val before = com.lion.ai.web.SiteRegistry.load(ctx.prefs)

@@ -278,7 +278,7 @@ object ToolAgent {
         "code_doctor", "file_delete", "file_tree", "todo_write", "task_complete",
         "mcp_call", "mcp_find", "mcp_list_tools", "mcp_servers",
         "web_search", "news_search", "web_fetch", "web_images", "image_generate", "image_read",
-        "site_add", "site_list", "site_remove", "site_search",
+                "site_add", "site_list", "site_remove", "site_toggle", "site_search",
         "media_present", "media_search", "media_fetch", "media_download", "media_library", "media_do"
     )
 
@@ -610,7 +610,14 @@ object ToolAgent {
             // مزودات الويب لا ترى قائمة أدوات الخوادم إلا من هنا: نمرّر فهرس MCP الحقيقي (مرة في أول رسالة فقط).
             if (!readOnly && WebChatRuntime.handles(provider)) {
                 val mcp = runCatching { com.lion.ai.tools.McpToolIndex.promptBlock(prefs) }.getOrDefault("")
-                if (mcp.isNotBlank()) s += "\n" + WebToolBridge.MCP_START + "\n" + mcp.take(3_500) + "\n" + WebToolBridge.MCP_END
+                                if (mcp.isNotBlank()) s += "\n" + WebToolBridge.MCP_START + "\n" + mcp.take(3_500) + "\n" + WebToolBridge.MCP_END
+            }
+            // فهرس مواقع المستخدم المفعّلة: يراه كل مزود (API وويب) فيعرف ما لدى المستخدم قبل البحث.
+            val siteIndex = runCatching {
+                com.lion.ai.web.SiteRegistry.indexBlock(com.lion.ai.web.SiteRegistry.load(prefs))
+            }.getOrDefault("")
+            if (siteIndex.isNotBlank()) {
+                s += "\n" + WebToolBridge.SITE_START + "\n" + siteIndex + "\n" + WebToolBridge.SITE_END
             }
             return s
         }
