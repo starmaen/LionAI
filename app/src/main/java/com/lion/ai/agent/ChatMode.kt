@@ -86,8 +86,7 @@ object ContextProfiles {
 الأدوات مفعّلة في هذه المحادثة أيضاً:
 - لديك أدوات الملفات والصدفة وGit/GitHub والبحث والموصلات وFirebase عند ربطها. استخدمها عند الحاجة الفعلية.
 - لا تدّعِ نتيجة أداة لم تُنفّذ؛ وبعد كل كتابة تحقق (قراءة/فرق/بوابة).
-- الأدوات والخوادم (MCP وTermux وغيرها) صندوق عدّتك: اختر بنفسك ما يناسب المهمة ونفّذ مباشرة، ولا تطلب من المستخدم تسمية أداة ولا إذناً باستخدامها.
-- التأكيد الصريح فقط للعمليات المدمّرة أو التي لا رجعة فيها (حذف، دفع قسري، دمج في الفرع الرئيسي، إرسال لجهة خارجية).
+- للعمليات الخطرة (حذف/دفع/إرسال/تثبيت حزم) اطلب تأكيداً صريحاً في الرسالة.
 """.trimIndent()
 
     /** تُضاف عند سؤال معلومة حيّة (أخبار/رياضة/سياسة/ثقافة/فن/أسعار/طقس) في أي وضع. */
@@ -132,8 +131,7 @@ object ContextProfiles {
 """.trimIndent()
 
     fun of(mode: ChatMode, prefs: SharedPreferences, text: String = ""): ContextProfile {
-        val devTask = mode != ChatMode.CODE &&
-            (DevTask.matches(text) || AgentGate.projectReference(text.trim().lowercase(), mode))
+        val devTask = mode != ChatMode.CODE && DevTask.matches(text)
         val enabled = AiTools.agentEnabled(prefs)
         // طلب المستخدم: الأدوات متاحة في كل الأوضاع (عام/تعلّم/برمجة) مع كل المزودات، ويمكن تعطيلها.
         val everywhere = prefs.getBoolean("tools_everywhere", true)
@@ -328,13 +326,5 @@ object DevTask {
         """(وحدة|وحده|ميزة|ميزه|تطبيق|مشروع|كود|سكربت|سكريبت|برنامج|مكتبة|إضافة|اضافة|بوت|ماجيسك|magisk|module|feature|app|apk|script|code|plugin|library|gradle|kotlin|python|\.kt|\.py|\.js|api|واجهة|دالة|class|function|github|غيت\s?هاب|جيت\s?هاب|غيت\s?هب|جيت\s?هب|مستودع|ريبو)""",
         RegexOption.IGNORE_CASE
     )
-    // LION-ROUTE-FIX-1: حرس الوسائط والاستخدام اليومي — طلب تشغيل/تذكير/رسالة لا يدخل
-    // دورة التطوير (استنساخ ← فرع ← PR) حتى لو صادف فعلاً مشابهاً، وهذا يفصل صلاحيات
-    // «الدردشة العامة» عن «المطوّر» ميكانيكياً وليس بالموافقة النموذجية فقط.
-    private val NOT_DEV = Regex(
-        """(أغنيه|اغنيه|اغنية|فيديو|فيلم|صوره|صورة|استمع|جرّب|بثّ|تذكير|مذكره|مذكرة|اتصل|مكالمه|مكالمة|وانيت|واتساب|تليجرام)""",
-        RegexOption.IGNORE_CASE
-    )
-    fun matches(text: String): Boolean =
-        text.length > 3 && !NOT_DEV.containsMatchIn(text) && VERB.containsMatchIn(text) && TOPIC.containsMatchIn(text)
+    fun matches(text: String): Boolean = text.length > 3 && VERB.containsMatchIn(text) && TOPIC.containsMatchIn(text)
 }

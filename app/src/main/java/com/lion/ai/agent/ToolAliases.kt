@@ -20,11 +20,7 @@ internal object ToolAliases {
         "file_delete" to listOf("delete", "remove", "rm", "delete_file"),
         "file_mkdir" to listOf("mkdir"),
         "file_move" to listOf("move", "mv", "rename"),
-        "file_copy" to listOf("copy", "cp"),
-        // LION-ROUTE-FIX-4: make_http_request — الاسم الذي تتأقلم عليه النماذج لاستدعاء HTTP.
-        // يُوجَّه إلى web_api (url/method/body/content_type) فتتكفل الأداة بالترميز بدل curl داخل shell
-        // الذي يفسد جسم JSON بالاقتباسات المتداخلة ويعيد 400 Bad Request.
-        "web_api" to listOf("make_http_request", "http_request", "request", "fetch_api", "api_call", "curl")
+        "file_copy" to listOf("copy", "cp")
     ).flatMap { (target, names) -> names.map { it to target } }.toMap()
 
     fun normalize(raw: String): String {

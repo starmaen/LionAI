@@ -37,19 +37,16 @@ internal fun isTermuxExecutable(entryName: String): Boolean =
         entryName.startsWith("lib/apt/apt-helper") || entryName.startsWith("lib/apt/methods")
 
 /**
- * يختار أحدث إصدار bootstrap من قائمة إصدارات GitHub، مع بصمة sha256 من حقل digest،
+ * يختار أحدث إصدار bootstrap (apt.android-7) من قائمة إصدارات GitHub، مع بصمة sha256 من حقل digest،
  * وإن غاب فمن نص الإصدار. يعيد null إن لم يجد أرشيفاً بروابط https وبصمة كاملة.
- *
- * يُفضّل إصدارات android-7، وإن لم توجد في أول 100 إصدار قبل أي إصدار bootstrap آخر
- * (كي لا يفشل التثبيت كله إن غيّرت termux-packages تسمية الوسوم).
  */
 internal fun parseBootstrapRelease(json: String): TermuxBootstrap? {
     val releases = runCatching { JSONArray(json) }.getOrNull() ?: return null
-    var fallback: TermuxBootstrap? = null
     for (i in 0 until releases.length()) {
         val release = releases.optJSONObject(i) ?: continue
         val tag = release.optString("tag_name")
-        if (!tag.startsWith("bootstrap-")) continue
+        val isAndroid7 = "apt.android-7" in tag || "apt-android-7" in tag
+        if (!tag.startsWith("bootstrap-") || !isAndroid7) continue
         if (release.optBoolean("draft") || release.optBoolean("prerelease")) continue
         val assets = release.optJSONArray("assets") ?: continue
         for (j in 0 until assets.length()) {
@@ -63,14 +60,10 @@ internal fun parseBootstrapRelease(json: String): TermuxBootstrap? {
                 Regex("([0-9a-fA-F]{64})\\s+bootstrap-aarch64\\.zip")
                     .find(release.optString("body"))?.groupValues?.get(1)?.lowercase().orEmpty()
             }
-            if (!url.startsWith("https://") || sha.length != 64) continue
-            val candidate = TermuxBootstrap(tag, url, sha)
-            val isAndroid7 = "apt.android-7" in tag || "apt-android-7" in tag
-            if (isAndroid7) return candidate
-            if (fallback == null) fallback = candidate
+            if (url.startsWith("https://") && sha.length == 64) return TermuxBootstrap(tag, url, sha)
         }
     }
-    return fallback
+    return null
 }
 
 /**
@@ -84,34 +77,7 @@ internal fun parseBootstrapRelease(json: String): TermuxBootstrap? {
 object TermuxEnv {
     const val PREFIX_GUEST = "/data/data/com.termux/files/usr"
     const val HOME_GUEST = "/data/data/com.termux/files/home"
-    private const val RELEASES_API = "https://api.github.com/repos/termux/termux-packages/releases?per_page=100"
-
-    /** الحد الأدنى للمساحة الحرة (الأرشيف ≈ 100MB + الفك ≈ 400MB + هامش). */
-    private const val MIN_FREE_BYTES = 600L * 1024 * 1024
-
-    /** يجرّب كتلة الشبكة حتى 3 محاولات بفواصل متزايدة (أخطاء الشبكة المؤقتة سبب فشل التنزيل الشائع). */
-    private inline fun <T> withRetry(label: String, attempts: Int = 3, block: () -> T): T {
-        var last: Exception = IllegalStateException("لا محاولات")
-        for (i in 1..attempts) {
-            try {
-                return block()
-            } catch (e: Exception) {
-                last = e
-                if (i < attempts) {
-                    progress = "⚠️ فشلت $label (محاولة $i): ${e.message} — إعادة المحاولة…"
-                    try {
-                        Thread.sleep(1500L * i)
-                    } catch (_: InterruptedException) {
-                        Thread.currentThread().interrupt()
-                    }
-                }
-            }
-        }
-        throw last
-    }
-
-    /** المساحة الحرة المتاحة في مجلد بيانات التطبيق بالبايت. */
-    internal fun freeBytes(context: Context): Long = context.filesDir.usableSpace
+    private const val RELEASES_API = "https://api.github.com/repos/termux/termux-packages/releases?per_page=30"
 
     var installing by mutableStateOf(false)
         private set
@@ -241,51 +207,25 @@ object TermuxEnv {
     private fun install(context: Context): String {
         val runtime = LinuxEnv.diagnoseRuntime(context)
         if (!runtime.ok) throw IllegalStateException("proot لا يعمل:\n" + runtime.output.takeLast(2000))
-        // فحص المساحة قبل البدء: أشهر أسباب الفشل الصامتة بعد دقائق من التنزيل.
-        val free = freeBytes(context)
-        if (free < MIN_FREE_BYTES) {
-            throw IllegalStateException(
-                "المساحة الحرة لا تكفي: ${(free / (1024 * 1024))}MB متاحة ويلزم ${MIN_FREE_BYTES / (1024 * 1024)}MB على الأقل. " +
-                    "حرّر مساحة ثم أعد المحاولة."
-            )
-        }
         val log = StringBuilder()
         progress = "جلب أحدث إصدار bootstrap من termux-packages…"
-        val releaseJson = withRetry("جلب قائمة إصدارات Termux") { httpText(RELEASES_API) }
-        val release = parseBootstrapRelease(releaseJson)
-            ?: throw IllegalStateException(
-                "تعذر العثور على bootstrap-aarch64.zip (مع بصمة sha256) في إصدارات Termux. " +
-                    "قد يكون تجاوزاً لحد GitHub API (أعد المحاولة بعد ساعة) أو تغيراً في تسمية الإصدارات."
-            )
+        val release = parseBootstrapRelease(httpText(RELEASES_API))
+            ?: throw IllegalStateException("تعذر العثور على bootstrap-aarch64.zip (مع بصمة sha256) في إصدارات Termux")
         log.appendLine("الإصدار: ${release.tag}")
         val archive = File(base(context), "bootstrap.zip")
-        archive.delete()
-        withRetry("تنزيل أرشيف Termux") {
-            download(release.url, archive) { done, total ->
-                progress = if (total > 0) "⬇️ تنزيل Termux ${done * 100 / total}%" else "⬇️ تنزيل Termux ${done / 1024} KB"
-            }
+        download(release.url, archive) { done, total ->
+            progress = if (total > 0) "⬇️ تنزيل Termux ${done * 100 / total}%" else "⬇️ تنزيل Termux ${done / 1024} KB"
         }
         progress = "🔐 التحقق من سلامة الملف…"
         if (sha256(archive) != release.sha256) {
             archive.delete()
-            throw IllegalStateException("فشل التحقق من sha256 لأرشيف Termux — قد يكون التنزيل تالفاً؛ أعد المحاولة.")
+            throw IllegalStateException("فشل التحقق من sha256 لأرشيف Termux")
         }
         val staging = File(base(context), "usr-staging")
-        val linkReport = StringBuilder()
-        try {
-            extract(archive, staging, linkReport)
-        } catch (e: Exception) {
-            staging.deleteRecursively()
-            throw e
-        } finally {
-            archive.delete()
-        }
-        if (linkReport.isNotEmpty()) log.appendLine(linkReport.toString().trim())
+        extract(archive, staging)
+        archive.delete()
         prefix(context).deleteRecursively()
-        if (!staging.renameTo(prefix(context))) {
-            staging.deleteRecursively()
-            throw IllegalStateException("تعذر نقل Termux إلى مكانها النهائي — تحقق من المساحة الحرة")
-        }
+        if (!staging.renameTo(prefix(context))) throw IllegalStateException("تعذر نقل Termux إلى مكانها النهائي")
         File(prefix(context), "tmp").mkdirs()
         home(context).mkdirs()
         marker(context).writeText(release.tag)
@@ -294,11 +234,7 @@ object TermuxEnv {
         log.appendLine(check.output)
         if (!check.ok) {
             marker(context).delete()
-            throw IllegalStateException(
-                "apt لا يعمل داخل proot على هذا الجهاز (exit ${check.exitCode}):\n" + check.output.takeLast(3000) +
-                    "\nتلميح: إن كان الخطأ «Permission denied» أو خطأ linker فقد يمنع نظام أندرويد تنفيذ الملفات من مجلد بيانات التطبيق " +
-                    "(قيود W^X)؛ جرّب زر «تشخيص» وأبلغ بالسجل."
-            )
+            throw IllegalStateException("apt لا يعمل داخل proot على هذا الجهاز (exit ${check.exitCode}):\n" + check.output.takeLast(3000))
         }
         return log.toString()
     }
@@ -328,14 +264,10 @@ object TermuxEnv {
 
     private fun download(url: String, dest: File, onProgress: (Long, Long) -> Unit) {
         val conn = URL(url).openConnection() as HttpURLConnection
-        conn.connectTimeout = 30_000
-        conn.readTimeout = 90_000
+        conn.connectTimeout = 20_000
+        conn.readTimeout = 60_000
         conn.instanceFollowRedirects = true
-        conn.setRequestProperty("User-Agent", "LionAI-TermuxInstaller")
-        if (conn.responseCode !in 200..299) {
-            val hint = if (conn.responseCode == 403 || conn.responseCode == 429) " (حد معدل مؤقت من GitHub؛ أعد المحاولة لاحقاً)" else ""
-            throw IllegalStateException("HTTP ${conn.responseCode} أثناء التنزيل$hint")
-        }
+        if (conn.responseCode !in 200..299) throw IllegalStateException("HTTP ${conn.responseCode} أثناء التنزيل")
         val total = conn.contentLengthLong
         conn.inputStream.use { input ->
             FileOutputStream(dest).use { out ->
@@ -371,7 +303,7 @@ object TermuxEnv {
     }
 
     /** يفك الأرشيف مع حماية Zip-Slip، ثم يُنشئ الروابط الرمزية المذكورة في SYMLINKS.txt. */
-    private fun extract(archive: File, dest: File, linkReport: StringBuilder) {
+    private fun extract(archive: File, dest: File) {
         dest.deleteRecursively()
         dest.mkdirs()
         val destPath = dest.canonicalPath
@@ -400,25 +332,11 @@ object TermuxEnv {
                 if (count % 200 == 0) progress = "📂 فك الملفات ($count)…"
             }
         }
-        // فشل الروابط الرمزية كان يُبتلع بصمت فتختفي bin/dpkg وbin/apt ويفشل الفحص الأخير بلا سبب واضح.
-        // الآن: عند فشل الربط تُنسخ الهدف محلياً إن وُجد، وما عداها يُذكر في السجل.
-        var failedLinks = 0
         for (link in links) {
             val file = File(dest, link.path)
             file.parentFile?.mkdirs()
             file.delete()
-            val linked = runCatching { Os.symlink(link.target, file.absolutePath) }.isSuccess
-            if (!linked) {
-                val targetFile = File(dest, link.target.removePrefix("./").removePrefix("/"))
-                if (targetFile.isFile) {
-                    runCatching { targetFile.copyTo(file, overwrite = true) }
-                } else {
-                    failedLinks++
-                }
-            }
-        }
-        if (failedLinks > 0) {
-            linkReport.appendLine("⚠️ تعذر إنشاء $failedLinks رابطاً رمزياً من SYMLINKS.txt (وُجد هدف الملف؟): قد لا تعمل بعض الأدوات.")
+            runCatching { Os.symlink(link.target, file.absolutePath) }
         }
     }
 }

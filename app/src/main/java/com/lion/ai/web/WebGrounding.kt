@@ -103,7 +103,7 @@ object WebGrounding {
     fun shouldSearch(kind: TaskKind, text: String): Boolean {
         if (text.length < 6 || text.contains(FILE_MARK)) return false
         // طلبات الأخبار تُبحث دائماً (حتى لو صُنّفت FAST) لأنها لا تُجاب من ذاكرة النموذج.
-        if (WebNews.isNewsQuery(text) || LiveInfo.isNews(text)) return true
+        if (WebNews.isNewsQuery(text)) return true
         if (kind == TaskKind.FAST || kind == TaskKind.WRITING ||
             kind == TaskKind.VISION || kind == TaskKind.IMAGE_EDIT
         ) {
@@ -146,7 +146,7 @@ object WebGrounding {
         val q = buildQuery(query)
         if (q.isBlank()) return@coroutineScope emptyList()
         // الأخبار: خلاصات RSS حيّة (Google News/BBC/Al Jazeera) بدل ويكيبيديا التي تعيد صفحات تاريخية.
-        if (WebNews.isNewsQuery(query) || LiveInfo.isNews(query)) {
+        if (WebNews.isNewsQuery(query)) {
             val news = runCatching { WebNews.search(query) }.getOrDefault(emptyList())
             if (news.isNotEmpty()) return@coroutineScope news
         }

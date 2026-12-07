@@ -48,13 +48,21 @@
         android:theme="@style/Theme.LionAI">
 
         <activity
-            android:name=".MainActivity"
+                        android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|density|fontScale|uiMode|layoutDirection|locale">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
+                                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- عودة مصادقة OAuth لخوادم MCP: lionai://oauth/mcp?code=...&state=... -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="lionai" android:host="oauth" android:pathPrefix="/mcp" />
             </intent-filter>
         </activity>
 

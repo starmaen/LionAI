@@ -160,14 +160,34 @@ class MainActivity : ComponentActivity() {
         if (granted) McpServerControl.autoStart(this@MainActivity) { }
     }
 
-    override fun onStop() {
+            override fun onStop() {
         runCatching { com.lion.ai.data.ChatRepository.flushPending() }
         super.onStop()
     }
 
+    /**
+     * عودة مصادقة OAuth لخوادم MCP: lionai://oauth/mcp?code=…&state=…
+     * MainActivity مضبوط بـsingleTask، فالتطبيق المفتوح يستلم الرابط هنا بدل إنشاء نسخة ثانية.
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleOAuthIntent(intent)
+    }
+
+    private fun handleOAuthIntent(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme != com.lion.ai.tools.McpOAuth.REDIRECT_SCHEME) return
+        if (data.host != com.lion.ai.tools.McpOAuth.REDIRECT_HOST) return
+        // التبادل طلب شبكة: لا يُنفَّذ على خيط الواجهة.
+        Thread { runCatching { com.lion.ai.tools.McpOAuth.handleRedirect(data) } }.start()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+                super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // سياق OAuth: يلزم للتجديد التلقائي من أي خيط، ثم معالجة رابط العودة إن جاء عبر onCreate.
+        com.lion.ai.tools.McpOAuth.attach(this)
+        handleOAuthIntent(intent)
         McpServerControl.autoStart(this) { termuxPermission.launch(McpServerControl.PERMISSION) }
         // المشغّل المشترك يحتاج سياق التطبيق ليعمل بعد إغلاق الشاشات (إشعار التشغيل).
         com.lion.ai.media.MediaPlaybackService.install(this)

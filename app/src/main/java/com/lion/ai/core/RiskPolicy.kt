@@ -44,7 +44,7 @@ internal object RiskPolicy {
                         (if (a.optBoolean("delete_missing")) " مع حذف ما ليس موجوداً محلياً" else "") +
                         (if (a.optBoolean("confirm_large")) " (دفعة كبيرة)" else "")) to listOf(s("path"), s("repo"))
                 else (null to emptyList())
-            "shell_exec", "execute_command", "termux_run" -> {
+            "shell_exec", "execute_command" -> {
                 val cmd = s("command")
                 // القائمة البيضاء لأوامر القراءة تُمرَّر مباشرة حتى لو تضمنت كلمة تُراقب (مثل sudo داخل نص grep).
                 if (READ_ONLY_SHELL.containsMatchIn(cmd) && !DESTRUCTIVE_SHELL.containsMatchIn(cmd)) (null to emptyList())

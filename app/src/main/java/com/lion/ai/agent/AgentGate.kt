@@ -158,19 +158,6 @@ internal object AgentGate {
             MEDIA_OR_WEB_OR_MCP.containsMatchIn(norm)
     }
 
-    /**
-     * سؤال أخبار/رياضة/سياسة/ثقافة في الدردشة العامة: يُجاب مباشرة من خلاصات حيّة تُجلب في الخلفية
-     * وتُحقن في الطلب (تأريض صامت)، بلا حلقة أدوات ولا خطة ولا «فهمت طلبك… أبدأ بالأدوات».
-     * يبقى المسار الوكيلي لمهام المشروع والاستئناف ووضع المطوّر والأسعار/الطقس فقط.
-     */
-    fun answersLiveDirectly(prompt: String, chatMode: ChatMode, hasWork: Boolean): Boolean {
-        if (chatMode == ChatMode.CODE || hasWork) return false
-        if (!com.lion.ai.web.LiveInfo.isNews(prompt)) return false
-        val lower = prompt.trim().lowercase()
-        if (projectReference(lower, chatMode) || hasTarget(lower)) return false
-        return !WriteIntent.isContinuation(prompt)
-    }
-
     fun shouldUseAgent(prompt: String, hasWork: Boolean, chatMode: ChatMode): Boolean {
         val text = prompt.trim().lowercase()
         if (text.isBlank()) return false

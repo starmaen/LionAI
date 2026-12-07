@@ -24,6 +24,12 @@ class McpException(message: String) : Exception(message)
 
 private class McpSessionExpiredException : Exception()
 
+/**
+ * جُدِّد توكن OAuth بعد 401: إشارة داخلية لإعادة الطلب مرة واحدة بالتوكن الجديد
+ * بدل إظهار خطأ مصادقة للمستخدم.
+ */
+private class McpTokenRefreshedException : Exception()
+
 object McpClient {
     private const val PROTOCOL_VERSION = "2025-06-18"
     private const val MAX_TOOL_PAGES = 20
@@ -89,7 +95,6 @@ object McpClient {
         if (filtered.size == current.size) return false
         saveServers(prefs, filtered)
         resetState(id)
-        McpOAuth.clear(prefs, id)
         return true
     }
 
@@ -120,7 +125,7 @@ object McpClient {
         return servers(prefs).firstOrNull { it.id == needle || it.name == needle }
     }
 
-    fun initialize(server: McpServer, prefs: SharedPreferences? = null): JSONObject {
+    fun initialize(server: McpServer): JSONObject {
         if (server.id in initialized) {
             return JSONObject().put("ok", true).put("cached", true)
         }
@@ -128,11 +133,11 @@ object McpClient {
         val lock = initLocks.getOrPut(server.id) { Any() }
         return synchronized(lock) {
             if (server.id in initialized) JSONObject().put("ok", true).put("cached", true)
-            else doInitialize(server, prefs)
+            else doInitialize(server)
         }
     }
 
-    private fun doInitialize(server: McpServer, prefs: SharedPreferences?): JSONObject {
+    private fun doInitialize(server: McpServer): JSONObject {
         val response = rpc(
             server,
             "initialize",
@@ -142,14 +147,13 @@ object McpClient {
                 .put(
                     "clientInfo",
                     JSONObject().put("name", "LionAI").put("version", "1.6")
-                ),
-            prefs = prefs
+                )
         )
         response.optJSONObject("result")
             ?.optString("protocolVersion", "")
             ?.takeIf { it.isNotBlank() }
             ?.let { negotiated[server.id] = it }
-        notify(server, "notifications/initialized", JSONObject(), prefs)
+        notify(server, "notifications/initialized", JSONObject())
         initialized.add(server.id)
         return response
     }
@@ -157,16 +161,14 @@ object McpClient {
     fun listTools(prefs: SharedPreferences, serverRef: String): JSONArray {
         val server = find(prefs, serverRef) ?: throw McpException("خادم MCP غير معروف: $serverRef")
         ensureEnabled(server)
-        initialize(server, prefs)
+        initialize(server)
         val all = JSONArray()
         var cursor: String? = null
         var pages = 0
         do {
             val params = JSONObject()
             if (!cursor.isNullOrBlank()) params.put("cursor", cursor)
-            // يجب تمرير prefs هنا: بدونها لا يُرسل توكن OAuth المحفوظ مع tools/list فيرجع 401
-            // رغم نجاح initialize وتمام المصادقة، ويظهر للمستخدم أن الخادم «يحتاج OAuth» من جديد.
-            val response = rpc(server, "tools/list", params, prefs = prefs)
+            val response = rpc(server, "tools/list", params)
             val result = response.optJSONObject("result") ?: response
             val page = result.optJSONArray("tools")
             if (page != null) {
@@ -177,9 +179,6 @@ object McpClient {
             pages++
         } while (cursor != null && pages < MAX_TOOL_PAGES)
         McpToolIndex.update(server.id, all)
-        // الحالة المعروضة في «مدير الأدوات» تتبع آخر نجاح فعلي أياً كان المستدعي (فحص/خلفية/تأريض)،
-        // فلا تبقى عبارة «يتطلب OAuth» القديمة ظاهرة بعد أن نجح الربط.
-        McpLink.recordLinked(server.id, all)
         // ملخّص الوسائط يُدمج في الوصف ليراه المزوّد في mcp_list_tools ولا يخمّن الوسائط.
         for (i in 0 until all.length()) {
             val item = all.optJSONObject(i) ?: continue
@@ -199,12 +198,11 @@ object McpClient {
     ): String {
         val server = find(prefs, serverRef) ?: throw McpException("خادم MCP غير معروف: $serverRef")
         ensureEnabled(server)
-        initialize(server, prefs)
+        initialize(server)
         val response = rpc(
             server,
             "tools/call",
-            JSONObject().put("name", tool).put("arguments", arguments),
-            prefs = prefs
+            JSONObject().put("name", tool).put("arguments", arguments)
         )
         val result = response.optJSONObject("result") ?: response
         if (result.optBoolean("isError", false)) {
@@ -223,7 +221,7 @@ object McpClient {
     fun ping(prefs: SharedPreferences, serverRef: String): String = withReadTimeout(60_000) {
         val server = find(prefs, serverRef) ?: throw McpException("خادم MCP غير معروف: $serverRef")
         ensureEnabled(server)
-        initialize(server, prefs)
+        initialize(server)
         val started = System.currentTimeMillis()
         val tools = listTools(prefs, serverRef)
         "✅ ${server.name} متصل — ${tools.length()} أداة — ${System.currentTimeMillis() - started}ms"
@@ -263,8 +261,7 @@ object McpClient {
         server: McpServer,
         method: String,
         params: JSONObject,
-        retryOnExpiry: Boolean = true,
-        prefs: SharedPreferences? = null
+        retryOnExpiry: Boolean = true
     ): JSONObject {
         val id = ids.getAndIncrement()
         val payload = JSONObject()
@@ -272,18 +269,22 @@ object McpClient {
             .put("id", id)
             .put("method", method)
             .put("params", params)
-        val response = try {
-            post(server, payload, id, prefs)
+                val response = try {
+            post(server, payload, id)
+        } catch (e: McpTokenRefreshedException) {
+            // جُدِّد رمز OAuth تلقائياً بعد 401: نعيد الطلب نفسه مرة واحدة بالرمز الجديد.
+            if (!retryOnExpiry || method == "initialize") {
+                throw McpException("انتهت صلاحية مصادقة ${server.name}")
+            }
+            return rpc(server, method, params, retryOnExpiry = false)
         } catch (e: McpSessionExpiredException) {
             if (!retryOnExpiry || method == "initialize") {
                 throw McpException("انتهت جلسة MCP مع ${server.name} ولم تنجح إعادة الاتصال")
             }
             resetState(server.id)
-            initialize(server, prefs)
-            return rpc(server, method, params, retryOnExpiry = false, prefs = prefs)
+            initialize(server)
+            return rpc(server, method, params, retryOnExpiry = false)
         }
-        // ملاحظة: McpAuthRequiredException لا يُعاد محاولته ولا يُلَفّ — الدخول تفاعلي (متصفح)
-        // والرسالة تصل للمستخدم عبر الفحص/الفهرس كما هي.
         throwIfError(server, method, response)
         return response
     }
@@ -295,12 +296,12 @@ object McpClient {
         throw McpException("خادم ${server.name} رفض $method (JSON-RPC $code): $message")
     }
 
-    private fun notify(server: McpServer, method: String, params: JSONObject, prefs: SharedPreferences?) {
+    private fun notify(server: McpServer, method: String, params: JSONObject) {
         val payload = JSONObject()
             .put("jsonrpc", "2.0")
             .put("method", method)
             .put("params", params)
-        runCatching { post(server, payload, null, prefs) }
+        runCatching { post(server, payload, null) }
     }
 
     private const val CONNECT_TIMEOUT_MS = 15_000
@@ -324,12 +325,12 @@ object McpClient {
         }
     }
 
-    private fun post(server: McpServer, payload: JSONObject, expectedId: Long?, prefs: SharedPreferences? = null): JSONObject {
+                        private fun post(server: McpServer, payload: JSONObject, expectedId: Long?): JSONObject {
         val method = payload.optString("method")
         val sentSession = sessions[server.id]
-        // أولوية التوكن: توكن OAuth المحفوظ (يتجدّد تلقائياً) ← التوكن الثابت من الإعدادات.
-        // نحتفظ بما أُرسل فعلاً: لا نُبطل توكن OAuth جديداً بسبب 401 لطلب سابق خرج بلا توكن.
-        val sentBearer = McpOAuth.bearer(prefs, server)
+        // توكن OAuth المتجدد يسبق التوكن الثابت: إن كانت للخادم جلسة OAuth فـfreshToken
+        // يعيد الحالي ويجدّده قبل الانتهاء، فتعمل المصادقة تلقائياً بلا تدخل المستخدم.
+        val bearer = McpOAuth.freshToken(server.id).ifBlank { server.token }
         val connection = (URL(server.url).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = CONNECT_TIMEOUT_MS
@@ -342,38 +343,28 @@ object McpClient {
             if (method != "initialize") {
                 setRequestProperty("MCP-Protocol-Version", negotiated[server.id] ?: PROTOCOL_VERSION)
             }
-            if (sentBearer != null) {
-                setRequestProperty("Authorization", "Bearer $sentBearer")
-            } else if (server.token.isNotBlank()) {
-                setRequestProperty("Authorization", "Bearer ${server.token}")
+                                                                        if (bearer.isNotBlank()) {
+                setRequestProperty("Authorization", "Bearer $bearer")
             }
             if (sentSession != null) setRequestProperty("Mcp-Session-Id", sentSession)
         }
         return try {
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
             val code = connection.responseCode
-            // الجلسة تُحفظ من الردود الناجحة فقط: معرّف جلسة قادم مع 401/4xx يعلّق الطلبات اللاحقة بجلسة ميتة.
-            if (code in 200..299) {
-                connection.getHeaderField("Mcp-Session-Id")?.takeIf { it.isNotBlank() }?.let {
-                    sessions[server.id] = it
-                }
+            connection.getHeaderField("Mcp-Session-Id")?.takeIf { it.isNotBlank() }?.let {
+                sessions[server.id] = it
             }
             if (code !in 200..299) {
                 val body = connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
                 if (code == 404 && sentSession != null && method != "initialize") {
                     throw McpSessionExpiredException()
                 }
-                if (code == 401) {
-                    // توكن OAuth مرفوض: لا نعيد إرساله؛ التجديد الصامت أو الدخول التلقائي يتولاه المتصل.
-                    // نُبطله فقط إن كنا أرسلناه فعلاً.
-                    if (sentBearer != null) McpOAuth.invalidateAccess(prefs, server.id)
-                    // ترويسة WWW-Authenticate هي نقطة بدء اكتشاف OAuth في مواصفة MCP؛ نمررها كاملة.
-                    throw McpOAuth.McpAuthRequiredException(
-                        "HTTP 401 من ${server.name}: الخادم يتطلب تسجيل دخول OAuth — اضغط «فحص» وسيُفتح المتصفح تلقائياً",
-                        connection.getHeaderField("WWW-Authenticate")
-                    )
+                                                                                if (code == 401 && method != "initialize") {
+                    // الرمز انتهى أو أُبطل: نجدّده مرة واحدة تلقائياً ثم يعيد rpc المحاولة.
+                    val renewed = McpOAuth.forceRefresh(server.id)
+                    if (renewed.isNotBlank() && renewed != bearer) throw McpTokenRefreshedException()
                 }
-                val hint = if (code == 403) " — تحقق من التوكن/الصلاحيات" else ""
+                val hint = if (code == 401 || code == 403) " — تحقق من التوكن/الصلاحيات" else ""
                 throw McpException("HTTP $code من ${server.name}$hint: ${body.take(500)}")
             }
             if (expectedId == null) return JSONObject().put("ok", true)

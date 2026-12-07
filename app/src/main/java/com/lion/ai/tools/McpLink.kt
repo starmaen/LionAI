@@ -1,7 +1,6 @@
 package com.lion.ai.tools
 
 import android.content.SharedPreferences
-import org.json.JSONArray
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -30,22 +29,6 @@ object McpLink {
     fun lastLinkLine(serverId: String): String? = lastLink[serverId]
 
     /**
-     * يسجّل نجاح ربط فعلي (tools/list رجع بأدوات) من أي مسار: فحص يدوي، خيط الإضافة، فهرس الخلفية أو التأريض.
-     * قبل ذلك كان النجاح يُسجَّل من [warmAsync] فقط، فيبقى سطر «🔐 يتطلب تسجيل دخول OAuth»
-     * ظاهراً في «مدير الأدوات» حتى بعد نجاح المصادقة والفحص.
-     */
-    fun recordLinked(serverId: String, tools: JSONArray, elapsedMs: Long? = null) {
-        val readOnly = runCatching {
-            (0 until tools.length()).count { i ->
-                val name = tools.optJSONObject(i)?.optString("name").orEmpty()
-                McpToolIndex.isReadOnly(serverId, name)
-            }
-        }.getOrDefault(0)
-        lastLink[serverId] = "✅ مربوط فعلياً — ${tools.length()} أداة (${readOnly} قراءة فقط)" +
-            (elapsedMs?.let { " — ${it}ms" } ?: "")
-    }
-
-    /**
      * يفحص الخادم ويربط أدواته بالفهرس. غير محجوب، ولا يفعل شيئاً إن كان الخادم
      * معطّلاً أو الفحص جارياً بالفعل لنفس الخادم.
      */
@@ -57,15 +40,19 @@ object McpLink {
                 val started = System.currentTimeMillis()
                 val tools = McpClient.listTools(prefs, server.id)
                 McpToolIndex.update(server.id, tools)
-                recordLinked(server.id, tools, System.currentTimeMillis() - started)
+                val elapsed = System.currentTimeMillis() - started
+                val readOnly = runCatching {
+                    (0 until tools.length()).count { i ->
+                        val name = tools.optJSONObject(i)?.optString("name").orEmpty()
+                        McpToolIndex.isReadOnly(server.id, name)
+                    }
+                }.getOrDefault(0)
+                lastLink[server.id] =
+                    "✅ مربوط فعلياً — ${tools.length()} أداة (${readOnly} قراءة فقط) — ${elapsed}ms"
             } catch (e: Throwable) {
                 // الفشل يصل المزوّد كحالة لا كاستثناء صامت: يرى «غير متاح» ولا يخمّن.
                 McpToolIndex.fail(server.id, e.message ?: e.javaClass.simpleName)
-                lastLink[server.id] = when (e) {
-                    is McpOAuth.McpAuthRequiredException ->
-                        "🔐 يتطلب تسجيل دخول OAuth — اضغط «فحص» وسيُفتح المتصفح تلقائياً"
-                    else -> "❌ لم يُربط: " + (e.message ?: e.javaClass.simpleName)
-                }
+                lastLink[server.id] = "❌ لم يُربط: " + (e.message ?: e.javaClass.simpleName)
             } finally {
                 inFlight.remove(server.id)
             }
