@@ -278,6 +278,7 @@ object ToolAgent {
         "code_doctor", "file_delete", "file_tree", "todo_write", "task_complete",
         "mcp_call", "mcp_find", "mcp_list_tools", "mcp_servers",
         "web_search", "news_search", "web_fetch", "web_images", "image_generate", "image_read",
+        "site_add", "site_list", "site_remove", "site_search",
         "media_present", "media_search", "media_fetch", "media_download", "media_library", "media_do"
     )
 
@@ -1837,8 +1838,10 @@ object ToolAgent {
                 }
                 call.name == "github_clone" && phases.alreadyCloned(cloneTarget(call)) ->
                     ToolResult(call.name, "⛔ استُنسخ هذا المجلد بالفعل في المهمة. لا تستبدل العمل الحالي ولا تستنسخ مجدداً لحل الفشل: افحص الملفات وسجل البناء. استخدم target آخر فقط إن طلبت المهمة نسختين مستقلتين.", false, executed = false)
-                phases.blockReason(call.name) != null ->
+                phases.blockReason(call.name) != null -> {
+                    phases.recordBlock(call.name)
                     ToolResult(call.name, phases.blockReason(call.name).orEmpty(), false, executed = false)
+                }
                 mutating && cloneMissing(call, path) ->
                     ToolResult(call.name, "⛔ بروتوكول المشروع: لا تعدّل قبل الاستنساخ. نفّذ github_clone للمستودع إلى مجلد نظيف ثم github_create_branch، ثم أعد هذا التعديل داخل النسخة المستنسخة (لا في المجلد الأصلي).", false)
                 // حالتان سبق تنفيذهما بنفس المدخلات؛ "verified" ليست إحداهما: بعد أن تتحقق القراءة
@@ -1914,6 +1917,9 @@ object ToolAgent {
             if (call.name in PUSH_TOOLS && result.ok && !call.args.optBoolean("dry_run", false)) {
                 pushedAtMs = System.currentTimeMillis()
             }
+            // الفرع قائم مسبقاً (أو نسخة على فرع عمل): فشل create_branch بسبب الوجود يعني أن الفرع جاهز، لا حلقة منع.
+            if (!result.ok && call.name.removePrefix("github_") == "create_branch" &&
+                Regex("(?i)already exists|reference already|422|موجود").containsMatchIn(result.output)) phases.markBranched()
             phases.onTool(
                 call.name, result.ok, call.args.optBoolean("dry_run", false),
                 call.name in LOCAL_FILE_MUTATIONS, call.name in VERIFY_TOOLS

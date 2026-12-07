@@ -38,6 +38,21 @@ internal class PhaseTracker {
     /** تعديل محلي ناجح لم يُتحقق منه بعد بأداة فحص: يمنع الدفع حتى يجتاز code_doctor/gate_run (لا رفع قبل التحقق). */
     private var unverifiedEdit = false
     private val cloneTargets = mutableSetOf<String>()
+    /** عدد مرات منع كل بوابة ميكانيكية؛ بعد [GATE_LIMIT] تُرفع البوابة بدل دوران بلا نهاية (سبب حلقة استنساخ/تعديل/فحص). */
+    private val gateHits = mutableMapOf<String, Int>()
+
+    fun recordBlock(name: String) {
+        val tool = name.removePrefix("github_")
+        val key = when {
+            tool == "push_workspace" -> "push"
+            tool in LOCAL_EDITS -> "edit"
+            else -> return
+        }
+        gateHits[key] = (gateHits[key] ?: 0) + 1
+    }
+
+    /** فرع العمل موجود فعلاً (فشل create_branch لأنه قائم، أو نسخة على فرع عمل): تُرفع بوابة «لا تعديل إلا على فرع». */
+    fun markBranched() { branched = true; if (phase == Phase.UNDERSTAND || phase == Phase.CLONED) go(Phase.BRANCHED) }
 
     /** PR فُتح تلقائياً أثناء الدفع (BranchFlow.afterWrite): يمنع طلب create_pr ثانية ويُبقي الخطوة التالية صحيحة. */
     fun notePrOpened() { prOpened = true }
@@ -94,13 +109,13 @@ internal class PhaseTracker {
         val tool = name.removePrefix("github_")
         // بوابة «لا رفع قبل التحقق»: تعديل محلي لم يجتز code_doctor/gate_run بعد لا يُدفع.
         // (dry_run يتأثر أيضاً: رسالة المنع توجّه للتحقق أولاً، وبعده يمر dry_run والفعلي معاً.)
-        if (tool == "push_workspace" && unverifiedEdit) {
+        if (tool == "push_workspace" && unverifiedEdit && (gateHits["push"] ?: 0) < GATE_LIMIT) {
             return "⛔ لا رفع قبل التحقق: عدّلتَ ملفات لم تُفحص بعد. استدعِ code_doctor أو gate_run على التعديل، " +
                 "وبعد نجاح الفحص أعد github_push_workspace (dry_run أولاً ثم فعلي) إلى فرع العمل."
         }
         // بوابة «لا تعديل إلا على فرع عمل»: أي تعديل داخل نسخة مستنسخة قبل إنشاء الفرع يُمنع ميكانيكياً
         // (بروتوكول المشروع: استنساخ ← فرع ← تعديل ← تحقق ← دفع). بعدها يمر التعديل كما هو.
-        if (tool in LOCAL_EDITS && cloned && !branched) {
+        if (tool in LOCAL_EDITS && cloned && !branched && (gateHits["edit"] ?: 0) < GATE_LIMIT) {
             return "⛔ لا تعديل خارج فرع عمل: أنشئ أولاً فرع عمل بـ github_create_branch ثم أعد التعديل داخل النسخة المستنسخة. " +
                 "(بروتوكول المشروع: استنساخ ← فرع ← تعديل ← تحقق ← دفع ← PR ← بناء)."
         }
@@ -175,6 +190,7 @@ internal class PhaseTracker {
     }
 
     private companion object {
+        const val GATE_LIMIT = 2
         val PUSH = setOf("push_workspace", "commit_files", "write_file", "delete_file")
         /** أدوات القراءة الفعلية (ملف/بحث/شجرة/ويب) التي تُحسب لبند «قراءة» في الخطة. */
         val READS = setOf(

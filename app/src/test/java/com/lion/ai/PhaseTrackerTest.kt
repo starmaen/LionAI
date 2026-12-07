@@ -240,4 +240,31 @@ class PhaseTrackerTest {
         assertEquals(2, buildWorkflows(workflows + (3L to "Build backend")).size)
     }
 
+    @Test fun branchGateReleasesAfterTwoBlocksInsteadOfLooping() {
+        val t = PhaseTracker()
+        t.onTool("github_clone", true)
+        assertNotNull(t.blockReason("file_edit"))
+        t.recordBlock("file_edit")
+        assertNotNull(t.blockReason("file_edit"))
+        t.recordBlock("file_edit")
+        // بعد منعين لا تبقى البوابة تدور بالمزود
+        assertNull(t.blockReason("file_edit"))
+    }
+
+    @Test fun existingBranchReleasesEditGateAtOnce() {
+        val t = PhaseTracker()
+        t.onTool("github_clone", true)
+        t.markBranched()
+        assertNull(t.blockReason("file_edit"))
+    }
+
+    @Test fun pushGateReleasesAfterTwoBlocks() {
+        val t = PhaseTracker()
+        t.onTool("file_edit", true, localMutation = true)
+        assertNotNull(t.blockReason("github_push_workspace"))
+        t.recordBlock("github_push_workspace")
+        t.recordBlock("github_push_workspace")
+        assertNull(t.blockReason("github_push_workspace"))
+    }
+
 }
