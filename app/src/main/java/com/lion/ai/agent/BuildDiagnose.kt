@@ -16,6 +16,13 @@ object BuildDiagnose {
     private val FAILED_TEST = Regex("(?m)^(\\S+ > .+ FAILED)$")
     private val RUNNER_PREFIX = Regex("^/home/runner/work/[^/]+/[^/]+/")
 
+    /** سقف أسطر الأدلة المحفوظة؛ ما زاد يُسقَط حتى لا يغرق المزود في تكرار يدفن السبب الجذري. */
+    private const val MAX_EVIDENCE = 12
+
+    /** تطبيع شكل سطر الدليل: الأرقام تصبح # والمسافات المتعددة مسافة واحدة، فيُكشف التكرار الدلالي. */
+    private val DIGITS = Regex("\\d+")
+    private val SPACES = Regex("\\s+")
+
     /**
      * أدلة فشل الاختبارات: رسائل التأكيد (expected/actual) وأسماء الاستثناءات. كانت تُقتطع من التحليل
      * لأن parseBuildErrors يلتقط أخطاء الملفات فقط — والمزود كان يرى «اختبار فاشل» بلا الدليل الذي
@@ -45,12 +52,20 @@ object BuildDiagnose {
         val cause = WENT_WRONG.find(text)?.groupValues?.get(1)?.trim().orEmpty()
         val tests = FAILED_TEST.findAll(text).map { it.groupValues[1].trim() }.distinct().toList()
         val evidence = LinkedHashSet<String>()
+        val shapes = HashSet<String>()
         text.lineSequence().forEach { line ->
             val trimmed = line.trim()
-            if (trimmed.isNotEmpty() && TEST_EVIDENCE.containsMatchIn(trimmed)) evidence.add(trimmed.take(300))
+            if (trimmed.isEmpty() || !TEST_EVIDENCE.containsMatchIn(trimmed)) return@forEach
+            val entry = trimmed.take(300)
+            // إزالة التكرار بالشكل لا بالنص الحرفي: عشرون رسالة expected/actual تختلف بالأرقام فقط
+            // هي دليل واحد على السبب نفسه، وتكرارها يدفن الجذر الحقيقي.
+            if (shapes.add(shapeOf(entry)) && evidence.size < MAX_EVIDENCE) evidence.add(entry)
         }
         return Report(task, cause, errors, tests, evidence.toList())
     }
+
+    /** شكل السطر بعد تطبيع الأرقام والمسافات — مفتاح إزالة التكرار الدلالي. */
+    private fun shapeOf(entry: String): String = SPACES.replace(DIGITS.replace(entry, "#"), " ").trim()
 
     /** مقتطف ±3 أسطر حول الخطأ إن وُجد الملف في مساحة العمل. */
     private fun snippet(context: Context, entry: String): String {
@@ -105,7 +120,7 @@ object BuildDiagnose {
         }
         if (r.testEvidence.isNotEmpty()) {
             sb.append("• أدلة الفشل (السبب الجذري داخل رسائل التأكيد — أصلح ما تفرضه هذه الأدلة لا ما تخمّنه):\n")
-            r.testEvidence.take(12).forEach { sb.append("  - ").append(it).append('\n') }
+            r.testEvidence.take(MAX_EVIDENCE).forEach { sb.append("  - ").append(it).append('\n') }
         }
         sb.append("\nالتالي: صحّح الملفات أعلاه (file_apply_patch/code_patch) ← تحقق (code_doctor) ← ")
         sb.append("github_push_workspace ← أنشئ PR أو شغّل CI إن لزم ثم github_wait_run. إن لم يتضح السبب فتوقف واذكر السجل بدل التجربة العمياء.")
