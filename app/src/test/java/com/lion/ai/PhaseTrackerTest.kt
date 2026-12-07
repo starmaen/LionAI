@@ -267,4 +267,20 @@ class PhaseTrackerTest {
         assertNull(t.blockReason("github_push_workspace"))
     }
 
+    // ── سقف دورات إصلاح البناء: توقف صادق بدل دوران diagnose/fix/fail بلا نهاية ──
+    @Test fun buildFixCyclesStopAfterLimitInsteadOfLooping() {
+        val t = PhaseTracker()
+        t.onTool("github_push_workspace", true)
+        repeat(3) {
+            t.onBuild(false, true, false)
+            assertTrue(t.directive().contains("build_diagnose"))
+            t.onTool("github_push_workspace", true)
+        }
+        assertEquals(3, t.buildFixCycles)
+        t.onBuild(false, true, false)
+        assertEquals(4, t.buildFixCycles)
+        // بعد تجاوز السقف: توجيه التوقف الصادق بدل طلب دورة إصلاح جديدة
+        assertTrue(t.directive().contains("توقف"))
+        assertTrue(t.directive().contains("دورة إصلاح جديدة"))
+    }
 }
