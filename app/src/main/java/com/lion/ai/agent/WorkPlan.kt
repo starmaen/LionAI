@@ -44,8 +44,16 @@ internal object WorkPlan {
             steps += VERIFY to "تحقق من النتيجة (gate_run أو code_doctor أو file_diff)"
             steps += FINISH to "لخّص النتيجة الفعلية و task_complete"
         } else {
-            steps += CLONE to "github_clone مرة واحدة، أول فعل على المستودع (لا قراءة عن بُعد قبله)"
-            if (BUILD_FAILED.containsMatchIn(request)) steps += DIAG to "سجل البناء الفاشل مرة واحدة (build_diagnose)"
+            // LION-CLONE-FAIL-6: مهام إصلاح البناء تُستنسَخ من فرع البناء الفاشل لا الافتراضي؛
+            // كان الاستنساخ من الفرع الافتراضي يجعل المزود يصلح كوداً لا يحوي التراجع المطلوب
+            // ثم يدفع إلى فرع فشل آخر فيعود الخطأ نفسه (نمطٍ لاحظناه في دورة بناء 1044).
+            val fixBuild = BUILD_FAILED.containsMatchIn(request)
+            steps += CLONE to if (fixBuild)
+                "github_clone مرة واحدة على فرع البناء الفاشل (head_branch من نتيجة github_wait_run/build_diagnose) لا الافتراضي، أول فعل على المستودع"
+            else
+                "github_clone مرة واحدة، أول فعل على المستودع (لا قراءة عن بُعد قبله)"
+            if (fixBuild) steps += DIAG to
+                "build_diagnose مرة واحدة: خذ المهمة الفاشلة والأدلة الحرفية (expected/actual) وحدد الجذر قبل أي تعديل"
             steps += READ to "اقرأ من النسخة المستنسخة ما يلزم دفعة واحدة ولا تُعد القراءة"
             steps += BRANCH to "github_create_branch لفرع عمل قبل أي تعديل"
             steps += EDIT to "كل الإصلاحات دفعة واحدة داخل النسخة المستنسخة"
