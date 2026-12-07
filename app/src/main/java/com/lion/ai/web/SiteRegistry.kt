@@ -47,7 +47,8 @@ object SiteRegistry {
         return when {
             t in CATEGORIES -> t
             Regex("فيلم|افلام|أفلام|مسلسل|movie|film|series|tv").containsMatchIn(t) -> "movies"
-            Regex("اغن|أغن|موسيق|صوت|music|song|audio").containsMatchIn(t) -> "music"
+            // «اغاني/أغاني» لا تحوي «اغن» المتتابعة (ألف بين الغين والنون)؛ لذا صيغ الكلمة كاملة هنا
+            Regex("اغان|أغان|اغني|أغني|اغنا|أغنا|اغن|أغن|موسيق|صوت|music|song|audio").containsMatchIn(t) -> "music"
             Regex("رياض|مباراة|مباريات|بث|sport|live|match").containsMatchIn(t) -> "sports"
             Regex("تطبيق|تطبيقات|متجر|app|store|apk").containsMatchIn(t) -> "apps"
             Regex("خبر|اخبار|أخبار|news").containsMatchIn(t) -> "news"
