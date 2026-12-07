@@ -12,6 +12,9 @@ import com.lion.ai.agent.TextNorm
  * وتأريض الأخبار (WebNews/WebGrounding) ومزودو الويب.
  *
  * كل الأنماط على النص المطبَّع بـ TextNorm.forMatch (بلا تشكيل، أ/إ→ا، ة→ه، ى→ي).
+ *
+ * إصلاح: الطلبات «الأمرية» بلا علامة استفهام ولا كلمة حداثة («قدّم جدول مباريات البطولات الأوروبية»،
+ * «اعرض نتائج الدوري») كانت تُصنَّف NONE فلا تُفتح أدوات الويب. صار الموضوع + (كلمة بيانات أو فعل طلب) كافياً.
  */
 internal object LiveInfo {
     enum class Kind { NONE, NEWS, FACT }
@@ -22,9 +25,10 @@ internal object LiveInfo {
     )
 
     private val SPORTS = Regex(
-        "(رياضه|رياضيه|كره القدم|كره السله|مباراه|مباريات|دوري|كاس العالم|كاس|بطوله|لاعب|لاعبين|مدرب المنتخب|انتقالات|ترتيب الفرق|ترتيب الدوري|" +
+        "(رياضه|رياضيه|كره القدم|كوره|كره السله|مباراه|مباريات|دوري|كاس العالم|كاس|بطوله|بطولات|ابطال|لاعب|لاعبين|مدرب المنتخب|انتقالات|ترتيب الفرق|ترتيب الدوري|" +
             "sport|football|soccer|\\bnba\\b|\\bnfl\\b|\\bufc\\b|\\bf1\\b|tennis|cricket|fixture|standings|transfer|" +
-            "champions league|premier league|world cup|la liga|score of|final score)"
+            "champions league|europa league|conference league|uefa|bundesliga|serie a|ligue 1|" +
+            "premier league|world cup|la liga|score of|final score)"
     )
 
     private val POLITICS = Regex(
@@ -54,6 +58,18 @@ internal object LiveInfo {
             "currently|right now|today|tonight|yesterday|this week|recent|latest|newest|live)"
     )
 
+    /** كلمات «بيانات حيّة» تتغير مع الزمن: جداول ومواعيد ونتائج وترتيب. */
+    private val DATA_WORDS = Regex(
+        "(جدول|جداول|مواعيد|موعد|نتائج|نتيجه|ترتيب|هدافين|تشكيله|تشكيل|برنامج المباريات|" +
+            "schedule|fixtures?|results?|\\btable\\b|scores?|line-?ups?|kick-?off|matchday|matches)"
+    )
+
+    /** أفعال طلب بيانات («قدّم/اعرض/اعطني/هات/ابحث…») بلا علامة استفهام. */
+    private val REQUEST_VERB = Regex(
+        "(?<![\\p{L}])(?:قدم|اعطني|اعطيني|هات|اريد|ابي|ابغي|اعرض|اعرضي|ارني|وريني|ابحث|دور|اظهر|لخص لي|" +
+            "show|give|list|find|get|provide|tell)(?![\\p{L}])"
+    )
+
     /** إنشاء/كتابة نص أو شرح مفهوم: لا يحتاج الويب ما لم يطلب حداثة صراحة. */
     private val CREATIVE = Regex(
         "(?<![\\p{L}])(?:اكتب|ترجم|لخص|صغ|اشرح|عرف|write|translate|summari[sz]e|compose|draft|define|explain)(?![\\p{L}])"
@@ -72,7 +88,13 @@ internal object LiveInfo {
         // طلب كتابة/ترجمة/شرح بلا طلب حداثة أو خبر: نص عادي.
         if (creative && !news && !recent) return Kind.NONE
         if (news) return Kind.NEWS
-        if (hasTopic(n) && (recent || n.contains('؟') || n.contains('?') || TOPIC_QUESTION.containsMatchIn(n))) return Kind.NEWS
+        if (hasTopic(n) && (
+                recent || n.contains('؟') || n.contains('?') ||
+                    TOPIC_QUESTION.containsMatchIn(n) ||
+                    DATA_WORDS.containsMatchIn(n) ||
+                    REQUEST_VERB.containsMatchIn(n)
+                )
+        ) return Kind.NEWS
         if (CURRENT_HOLDER.containsMatchIn(n)) return Kind.FACT
         if (ECON_WEATHER.containsMatchIn(n)) return Kind.FACT
         return Kind.NONE
