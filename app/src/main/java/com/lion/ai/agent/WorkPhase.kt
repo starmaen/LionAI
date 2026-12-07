@@ -40,6 +40,13 @@ internal class PhaseTracker {
     private val cloneTargets = mutableSetOf<String>()
     /** عدد مرات منع كل بوابة ميكانيكية؛ بعد [GATE_LIMIT] تُرفع البوابة بدل دوران بلا نهاية (سبب حلقة استنساخ/تعديل/فحص). */
     private val gateHits = mutableMapOf<String, Int>()
+    /**
+     * دورات «إصلاح البناء» المنتهية بفشل. كل بناء فاشل يزيد العداد؛ بعد [BUILD_FIX_LIMIT] يتوقف التوجيه
+     * عن طلب دورة إصلاح جديدة ويوجّه للتوقف الصادق — كان دوران diagnose/fix/push/fail يستهلك ميزانية
+     * الساعة كاملة بلا تقدّم لأن الفشل المتكرر لم يكن محسوباً على الإطلاق.
+     */
+    var buildFixCycles = 0
+        private set
 
     fun recordBlock(name: String) {
         val tool = name.removePrefix("github_")
@@ -99,7 +106,7 @@ internal class PhaseTracker {
         if (stale) return
         when {
             noRun -> ciMissing = true
-            failed -> { buildBroken = true; ciMissing = false; go(Phase.BUILD_FAILED) }
+            failed -> { buildBroken = true; buildFixCycles++; ciMissing = false; go(Phase.BUILD_FAILED) }
             passed -> { buildBroken = false; ciMissing = false; unverifiedPush = false; go(Phase.BUILD_OK) }
         }
     }
@@ -139,7 +146,12 @@ internal class PhaseTracker {
             ciMissing -> "لم تُعثر عملية بناء: شغّل github_dispatch على الفرع ثم انتظر نتيجتها؛ غياب التشغيل ليس دليلاً على غياب CI."
             else -> "المرحلة: دفع. التالي: github_wait_run لمتابعة البناء على الفرع، ولا تعلن الاكتمال قبل نتيجته."
         }
-        Phase.BUILD_FAILED -> "المرحلة: إصلاح البناء. التالي: build_diagnose على السجل، صحّح الأخطاء دفعة واحدة، ادفع للفرع نفسه، ثم github_wait_run."
+        Phase.BUILD_FAILED -> if (buildFixCycles > BUILD_FIX_LIMIT)
+            "⚠️ فشل البناء ${buildFixCycles} مرات رغم الإصلاحات. توقف الآن: أبلغ المستخدم بالخطأ الحرفي المتبقي وما جُرّب " +
+                "والسبب الأرجح ونقطة الاستئناف، ولا تبدأ دورة إصلاح جديدة بلا دليل جديد — الدوران بلا معلومة جديدة هدر."
+        else
+            "المرحلة: إصلاح البناء. التالي: build_diagnose على السجل، خذ الأدلة الحرفية (expected/actual) وحدد الجذر، " +
+                "صحّح الأخطاء دفعة واحدة، ادفع للفرع نفسه، ثم github_wait_run."
         Phase.BUILD_OK -> {
             val pre = if (prOpened) "" else "github_create_pr أولاً، ثم "
             "المرحلة: بناء ناجح. التالي: " + pre + "github_merge_pr مباشرة: تظهر للمستخدم بطاقة موافقة واضحة " +
@@ -191,6 +203,8 @@ internal class PhaseTracker {
 
     private companion object {
         const val GATE_LIMIT = 2
+        /** سقف دورات إصلاح البناء قبل التوجيه للتوقف الصادق (كل فشل بناء = دورة). */
+        const val BUILD_FIX_LIMIT = 3
         val PUSH = setOf("push_workspace", "commit_files", "write_file", "delete_file")
         /** أدوات القراءة الفعلية (ملف/بحث/شجرة/ويب) التي تُحسب لبند «قراءة» في الخطة. */
         val READS = setOf(
