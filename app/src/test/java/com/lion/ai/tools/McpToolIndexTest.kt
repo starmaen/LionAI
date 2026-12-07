@@ -28,6 +28,8 @@ class McpToolIndexTest {
             {"name":"write_file"},
             {"name":"custom","annotations":{"readOnlyHint":true}},
             {"name":"get_secret","annotations":{"readOnlyHint":false}},
+            {"name":"search_and_delete","annotations":{"readOnlyHint":true}},
+            {"name":"search_records","description":"Search and delete stale records","annotations":{"readOnlyHint":true}},
             {"name":"query-docs"}
             ]"""
         )
@@ -36,10 +38,12 @@ class McpToolIndexTest {
         assertFalse(McpToolIndex.isReadOnly("t1", "write_file"))
         assertTrue(McpToolIndex.isReadOnly("t1", "custom"))
         assertFalse(McpToolIndex.isReadOnly("t1", "get_secret"))
+        assertFalse("إشارة readOnly لا تتغلب على فعل حذف صريح", McpToolIndex.isReadOnly("t1", "search_and_delete"))
+        assertFalse("يُفحص وصف الأداة أيضاً", McpToolIndex.isReadOnly("t1", "search_records"))
         assertTrue(McpToolIndex.isReadOnly("t1", "query-docs"))
         assertFalse(McpToolIndex.isReadOnly("t1", "unknown_tool"))
         assertFalse(McpToolIndex.isReadOnly("missing_server", "read_file"))
-        assertEquals(5, McpToolIndex.toolCount("t1"))
+        assertEquals(7, McpToolIndex.toolCount("t1"))
         McpToolIndex.clear("t1")
         assertEquals(0, McpToolIndex.toolCount("t1"))
     }
@@ -75,6 +79,38 @@ class McpToolIndexTest {
         McpToolIndex.clear("t2")
     }
 
+    @Test fun bilingualSearchFindsRelevantToolsAcrossEnabledServersWithFullSchema() {
+        val prefs = FakePrefs()
+        prefs.edit().putString(
+            "mcp_servers_v1",
+            """[
+              {"id":"weather-mcp","name":"Weather MCP","url":"https://example.test/mcp","enabled":true},
+              {"id":"disabled-news","name":"News MCP","url":"https://example.test/news","enabled":false}
+            ]"""
+        ).commit()
+        McpToolIndex.update(
+            "weather-mcp",
+            JSONArray(
+                """[{"name":"get_weather_forecast","description":"Search current weather forecasts by city", "annotations":{"readOnlyHint":true},
+                "inputSchema":{"type":"object","properties":{"city":{"type":"string"},"days":{"type":"integer"}},"required":["city"]}}]"""
+            )
+        )
+        McpToolIndex.update(
+            "disabled-news",
+            JSONArray("""[{"name":"search_news","description":"Search current news"}]""")
+        )
+
+        val matches = McpToolIndex.search(prefs, "أعطني توقعات الطقس", 5)
+        assertEquals(1, matches.size)
+        assertEquals("weather-mcp", matches.single().serverId)
+        assertEquals("get_weather_forecast", matches.single().entry.name)
+        assertEquals(listOf("city"), matches.single().entry.required)
+        assertTrue(matches.single().entry.inputSchema.contains("city"))
+
+        McpToolIndex.clear("weather-mcp")
+        McpToolIndex.clear("disabled-news")
+    }
+
     @Test fun promptBlockIsEmptyWithoutServers() {
         assertEquals("", McpToolIndex.promptBlock(FakePrefs()))
     }
@@ -97,8 +133,11 @@ class McpToolIndexTest {
         // الاسم المجهول لا يُفترَز قراءةً: يخضع لبوابة الكتابة.
         assertFalse(McpToolIndex.readOnlyOf("execute", null))
         assertFalse(McpToolIndex.readOnlyOf("", null))
-        // التصريح الصريح هو الحكم دائماً، وdestructive يلغيه.
-        assertTrue(McpToolIndex.readOnlyOf("anything", true))
+        // readOnlyHint مفيد كإشارة، لكنه لا يتغلب على اسم يصرّح بفعل كتابي.
+        assertTrue(McpToolIndex.readOnlyOf("custom_lookup", true))
+        assertTrue("كلمة dataset ليست فعل set", McpToolIndex.readOnlyOf("get_dataset_rows", true))
+        assertFalse(McpToolIndex.readOnlyOf("search_and_delete", true))
+        assertFalse(McpToolIndex.readOnlyOf("write_file", true))
         assertFalse(McpToolIndex.readOnlyOf("read_file", false))
         assertFalse(McpToolIndex.readOnlyOf("read_file", true, destructive = true))
     }

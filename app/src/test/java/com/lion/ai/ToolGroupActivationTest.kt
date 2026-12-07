@@ -64,6 +64,18 @@ class ToolGroupActivationTest {
         assertTrue(ToolGroup.MEDIA in g)
     }
 
+    @Test fun liveInfoTaskExposesSelectiveMcpDiscoveryWhenServersAreEnabled() {
+        val p = prefs().apply {
+            edit().putString(
+                "mcp_servers_v1",
+                """[{"id":"weather","name":"Weather MCP","url":"https://example.test/mcp","enabled":true}]"""
+            ).apply()
+        }
+        val groups = AiTools.groupsFor("ما حالة الطقس اليوم؟", p)
+        assertTrue("الطلب الحي يفتح البحث الانتقائي في MCP", ToolGroup.MCP in groups)
+        assertTrue("لا تتغير أدوات الويب الموجودة", ToolGroup.WEB in groups)
+    }
+
     @Test fun newsImageRequestActivatesWebGroup() {
         val g = AiTools.groupsFor("أرفق صورة مع خبر اقتصادي جديد", prefs())
         assertTrue(ToolGroup.WEB in g)

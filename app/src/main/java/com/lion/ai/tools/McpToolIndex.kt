@@ -4,6 +4,7 @@ import android.content.SharedPreferences
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -17,7 +18,16 @@ object McpToolIndex {
         val params: String,
         val description: String,
         val readOnly: Boolean,
-        val required: List<String> = emptyList()
+        val required: List<String> = emptyList(),
+        /** مخطط الإدخال الكامل من tools/list ليراه الوكيل عند العثور على الأداة. */
+        val inputSchema: String = "{}"
+    )
+
+    data class ToolMatch(
+        val serverId: String,
+        val serverName: String,
+        val entry: Entry,
+        val score: Int
     )
 
     private class Snapshot(val at: Long, val tools: List<Entry>)
@@ -43,35 +53,58 @@ object McpToolIndex {
      */
     private val READ_VERBS = setOf(
         "get", "list", "read", "search", "query", "fetch", "resolve",
-        "find", "ask", "describe", "lookup", "view", "inspect", "download"
+        "find", "ask", "describe", "lookup", "view", "inspect"
     )
 
     /**
-     * أي شارة كتابة في أي موضع من الاسم تلغي افتراض «قراءة فقط» — حتى لو بدأ الاسم بفعل قراءة.
-     * كانت القاعدة القديمة regex على البداية فقط، فأداة اسمها search_and_delete مرّت كبقراءة.
+     * أي فعل كتابة مستقل في الاسم يلغي افتراض «قراءة فقط» — حتى لو بدأ الاسم بفعل قراءة.
+     * التقسيم إلى رموز يمنع التطابقات الجزئية الكاذبة مثل كلمة dataset مع الفعل set.
      */
-    private val WRITE_TOKEN = Regex(
-        "(write|create|update|delete|del$|remove|destroy|set_|set$|insert|edit|post|put|send|" +
-            "run|exec|deploy|kill|modify|move|rename|patch|add|upload|submit|push|append|apply|" +
-            "invoke|cancel|mark|toggle|start|stop|purge|revoke|grant|replace|clear|overwrite|" +
-            "truncate|drop|paste|cut$|erase|reset|sync|commit|merge)",
-        RegexOption.IGNORE_CASE
+    private val WRITE_VERBS = setOf(
+        "write", "create", "update", "delete", "del", "remove", "destroy", "set", "insert", "edit", "post", "put", "send",
+        "run", "exec", "execute", "deploy", "kill", "modify", "move", "rename", "patch", "add", "upload", "submit", "push",
+        "append", "apply", "invoke", "cancel", "mark", "toggle", "start", "stop", "purge", "revoke", "grant", "replace",
+        "clear", "overwrite", "truncate", "drop", "paste", "cut", "erase", "reset", "sync", "commit", "merge",
+        "save", "install", "publish", "download", "copy", "checkout", "enable", "disable", "transfer",
+        "import", "export", "mount", "unmount", "connect", "disconnect", "subscribe", "unsubscribe", "follow", "comment", "message",
+        "creates", "created", "updates", "updated", "deletes", "deleted", "writes", "written", "removes", "removed",
+        "sends", "sent", "uploads", "uploaded", "adds", "added", "saves", "saved", "installs", "installed",
+        "حذف", "انشاء", "تعديل", "كتابه", "ارسال", "رفع", "تشغيل", "تنفيذ", "اضافه", "حفظ", "تغيير", "دمج", "الغاء", "مسح", "استبدال", "تحديث"
     )
+
+    private val DESCRIPTION_MUTATION_VERBS = WRITE_VERBS - setOf("run", "exec", "execute", "connect", "disconnect")
+
+    private fun hasWriteVerb(name: String): Boolean {
+        val separated = name.replace(Regex("([a-z0-9])([A-Z])"), "\$1 \$2")
+        return searchNorm(separated).split(Regex("[^\\p{L}\\p{N}]+"))
+            .any { it in WRITE_VERBS }
+    }
+
+    private fun describesMutation(description: String): Boolean =
+        searchNorm(description).split(Regex("[^\\p{L}\\p{N}]+"))
+            .any { it in DESCRIPTION_MUTATION_VERBS }
 
     /**
      * قرار «قراءة فقط» كدالة نقية قابلة للاختبار:
-     * التصريح الصريح (readOnlyHint) هو الحكم دائماً؛ destructive يلغيه؛
-     * وعند غياب التصريح: الاسم يجب أن يبدأ بفعل قراءة معروف **ولا** يحمل أي شارة كتابة.
+     * readOnlyHint إشارة فقط: destructive أو فعل كتابة صريح يلغيه؛
+     * وعند غياب التصريح يجب أن يبدأ الاسم بفعل قراءة معروف وألا يحمل أي فعل كتابة.
      * المجهول أو المشكوك فيه = قراءة وكتابة (يخضع لبوابة الكتابة) — الأمان قبل التفاؤل.
      */
-    internal fun readOnlyOf(name: String, declared: Boolean?, destructive: Boolean = false): Boolean {
-        if (destructive) return false
-        if (declared != null) return declared
+    internal fun readOnlyOf(
+        name: String,
+        declared: Boolean?,
+        destructive: Boolean = false,
+        description: String = ""
+    ): Boolean {
         val clean = name.trim()
+        // readOnlyHint إشارة من الخادم وليست تفويضاً أمنياً: شارة كتابة بالاسم أو الوصف
+        // تتغلب عليها حتى لا تمر أداة متغيرة البيانات كبحث تلقائي أو تتخطى بوابة الكتابة.
+        if (destructive || hasWriteVerb(clean) || describesMutation(description)) return false
+        if (declared != null) return declared
         if (clean.isEmpty()) return false
         val firstSegment = clean.split('-', '_', '.').firstOrNull().orEmpty().lowercase()
         if (firstSegment !in READ_VERBS) return false
-        return !WRITE_TOKEN.containsMatchIn(clean)
+        return true
     }
 
     /** دور الخادم المعروف (قراءة/بحث/تحليل/إنشاء) ليختار المزود الخادم المناسب للمهمة من أول نظرة. */
@@ -97,8 +130,18 @@ object McpToolIndex {
             val ann = item.optJSONObject("annotations")
             val hint: Boolean? = if (ann != null && ann.has("readOnlyHint")) ann.optBoolean("readOnlyHint") else null
             val destructive = ann?.optBoolean("destructiveHint", false) == true
-            val readOnly = readOnlyOf(name, hint, destructive)
-            list.add(Entry(name, paramSummary(item), oneLine(item.optString("description"), 110), readOnly, requiredOf(item)))
+            val description = item.optString("description")
+            val readOnly = readOnlyOf(name, hint, destructive, description)
+            list.add(
+                Entry(
+                    name = name,
+                    params = paramSummary(item),
+                    description = oneLine(item.optString("description"), 110),
+                    readOnly = readOnly,
+                    required = requiredOf(item),
+                    inputSchema = item.optJSONObject("inputSchema")?.toString() ?: "{}"
+                )
+            )
         }
         snapshots[serverId] = Snapshot(System.currentTimeMillis(), list)
         failures.remove(serverId)
@@ -167,6 +210,99 @@ object McpToolIndex {
         snapshots[serverId.trim()]?.tools?.firstOrNull { it.name == tool.trim() }
             ?.let { "${it.name}(${it.params})" }.orEmpty()
 
+    /**
+     * بحث محلي سريع في فهرس tools/list لكل الخوادم المفعّلة؛ لا يرسل السؤال إلى أي خادم.
+     * يعيد الأدوات الأقرب للمهمة مع المخطط الكامل كي يستدعي الوكيل mcp_call بلا تخمين.
+     */
+    fun search(prefs: SharedPreferences, query: String, limit: Int = 5): List<ToolMatch> {
+        val servers = runCatching { McpClient.servers(prefs) }.getOrDefault(emptyList())
+            .filter { it.enabled }
+        val byId = servers.associateBy { it.id }
+        val q = query.trim()
+        if (q.length < 2 || byId.isEmpty()) return emptyList()
+        // تحديث الخلفية متوازٍ وغير حاجب. اللقطات الموجودة تُستخدم فوراً، والطلب التالي يرى التحديث.
+        refreshAsync(prefs)
+        val tokens = tokens(q)
+        if (tokens.isEmpty()) return emptyList()
+        val related = relatedTokens(tokens)
+        val catalogDescriptions = byId.keys.associateWith { McpCatalog.byId(it)?.description.orEmpty() }
+        return snapshots.entries.asSequence()
+            .filter { it.key in byId }
+            .flatMap { (serverId, snapshot) ->
+                val server = byId[serverId] ?: return@flatMap emptySequence()
+                snapshot.tools.asSequence().mapNotNull { entry ->
+                    val role = roleOf(serverId).orEmpty()
+                    val catalogDescription = catalogDescriptions[serverId].orEmpty()
+                    val fields = listOf(
+                        entry.name, entry.description, entry.params, entry.inputSchema.take(2_000),
+                        role, server.name, catalogDescription
+                    )
+                    val normalized = fields.map(::searchNorm)
+                    var score = 0
+                    val phrase = searchNorm(q)
+                    if (phrase.length >= 3 && normalized[0].contains(phrase)) score += 10
+                    if (phrase.length >= 4 && normalized[1].contains(phrase)) score += 5
+                    for (token in tokens) {
+                        if (normalized[0].contains(token)) score += 5
+                        if (normalized[1].contains(token)) score += 3
+                        if (normalized[2].contains(token) || normalized[3].contains(token)) score += 1
+                        if (normalized[4].contains(token) || normalized[5].contains(token) || normalized[6].contains(token)) score += 1
+                    }
+                    // توسيع متعدد اللغات محافظ: المرادفات تحسن الاسترجاع العربي/الإنجليزي
+                    // دون أن تلغي وزن الكلمات الأصلية أو تجعل استدعاء الخادم آلياً.
+                    for (token in related) {
+                        if (normalized.any { it.contains(token) }) score += 2
+                    }
+                    if (score < 2) null else ToolMatch(serverId, server.name, entry, score)
+                }
+            }
+            .sortedWith(compareByDescending<ToolMatch> { it.score }.thenBy { it.serverId }.thenBy { it.entry.name })
+            .take(limit.coerceIn(1, 10))
+            .toList()
+    }
+
+    private val QUERY_SYNONYMS = listOf(
+        setOf("طقس", "الطقس", "حرارة", "مناخ", "مطر", "weather", "forecast", "temperature", "climate"),
+        setOf("خبر", "أخبار", "اخبار", "صحافة", "اخر", "آخر", "تطورات", "حديث", "news", "headline", "current events", "latest", "today"),
+        setOf("طب", "طبي", "صحة", "مرض", "دواء", "medical", "health", "clinical", "drug"),
+        setOf("مالي", "مال", "بورصة", "استثمار", "عملة", "finance", "financial", "stock", "market", "currency"),
+        setOf("بحث علمي", "علمي", "ورقة", "دراسة", "academic", "scholarly", "paper", "study", "arxiv", "research", "science", "scientific", "pubmed"),
+        setOf("خريطة", "موقع", "مكان", "عنوان", "map", "geocode", "places", "location", "address"),
+        setOf("ترجمة", "ترجم", "translate", "translation", "language"),
+        setOf("صورة", "صور", "image", "vision", "screenshot", "visual"),
+        setOf("صوت", "تفريغ", "كلام", "audio", "speech", "transcription", "voice"),
+        setOf("فيديو", "مقطع", "video", "youtube", "media"),
+        setOf("أمان", "امان", "ثغرة", "ثغرات", "اختراق", "security", "vulnerability", "vulnerabilities", "sast", "cve"),
+        setOf("قانون", "قانوني", "تشريع", "قضية", "law", "legal", "regulation", "court"),
+        setOf("بيانات", "مجموعة بيانات", "إحصاء", "dataset", "data", "statistics", "analytics"),
+        setOf("توثيق", "وثائق", "مرجع", "مكتبة", "اعتمادية", "documentation", "docs", "reference", "library", "package"),
+        setOf("بحث", "ابحث", "فتش", "search", "find", "lookup", "query")
+    )
+
+    private fun tokens(text: String): List<String> =
+        searchNorm(text).split(Regex("[^\\p{L}\\p{N}]+"))
+            .filter { it.length >= 2 }.distinct().take(16)
+
+    private fun relatedTokens(queryTokens: List<String>): Set<String> {
+        val query = queryTokens.joinToString(" ")
+        val related = linkedSetOf<String>()
+        for (concept in QUERY_SYNONYMS) {
+            val normalized = concept.map(::searchNorm)
+            if (normalized.any { term ->
+                    if (' ' in term) query.contains(term) else term in queryTokens
+                }
+            ) {
+                normalized.flatMapTo(related, ::tokens)
+            }
+        }
+        related.removeAll(queryTokens.toSet())
+        return related
+    }
+
+    private fun searchNorm(text: String): String = text.lowercase(Locale.ROOT)
+        .replace(Regex("[\\u064B-\\u065F\\u0670]"), "")
+        .replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا').replace('ة', 'ه').replace('ى', 'ي')
+
     /** «path*:string, depth:number» — الإلزامي أولاً ويحمل نجمة. */
     fun paramSummary(tool: JSONObject): String {
         val schema = tool.optJSONObject("inputSchema") ?: return ""
@@ -213,8 +349,8 @@ object McpToolIndex {
         refreshAsync(prefs)
         val sb = StringBuilder()
         sb.append("\n\n=== خوادم MCP المتصلة ===\n")
-        sb.append("أدوات حقيقية على خوادم خارجية/محلية؛ استدعِ الأداة بـ mcp_call بالصيغة ")
-        sb.append("{\"server\":\"<المعرّف>\",\"tool\":\"<الأداة>\",\"args\":{...}}. ")
+        sb.append("أدوات حقيقية على خوادم خارجية/محلية؛ عند الحاجة ابحث أولاً بـ mcp_find(query,limit) لاختيار أداة مناسبة من الفهرس الكامل، ")
+        sb.append("ثم استدعها بـ mcp_call بالصيغة {\"server\":\"<المعرّف>\",\"tool\":\"<الأداة>\",\"args\":{...}}. ")
         sb.append("الحقل الذي يليه * إلزامي؛ لا تخمّن وسائط غير مذكورة (mcp_list_tools يعرض التفاصيل). ")
         sb.append("استعملها للبحث والتوثيق وإثراء العمل بدل التخمين، ولا ترسل إليها أسراراً.\n")
         sb.append("قاعدة الاستخدام التلقائي (لا تنتظر أن يذكر المستخدم MCP): للقراءة (رابط/ملف/مستودع) استعمل خادم القراءة قبل التخمين؛ ")
@@ -273,8 +409,8 @@ object McpToolIndex {
         if (servers.isEmpty()) return ""
         val sb = StringBuilder()
         sb.append("\n\n=== خوادم MCP المتصلة ===\n")
-        sb.append("التطبيق مربوط بخوادم معرفة خارجية تعمل بالتأريض التلقائي: قراءة روابط رسالتك ")
-        sb.append("والبحث والتوثيق تتم من هذه الخوادم ثم تُغذّى إليك مع المصادر — لا تدّعِ أنك قرأتها بنفسك. ")
+        sb.append("التطبيق مربوط بخوادم MCP؛ خوادم البحث والتوثيق الملائمة تُستخدم للتأريض التلقائي وتصل المراجع مع المصادر. ")
+        sb.append("في دورة الأدوات اختر الخدمة المناسبة بـ mcp_find ثم استدعِ الأداة الملائمة فقط بـ mcp_call؛ لا تفحص كل الخوادم عشوائياً. ")
         sb.append("هذه الخوادم جزء من عدّتك: لا تطلب من المستخدم تفعيل أدوات أو إذناً باستخدامها ولا أن يسمّي لك الأداة؛ ")
         sb.append("إن احتاج الطلب استدعاءً فعلياً لها فسيفتح التطبيق وضع الأدوات تلقائياً ويتيحها لك لتختار منها ما يناسب.\n")
         for (server in servers) {

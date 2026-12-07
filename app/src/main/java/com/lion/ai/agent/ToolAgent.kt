@@ -276,7 +276,7 @@ object ToolAgent {
         // أدوات تطلبها تعليمات الحلقة نفسها (دمج/تشغيل/تشخيص/حذف): يجب أن يرى المزود مخططها.
         "github_merge_pr", "github_dispatch", "github_get_run", "github_delete_branch",
         "code_doctor", "file_delete", "file_tree", "todo_write", "task_complete",
-        "mcp_call", "mcp_list_tools", "mcp_servers",
+        "mcp_call", "mcp_find", "mcp_list_tools", "mcp_servers",
         "web_search", "news_search", "web_fetch", "web_images", "image_generate", "image_read",
         "media_present", "media_search", "media_fetch", "media_download", "media_library", "media_do"
     )

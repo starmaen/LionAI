@@ -164,6 +164,7 @@
  "mcp_add_server",
  "mcp_call",
  "mcp_catalog",
+ "mcp_find",
  "mcp_list_tools",
  "mcp_ping",
  "mcp_remove_server",

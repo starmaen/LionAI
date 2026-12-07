@@ -433,9 +433,10 @@
   "name": "web_search",
   "group": "web",
   "args": {
-   "query": "..."
+   "query": "...",
+   "engine": "all"
   },
-  "description": "بحث ويب سريع بمصادر",
+  "description": "بحث ويب سريع بمصادر؛ engine اختياري: all|google|bing|yandex|duckduckgo|yahoo|brave|mojeek (الافتراضي كلها معاً)",
   "write": false,
   "connector": null
  },
@@ -443,9 +444,10 @@
   "name": "news_search",
   "group": "web",
   "args": {
-   "query": "..."
+   "query": "...",
+   "category": ""
   },
-  "description": "بحث أخبار حية عبر خلاصات RSS العالمية",
+  "description": "بحث أخبار حية عبر خلاصات RSS العالمية؛ category اختياري: tech|politics|world|science|culture|programming|history|business|sports لمصادر ذلك المجال",
   "write": false,
   "connector": null
  },
@@ -3204,6 +3206,17 @@
   "connector": null
  },
  {
+  "name": "mcp_find",
+  "group": "mcp",
+  "args": {
+   "query": "ابحث عن أدوات تحليل الأخبار والطقس",
+   "limit": 5
+  },
+  "description": "بحث انتقائي محلي في فهرس أدوات كل خوادم MCP المفعّلة، يعيد أفضل الأدوات مع مخططها ووسائطها؛ لا ينفذ الأداة ولا يرسل السؤال للخادم",
+  "write": false,
+  "connector": null
+ },
+ {
   "name": "mcp_add_server",
   "group": "mcp",
   "args": {
@@ -3231,9 +3244,10 @@
   "name": "mcp_list_tools",
   "group": "mcp",
   "args": {
-   "server": "files"
+   "server": "files",
+   "tool": "read_file"
   },
-  "description": "سرد أدوات خادم MCP",
+  "description": "سرد أدوات خادم MCP؛ أرسل tool اختيارياً لعرض مخطط أداة واحدة كاملاً",
   "write": false,
   "connector": null
  },
