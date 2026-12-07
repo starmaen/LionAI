@@ -169,6 +169,41 @@ class PhaseTrackerTest {
         assertTrue(!t.alreadyCloned(""))
     }
 
+    // ── بوابات بروتوكول 2026-12: لا تعديل إلا على فرع عمل، ولا رفع قبل التحقق ──
+    @Test fun editsRequireWorkBranchAfterClone() {
+        val t = PhaseTracker()
+        t.onTool("github_clone", true)
+        assertNotNull(t.blockReason("file_edit"))
+        assertNotNull(t.blockReason("file_apply_patch"))
+        assertNotNull(t.blockReason("file_write"))
+        t.onTool("github_create_branch", true)
+        assertNull(t.blockReason("file_edit"))
+        // قبل الاستنساخ لا تمنع هذه البوابة (منع «لا تعديل قبل الاستنساخ» مسؤولية أخرى)
+        assertNull(PhaseTracker().blockReason("file_edit"))
+    }
+
+    @Test fun pushBlockedUntilLocalEditVerified() {
+        val t = PhaseTracker()
+        t.onTool("github_clone", true); t.onTool("github_create_branch", true)
+        t.onTool("file_edit", true, localMutation = true)
+        assertNotNull(t.blockReason("github_push_workspace"))
+        t.onTool("code_doctor", true, verifyTool = true)
+        assertNull(t.blockReason("github_push_workspace"))
+        // تعديل جديد بعد التحقق يعيد قفل الدفع حتى فحص جديد
+        t.onTool("file_write", true, localMutation = true)
+        assertNotNull(t.blockReason("github_push_workspace"))
+    }
+
+    @Test fun remoteDirectWritesAndReadsNotBlockedByLocalGates() {
+        val t = PhaseTracker()
+        t.onTool("file_edit", true, localMutation = true)
+        assertNull(t.blockReason("github_commit_files"))
+        assertNull(t.blockReason("github_read_file"))
+        // الدفع الوهمي (dry_run) لا يغيّر الحالة أصلاً فلا يفتح ولا يغلق البوابة
+        t.onTool("github_push_workspace", true, dryRun = true)
+        assertNotNull(t.blockReason("github_push_workspace"))
+    }
+
     @Test fun selectsBuildWorkflowInsteadOfCodeql() {
         val workflows = listOf(1L to "CodeQL Security Analysis", 2L to "Build Lion AI APK")
         assertEquals(listOf(2L to "Build Lion AI APK"), buildWorkflows(workflows))

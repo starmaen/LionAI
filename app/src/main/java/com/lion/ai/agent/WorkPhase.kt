@@ -35,6 +35,8 @@ internal class PhaseTracker {
     private var changed = false
     private var unverifiedPush = false
     private var buildBroken = false
+    /** تعديل محلي ناجح لم يُتحقق منه بعد بأداة فحص: يمنع الدفع حتى يجتاز code_doctor/gate_run (لا رفع قبل التحقق). */
+    private var unverifiedEdit = false
     private val cloneTargets = mutableSetOf<String>()
 
     /** PR فُتح تلقائياً أثناء الدفع (BranchFlow.afterWrite): يمنع طلب create_pr ثانية ويُبقي الخطوة التالية صحيحة. */
@@ -65,9 +67,9 @@ internal class PhaseTracker {
             tool == "create_branch" -> { branched = true; go(Phase.BRANCHED) }
             tool == "create_pr" -> prOpened = true
             tool == "merge_pr" -> { unverifiedPush = false; go(Phase.MERGED) }
-            tool in PUSH && !dryRun -> { localDirty = false; buildBroken = false; unverifiedPush = true; ciMissing = false; go(Phase.PUSHED) }
-            localMutation -> { localDirty = true; go(Phase.EDITING) }
-            verifyTool -> { if (phase == Phase.EDITING) go(Phase.VERIFIED) }
+            tool in PUSH && !dryRun -> { localDirty = false; buildBroken = false; unverifiedPush = true; unverifiedEdit = false; ciMissing = false; go(Phase.PUSHED) }
+            localMutation -> { localDirty = true; unverifiedEdit = true; go(Phase.EDITING) }
+            verifyTool -> { unverifiedEdit = false; if (phase == Phase.EDITING) go(Phase.VERIFIED) }
         }
     }
 
@@ -83,7 +85,20 @@ internal class PhaseTracker {
 
     /** سبب منع صريح لخطوة يمنعها ترتيب الدورة، أو null. المنع لا يغيّر شيئاً ولا يُحسب «غير مؤكد». */
     fun blockReason(name: String): String? {
-        if (name.removePrefix("github_") != "merge_pr") return null
+        val tool = name.removePrefix("github_")
+        // بوابة «لا رفع قبل التحقق»: تعديل محلي لم يجتز code_doctor/gate_run بعد لا يُدفع.
+        // (dry_run يتأثر أيضاً: رسالة المنع توجّه للتحقق أولاً، وبعده يمر dry_run والفعلي معاً.)
+        if (tool == "push_workspace" && unverifiedEdit) {
+            return "⛔ لا رفع قبل التحقق: عدّلتَ ملفات لم تُفحص بعد. استدعِ code_doctor أو gate_run على التعديل، " +
+                "وبعد نجاح الفحص أعد github_push_workspace (dry_run أولاً ثم فعلي) إلى فرع العمل."
+        }
+        // بوابة «لا تعديل إلا على فرع عمل»: أي تعديل داخل نسخة مستنسخة قبل إنشاء الفرع يُمنع ميكانيكياً
+        // (بروتوكول المشروع: استنساخ ← فرع ← تعديل ← تحقق ← دفع). بعدها يمر التعديل كما هو.
+        if (tool in LOCAL_EDITS && cloned && !branched) {
+            return "⛔ لا تعديل خارج فرع عمل: أنشئ أولاً فرع عمل بـ github_create_branch ثم أعد التعديل داخل النسخة المستنسخة. " +
+                "(بروتوكول المشروع: استنساخ ← فرع ← تعديل ← تحقق ← دفع ← PR ← بناء)."
+        }
+        if (tool != "merge_pr") return null
         return when {
             buildBroken ->
                 "⛔ لا دمج والبناء فاشل. شخّص بـ build_diagnose، صحّح، ادفع للفرع نفسه، ثم تابع البناء."
@@ -150,6 +165,11 @@ internal class PhaseTracker {
 
     private companion object {
         val PUSH = setOf("push_workspace", "commit_files", "write_file", "delete_file")
+        /** أدوات التعديل المحلي داخل نسخة المستودع المستنسخة: تُمنع قبل إنشاء فرع العمل (بوابة «لا تعديل إلا على الفرع»). */
+        val LOCAL_EDITS = setOf(
+            "file_write", "write_file", "file_append", "file_edit", "file_apply_patch",
+            "file_delete", "file_move", "file_copy", "file_mkdir", "file_unzip", "code_patch"
+        )
         val PR_REQUEST = Regex(
             "(?:\\bPR\\b|pull\\s*request|بول\\s*ريكوست|طلب\\s*(?:سحب|دمج))", RegexOption.IGNORE_CASE
         )
