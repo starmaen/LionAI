@@ -16,11 +16,23 @@ object BuildDiagnose {
     private val FAILED_TEST = Regex("(?m)^(\\S+ > .+ FAILED)$")
     private val RUNNER_PREFIX = Regex("^/home/runner/work/[^/]+/[^/]+/")
 
+    /**
+     * أدلة فشل الاختبارات: رسائل التأكيد (expected/actual) وأسماء الاستثناءات. كانت تُقتطع من التحليل
+     * لأن parseBuildErrors يلتقط أخطاء الملفات فقط — والمزود كان يرى «اختبار فاشل» بلا الدليل الذي
+     * يفصح عن السبب الجذري (مثل: expected:<[music]> but was:<[general]>) فيخمّن ويكرر الفشل.
+     */
+    private val TEST_EVIDENCE = Regex(
+        "(?i)(expected:<|but was:<|org\\.junit\\.ComparisonFailure|java\\.lang\\.AssertionError|" +
+            "org\\.opentest4j\\.AssertionFailedError|AssertionFailedError|assertion failed)"
+    )
+
     class Report(
         val failedTask: String,
         val cause: String,
         val errors: List<String>,
-        val failedTests: List<String>
+        val failedTests: List<String>,
+        /** أسطر إثبات سبب فشل الاختبار (رسائل التأكيد والاستثناءات) بترتيب ظهورها في السجل. */
+        val testEvidence: List<String> = emptyList()
     )
 
     /** ينظّف طوابع GitHub الزمنية وألوان ANSI ليعمل المحلل على أسطر نظيفة. */
@@ -32,7 +44,12 @@ object BuildDiagnose {
         val task = FAILED_TASK.find(text)?.groupValues?.get(1).orEmpty()
         val cause = WENT_WRONG.find(text)?.groupValues?.get(1)?.trim().orEmpty()
         val tests = FAILED_TEST.findAll(text).map { it.groupValues[1].trim() }.distinct().toList()
-        return Report(task, cause, errors, tests)
+        val evidence = LinkedHashSet<String>()
+        text.lineSequence().forEach { line ->
+            val trimmed = line.trim()
+            if (trimmed.isNotEmpty() && TEST_EVIDENCE.containsMatchIn(trimmed)) evidence.add(trimmed.take(300))
+        }
+        return Report(task, cause, errors, tests, evidence.toList())
     }
 
     /** مقتطف ±3 أسطر حول الخطأ إن وُجد الملف في مساحة العمل. */
@@ -63,7 +80,7 @@ object BuildDiagnose {
     fun report(context: Context, raw: String): String {
         if (raw.isBlank()) return "لا يوجد سجل لتحليله."
         val r = analyze(raw)
-        if (r.errors.isEmpty() && r.failedTask.isBlank() && r.failedTests.isEmpty()) {
+        if (r.errors.isEmpty() && r.failedTask.isBlank() && r.failedTests.isEmpty() && r.testEvidence.isEmpty()) {
             val hints = clean(raw).lineSequence()
                 .filter { Regex("(?i)(error|failed|exception|cannot|unresolved)").containsMatchIn(it) }
                 .map { it.trim().take(200) }.distinct().take(15).toList()
@@ -85,6 +102,10 @@ object BuildDiagnose {
         if (r.failedTests.isNotEmpty()) {
             sb.append("• اختبارات فاشلة (").append(r.failedTests.size).append("):\n")
             r.failedTests.take(10).forEach { sb.append("  - ").append(it.take(200)).append('\n') }
+        }
+        if (r.testEvidence.isNotEmpty()) {
+            sb.append("• أدلة الفشل (السبب الجذري داخل رسائل التأكيد — أصلح ما تفرضه هذه الأدلة لا ما تخمّنه):\n")
+            r.testEvidence.take(12).forEach { sb.append("  - ").append(it).append('\n') }
         }
         sb.append("\nالتالي: صحّح الملفات أعلاه (file_apply_patch/code_patch) ← تحقق (code_doctor) ← ")
         sb.append("github_push_workspace ← أنشئ PR أو شغّل CI إن لزم ثم github_wait_run. إن لم يتضح السبب فتوقف واذكر السجل بدل التجربة العمياء.")
