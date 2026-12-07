@@ -35,6 +35,8 @@ internal class PhaseTracker {
     private var changed = false
     private var unverifiedPush = false
     private var buildBroken = false
+    /** تعديل محلي ناجح لم يُتحقق منه بعد بأداة فحص: يمنع الدفع حتى يجتاز code_doctor/gate_run (لا رفع قبل التحقق). */
+    private var unverifiedEdit = false
     private val cloneTargets = mutableSetOf<String>()
 
     /** PR فُتح تلقائياً أثناء الدفع (BranchFlow.afterWrite): يمنع طلب create_pr ثانية ويُبقي الخطوة التالية صحيحة. */
@@ -55,6 +57,11 @@ internal class PhaseTracker {
     /** المرحلة التي تغيّرت منذ آخر استدعاء (للسجل الحي)، أو null. */
     fun takeChange(): Phase? = if (changed) { changed = false; phase } else null
 
+    /** عدد القراءات الناجحة الفعلية (ملف/بحث/شجرة/ويب): يمنع تعليم بند «قراءة» منجزاً بلا قراءة واحدة. */
+    var readCalls = 0
+        private set
+    val hasReads: Boolean get() = readCalls > 0
+
     private fun go(p: Phase) { if (p != phase) { phase = p; changed = true } }
 
     fun onTool(name: String, ok: Boolean, dryRun: Boolean = false, localMutation: Boolean = false, verifyTool: Boolean = false) {
@@ -65,9 +72,10 @@ internal class PhaseTracker {
             tool == "create_branch" -> { branched = true; go(Phase.BRANCHED) }
             tool == "create_pr" -> prOpened = true
             tool == "merge_pr" -> { unverifiedPush = false; go(Phase.MERGED) }
-            tool in PUSH && !dryRun -> { localDirty = false; buildBroken = false; unverifiedPush = true; ciMissing = false; go(Phase.PUSHED) }
-            localMutation -> { localDirty = true; go(Phase.EDITING) }
-            verifyTool -> { if (phase == Phase.EDITING) go(Phase.VERIFIED) }
+            tool in PUSH && !dryRun -> { localDirty = false; buildBroken = false; unverifiedPush = true; unverifiedEdit = false; ciMissing = false; go(Phase.PUSHED) }
+            tool in READS -> readCalls++
+            localMutation -> { localDirty = true; unverifiedEdit = true; go(Phase.EDITING) }
+            verifyTool -> { unverifiedEdit = false; if (phase == Phase.EDITING) go(Phase.VERIFIED) }
         }
     }
 
@@ -83,7 +91,20 @@ internal class PhaseTracker {
 
     /** سبب منع صريح لخطوة يمنعها ترتيب الدورة، أو null. المنع لا يغيّر شيئاً ولا يُحسب «غير مؤكد». */
     fun blockReason(name: String): String? {
-        if (name.removePrefix("github_") != "merge_pr") return null
+        val tool = name.removePrefix("github_")
+        // بوابة «لا رفع قبل التحقق»: تعديل محلي لم يجتز code_doctor/gate_run بعد لا يُدفع.
+        // (dry_run يتأثر أيضاً: رسالة المنع توجّه للتحقق أولاً، وبعده يمر dry_run والفعلي معاً.)
+        if (tool == "push_workspace" && unverifiedEdit) {
+            return "⛔ لا رفع قبل التحقق: عدّلتَ ملفات لم تُفحص بعد. استدعِ code_doctor أو gate_run على التعديل، " +
+                "وبعد نجاح الفحص أعد github_push_workspace (dry_run أولاً ثم فعلي) إلى فرع العمل."
+        }
+        // بوابة «لا تعديل إلا على فرع عمل»: أي تعديل داخل نسخة مستنسخة قبل إنشاء الفرع يُمنع ميكانيكياً
+        // (بروتوكول المشروع: استنساخ ← فرع ← تعديل ← تحقق ← دفع). بعدها يمر التعديل كما هو.
+        if (tool in LOCAL_EDITS && cloned && !branched) {
+            return "⛔ لا تعديل خارج فرع عمل: أنشئ أولاً فرع عمل بـ github_create_branch ثم أعد التعديل داخل النسخة المستنسخة. " +
+                "(بروتوكول المشروع: استنساخ ← فرع ← تعديل ← تحقق ← دفع ← PR ← بناء)."
+        }
+        if (tool != "merge_pr") return null
         return when {
             buildBroken ->
                 "⛔ لا دمج والبناء فاشل. شخّص بـ build_diagnose، صحّح، ادفع للفرع نفسه، ثم تابع البناء."
@@ -117,14 +138,15 @@ internal class PhaseTracker {
 
     /**
      * خطوة طلبها المستخدم صراحةً ولم تُنفَّذ بعد، أو null. هذه الحلقة المفقودة: بعد دفع أو نجاح بناء كان المزود
-     * يكتب ملخصاً ويتوقف دون فتح PR أو دمجه مع أن المستخدم طلبهما. تنبيه حتى 3 مرات ثم يُترك الختام.
+     * يكتب ملخصاً ويتوقف دون فتح PR أو دمجه مع أن المستخدم طلبهما. تنبيه حتى 3 مرات، ثم إنذار أخير صريح
+     * مرة واحدة، بعدها يُترك الختام (لا حلقة دوران لا نهاية).
      * [used] أسماء الأدوات التي استُدعيت في هذه المهمة.
      */
     fun requiredStep(request: String, used: Collection<String>): String? {
-        if (stepNudges >= 3) return null
+        if (stepNudges >= 4) return null
         val pushed = used.any { it.removePrefix("github_") in PUSH }
         val prDone = prOpened || "github_create_pr" in used
-        val step = when {
+        var step = when {
             pushed && !prDone && (PR_REQUEST.containsMatchIn(request) || ciMissing) ->
                 "لم تكتمل المهمة: لا يوجد PR للفرع، والبناء لا يعمل على الفرع بدونه. استدعِ github_create_pr الآن من فرع العمل إلى الفرع الافتراضي، ثم تابع البناء بـ github_wait_run."
             phase == Phase.BUILD_OK && prDone && "github_merge_pr" !in used && MergeIntent.requested(request) ->
@@ -135,7 +157,11 @@ internal class PhaseTracker {
                     "(لا يُدمج شيء دون موافقته)، بدل الاكتفاء بسؤاله نصاً، ثم أعطِ الملخص مع رابط PR."
             else -> null
         }
-        if (step != null) stepNudges++
+        if (step != null) {
+            stepNudges++
+            if (stepNudges >= 4) step += "\n⛔ إنذار أخير: هذه الخطوة طلِبت صراحةً ولم تُنفَّذ رغم ثلاث توجيهات، ولن تُذكَّر بعدها. " +
+                "نفّذها الآن، أو أعلن صراحةً في ملخصك النهائي أنك تركتها وسبب تركها."
+        }
         return step
     }
 
@@ -150,6 +176,16 @@ internal class PhaseTracker {
 
     private companion object {
         val PUSH = setOf("push_workspace", "commit_files", "write_file", "delete_file")
+        /** أدوات القراءة الفعلية (ملف/بحث/شجرة/ويب) التي تُحسب لبند «قراءة» في الخطة. */
+        val READS = setOf(
+            "file_read", "read_file", "file_search", "file_tree", "list_dir",
+            "search_code", "web_search", "web_fetch"
+        )
+        /** أدوات التعديل المحلي داخل نسخة المستودع المستنسخة: تُمنع قبل إنشاء فرع العمل (بوابة «لا تعديل إلا على الفرع»). */
+        val LOCAL_EDITS = setOf(
+            "file_write", "write_file", "file_append", "file_edit", "file_apply_patch",
+            "file_delete", "file_move", "file_copy", "file_mkdir", "file_unzip", "code_patch"
+        )
         val PR_REQUEST = Regex(
             "(?:\\bPR\\b|pull\\s*request|بول\\s*ريكوست|طلب\\s*(?:سحب|دمج))", RegexOption.IGNORE_CASE
         )
