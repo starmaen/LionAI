@@ -177,6 +177,10 @@ object AiTools {
         Def("web_fetch", ToolGroup.WEB, """{"url":"https://...","links":true,"max_chars":12000}""", "جلب صفحة واستخراج النص والروابط والصور"),
         Def("web_search", ToolGroup.WEB, """{"query":"...","engine":"all"}""", "بحث ويب سريع بمصادر؛ engine اختياري: all|google|bing|yandex|duckduckgo|yahoo|brave|mojeek (الافتراضي كلها معاً)"),
         Def("news_search", ToolGroup.WEB, """{"query":"...","category":""}""", "بحث أخبار حية عبر خلاصات RSS العالمية؛ category اختياري: tech|politics|world|science|culture|programming|history|business|sports لمصادر ذلك المجال"),
+        Def("site_add", ToolGroup.WEB, """{"url":"https://site.com","name":"","category":"movies|music|sports|apps|news|general","search":"https://site.com/search?q={q}"}""", "إضافة موقع إلى قاعدة مواقع المستخدم (مرجع للبحث في الأفلام والأغاني والبث الرياضي والتطبيقات وغيرها)؛ search اختياري"),
+        Def("site_list", ToolGroup.WEB, """{"category":""}""", "عرض المواقع المضافة في قاعدة المواقع، مع تصفية بالتصنيف اختيارياً"),
+        Def("site_remove", ToolGroup.WEB, """{"site":"site.com"}""", "حذف موقع من قاعدة المواقع بالرابط أو النطاق أو الاسم"),
+        Def("site_search", ToolGroup.WEB, """{"query":"...","category":""}""", "البحث داخل المواقع المضافة في قاعدة المواقع (يُستعمل لطلب فيلم أو أغنية أو بث مباراة أو تطبيق من مواقع المستخدم)؛ category اختياري"),
         Def("image_generate", ToolGroup.WEB, """{"prompt":"a red lion at sunset, digital art","width":1024,"height":1024}""", "توليد صورة من وصف نصي (الوصف بالإنجليزية يعطي نتيجة أفضل) وحفظها في media/ وعرضها في الدردشة بطاقة قابلة للتنزيل والمشاركة"),
         Def("web_images", ToolGroup.WEB, """{"url":"https://site.com/news-article","query":""}""", "روابط صور حقيقية لعرضها في الرد: url لصفحة خبر (صورة الخبر الرئيسية) أو query لبحث صور حرة؛ تعيد أسطر ![..](..) جاهزة للصق فتظهر للمستخدم"),
         Def("web_api", ToolGroup.WEB, """{"url":"https://...","method":"GET","body":"","content_type":"application/json"}""", "استدعاء API وإرجاع JSON/نص"),
@@ -590,6 +594,12 @@ object AiTools {
                 "خبر|اخبار|news|article|مقال|مقالات|صحيفه|مجله|تقرير)"
         )
         if (web.containsMatchIn(t)) groups.add(ToolGroup.WEB)
+        // قاعدة المواقع: طلب فيلم/أغنية/بث/تطبيق أو إدارة المواقع المضافة يفتح أدوات site_*
+        val siteIntent = Regex(
+            "(مواقعي|المواقع المضافه|قاعده المواقع|اضف موقع|ضيف موقع|احذف موقع|فيلم|افلام|مسلسل|اغنيه|اغاني|اغنيات|" +
+                "بث مباشر|مباراه|مباريات|متجر تطبيقات|متجر|site_add|movie|movies|song|songs|livestream|app store)"
+        )
+        if (siteIntent.containsMatchIn(t)) groups.add(ToolGroup.WEB)
         val liveInfoExtra = Regex(
             "(طقس|غدا|امس|الحالي|فاز|انتهت|مفاوضات|رئيس الوزراء|كاس العالم|الدوري|" +
                 "oscar|champions|election|weather|gold|won|final|happening)"
@@ -1240,6 +1250,9 @@ object AiTools {
         "connector_get" to listOf("path"),
         "connector_request" to listOf("path"),
         "web_fetch" to listOf("url"),
+        "site_add" to listOf("url"),
+        "site_remove" to listOf("site"),
+        "site_search" to listOf("query"),
         "web_search" to listOf("query"),
         "news_search" to listOf("query"),
         "image_generate" to listOf("prompt"),

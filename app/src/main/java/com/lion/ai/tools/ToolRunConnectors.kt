@@ -167,6 +167,29 @@ internal suspend fun AiTools.aiRunConnectors(
                     "• ${it.title}\n${it.url}\n${it.snippet.take(240)}"
                 }
             }
+            "site_add" -> {
+                val url = com.lion.ai.web.SiteRegistry.normalizeUrl(req(args, "url"))
+                if (url == null) "رابط غير صالح. اكتب رابطاً كاملاً مثل https://example.com" else {
+                    val site = com.lion.ai.web.SiteRegistry.Site(
+                        url, args.optString("name").ifBlank { com.lion.ai.web.SiteRegistry.domainOf(url) },
+                        com.lion.ai.web.SiteRegistry.normalizeCategory(args.optString("category")), args.optString("search")
+                    )
+                    val all = com.lion.ai.web.SiteRegistry.withSite(com.lion.ai.web.SiteRegistry.load(ctx.prefs), site)
+                    com.lion.ai.web.SiteRegistry.save(ctx.prefs, all)
+                    "أُضيف الموقع: ${site.name} (${site.domain}) — تصنيف ${site.category}. إجمالي المواقع: ${all.size}."
+                }
+            }
+            "site_list" -> {
+                val list = com.lion.ai.web.SiteRegistry.select(com.lion.ai.web.SiteRegistry.load(ctx.prefs), args.optString("category"))
+                if (list.isEmpty()) "لا مواقع مضافة." else list.joinToString("\n") { "• ${it.name} — ${it.url} [${it.category}]" }
+            }
+            "site_remove" -> {
+                val before = com.lion.ai.web.SiteRegistry.load(ctx.prefs)
+                val after = com.lion.ai.web.SiteRegistry.withoutSite(before, req(args, "site"))
+                com.lion.ai.web.SiteRegistry.save(ctx.prefs, after)
+                if (after.size == before.size) "لم أجد هذا الموقع في القاعدة." else "حُذف. المتبقي: ${after.size}."
+            }
+            "site_search" -> com.lion.ai.web.SiteRegistry.search(ctx.prefs, req(args, "query"), args.optString("category"))
             "news_search" -> {
                 val q = args.optString("query").ifBlank { "أخبار اليوم" }
                 val results = GlobalSearch.searchNews(q, category = args.optString("category"))
