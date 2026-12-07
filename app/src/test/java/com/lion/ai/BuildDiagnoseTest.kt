@@ -47,4 +47,26 @@ class BuildDiagnoseTest {
         ), errors)
     }
 
+    // ── أدلة فشل الاختبارات: expected/actual لا تُقتطع بعد — المزود يرى الجذر الحرفي ──
+    @Test
+    fun capturesTestFailureEvidenceExpectedActual() {
+        val log = listOf(
+            "com.lion.ai.SiteRegistryTest > mapsCategoriesFromArabicAndEnglish FAILED",
+            "    org.junit.ComparisonFailure: expected:<[music]> but was:<[general]>",
+            "1 test completed, 1 failed"
+        ).joinToString("\n")
+        val report = BuildDiagnose.analyze(log)
+        assertEquals(
+            listOf("com.lion.ai.SiteRegistryTest > mapsCategoriesFromArabicAndEnglish FAILED"),
+            report.failedTests
+        )
+        assertTrue(report.testEvidence.any { it.contains("expected:<[music]> but was:<[general]>") })
+    }
+
+    @Test
+    fun evidenceIsDedupedAndCapped() {
+        val log = (1..20).joinToString("\n") { "    expected:<[$it]> but was:<[$it]>" }
+        val evidence = BuildDiagnose.analyze(log).testEvidence
+        assertEquals(1, evidence.size)
+    }
 }
