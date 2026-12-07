@@ -1,5 +1,6 @@
 package com.lion.ai
 
+import com.lion.ai.agent.ToolAgent
 import com.lion.ai.tools.AiTools
 import org.json.JSONObject
 import org.junit.Assert.assertTrue
@@ -18,6 +19,14 @@ class ToolRegistryConsistencyTest {
         for (name in AiTools.PUBLISH_NAMES + AiTools.VERIFY_NAMES + AiTools.DISCOVERY_NAMES) {
             assertTrue("قوائم المراحل تذكر اسماً غير مسجل في السجل: $name", name in known)
         }
+    }
+
+    @Test
+    fun mcpFinderStaysInDiscoveryTopKAndLeanProviderToolset() {
+        assertTrue("mcp_find must remain registered", "mcp_find" in AiTools.knownToolNames())
+        assertTrue("mcp_find must be a discovery tool", "mcp_find" in AiTools.DISCOVERY_NAMES)
+        assertTrue("mcp_find must survive Top-K reduction", "mcp_find" in AiTools.TOPK_ALWAYS)
+        assertTrue("mcp_find must reach constrained API providers", "mcp_find" in ToolAgent.LEAN_TOOLS)
     }
 
     @Test
