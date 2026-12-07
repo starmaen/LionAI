@@ -490,8 +490,13 @@ internal suspend fun AiTools.aiRunGithub(
                 val candidates = if (requestedId <= 0 && explicitWorkflow <= 0) {
                     buildWorkflows(runCatching { GitHubClient.listWorkflows(token, owner, repo) }.getOrDefault(emptyList()))
                 } else emptyList()
-                require(candidates.size <= 1) { "توجد عدة workflows للبناء؛ حدّد workflow_id أو run_id بدقة." }
+                // LION-WAITWF-201: عدة workflows بناء ليست خطأً يرمى به الاستثناء — كان require هنا
+                // يفشل النداء فيكمل المزود بحلقة قراءة workflows وقرارات تخمين. نُلحق بأحدث عملية على
+                // الفرع (نفس سلوك github_get_run) ونخبر المزود بالملاحظة بدل رفض النداء.
                 val workflowId = explicitWorkflow.takeIf { it > 0 } ?: candidates.singleOrNull()?.first
+                val multiWorkflowNote = if (candidates.size > 1)
+                    "\nℹ️ توجد عدة workflows بناء؛ أُلحق بأحدث عملية على الفرع ${branch.ifBlank { "الافتراضي" }}. " +
+                        "حدّد workflow_id أو run_id إن أردت دقة أعلى.\n" else ""
                 val started = System.currentTimeMillis()
                 // الجولة 7: التطبيق يمرر زمن دفعه الفعلي (after_epoch) فلا يفوت البناء المرتبط بالدفع إن تأخر الانتظار.
                 val afterMs = if (args.has("after_epoch")) args.optLong("after_epoch", 0L) else started - 120_000
@@ -519,8 +524,8 @@ internal suspend fun AiTools.aiRunGithub(
                         if (run == null) kotlinx.coroutines.delay(5_000)
                     }
                 }
-                val waitNote = if (attachedByFallback) "\nℹ️ لم تطابق الفلترة الزمنية أي عملية (انحراف ساعة الجهاز عن خادم GitHub غالباً)، " +
-                    "فقُرنا بأحدث عملية على الفرع — تأكد أنها مرتبطة بدفعّك الأخير قبل إعلان النتيجة.\n" else ""
+                val waitNote = (if (attachedByFallback) "\nℹ️ لم تطابق الفلترة الزمنية أي عملية (انحراف ساعة الجهاز عن خادم GitHub غالباً)، " +
+                    "فقُرنا بأحدث عملية على الفرع — تأكد أنها مرتبطة بدفعّك الأخير قبل إعلان النتيجة.\n" else "") + multiWorkflowNote
                 val target = run ?: throw IllegalStateException(
                     "لم أجد عملية بناء حديثة على الفرع ${branch.ifBlank { "الافتراضي" }} بعد الدفع. " +
                         "تذكّر: ملفات build.yml عادة تشغّل البناء على الفرع الأساسي وطلبات السحب فقط، " +
@@ -569,18 +574,19 @@ internal suspend fun AiTools.aiRunGithub(
                     val text = runCatching { GitHubClient.jobLogTail(token, owner, repo, job.id, 500_000) }
                         .getOrElse { "تعذر جلب سجل المهمة: ${it.message.orEmpty().take(150)}" }
                     val report = BuildDiagnose.analyze(text)
-                    val details = (report.errors + report.failedTests).take(15).joinToString("\n")
+                    val details = (report.errors + report.failedTests + report.testEvidence).take(15).joinToString("\n")
                     "===== ${job.name} (${job.conclusion}) =====\n" +
                         if (details.isNotBlank()) details else text.takeLast(8_000)
                 }
                 buildString {
                     append("❌ فشل البناء #${current.number} (${current.conclusion}). run_id=${current.id}\n")
                     append("🔗 ").append(current.htmlUrl).append('\n')
-                    if (attachedByFallback) append(waitNote)
+                    if (attachedByFallback || multiWorkflowNote.isNotBlank()) append(waitNote)
                     append(runSummary(current)).append('\n')
                     append(failed.joinToString("\n") { "• ${it.name}: ${it.conclusion}" })
                     if (logs.isNotBlank()) append("\n\nسجل الفشل:\n").append(logs.take(16_000))
-                    append("\n\nشخّص العملية نفسها بـ build_diagnose run_id=${current.id}، وأصلح السبب المثبت. إن غاب الدليل اذكر ذلك ولا تكرر المحاولات عشوائياً.")
+                    append("\n\nشخّص العملية نفسها بـ build_diagnose run_id=${current.id}، وأصلح السبب المثبت (الأدلة الحرفية expected/actual). ")
+                    append("إن غاب الدليل اذكر ذلك ولا تكرر المحاولات عشوائياً.")
                 }
             }
             "github_run_logs" -> {
