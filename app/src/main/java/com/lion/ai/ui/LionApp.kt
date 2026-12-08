@@ -1425,6 +1425,19 @@ fun LionApp() {
                 if (live.isEmpty()) "" else
                     "\n\n" + com.lion.ai.web.WebNews.DIRECTIVE + "\n" + com.lion.ai.web.WebNews.formatForTool(live)
             } else ""
+            // LION-MEDIA-AUTO: طلب فيلم/أغنية/بث: نتائج قابلة للتشغيل (مواقع المستخدم أولاً ثم يوتيوب)
+            // تُجلب تلقائياً وتُحقن في طلب كل المزودات (API وويب والضعيف) بعلامة [[MEDIA:رابط]] —
+            // كان المزود يعتذر عن التشغيل لأنه لا يستدعي media_search بنفسه ونتائج الويب لا تشغَّل.
+            // مستقل عن «البحث الموثّق» بإعداده الخاص (media_auto_search، مفعّل افتراضياً).
+            val mediaAutoBlock = if (image == null && chatMode != ChatMode.CODE &&
+                com.lion.ai.media.MediaAutoBlock.enabled(prefs) &&
+                com.lion.ai.media.MediaAutoBlock.shouldBuild(prompt)
+            ) {
+                toolStatus[chatId] = "🔎 أبحث عن نتائج تشغيل من مواقعك ويوتيوب…"
+                withContext(Dispatchers.IO) {
+                    runCatching { com.lion.ai.media.MediaAutoBlock.build(prefs, prompt) }.getOrDefault("")
+                }
+            } else ""
             val driveContext = if (image == null && modeProfile.allowTools &&
                 ConnectorAuth.isConnected(prefs, "google_drive")
             ) {
@@ -1488,7 +1501,7 @@ fun LionApp() {
                 (if (sources.isNotEmpty()) "\n\n" + LLM_GROUNDED_RULES else "") + githubNote + toolsNote +
                 mcpAwareness +
                 continuityBlock
-            val baseLlmPrompt = if (sources.isEmpty()) {
+            val baseLlmPromptBase = if (sources.isEmpty()) {
                 prompt
             } else {
                 // تقسيم الأدوار: مهام التطوير/الكود تنفيذية بالأدوات والمصادر مرجع لها،
@@ -1496,6 +1509,9 @@ fun LionApp() {
                 val devMode = kind == TaskKind.DEV || kind == TaskKind.CODE
                 prompt + "\n\n" + WebGrounding.contextBlock(sources, devMode = devMode)
             }
+            // نتائج الوسائط الجاهزة تُلحق بعد كل شيء فتبقى ظاهرة حتى مع مصادر ويب طويلة.
+            val baseLlmPrompt = if (mediaAutoBlock.isBlank()) baseLlmPromptBase else
+                baseLlmPromptBase + "\n\n" + mediaAutoBlock
             val withDrive = if (driveContext.isNullOrBlank()) baseLlmPrompt else
                 baseLlmPrompt + "\n\n=== بيانات Google Drive من الرابط في رسالة المستخدم ===\n" + driveContext
             val llmPromptBase = if (githubContext.isBlank()) withDrive else
@@ -1523,7 +1539,7 @@ fun LionApp() {
             } else ""
             val llmPrompt = llmPromptBase + opsBrief
             /** ما يُرسل لمزود ويب: رسالة المستخدم (مع نص مرفقه) فقط. */
-            val llmPromptWeb = prompt + mcpWebBlock + liveWebBlock + opsBrief
+            val llmPromptWeb = prompt + mcpWebBlock + liveWebBlock + mediaAutoBlock + opsBrief
             // العقل المركزي يضمن أن لكل مجال مزوداً بديلاً جاهزاً عند فشل المسار الأساسي.
             // في اليدوي: لا يتدخل العقل المركزي إلا إذا فعّل المستخدم «مساعدة العقل المركزي».
             val rescueRoutes = if ((manualMode && RoutePolicy.assistEnabled(prefs)) ||

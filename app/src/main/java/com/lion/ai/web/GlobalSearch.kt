@@ -149,14 +149,15 @@ object GlobalSearch {
         return parseRssItems(xml, 5)
     }
 
-    private fun searchBingWeb(query: String): List<WebSource> {
+    /** Bing ويب — internal ليستفيد منه WebGrounding كاحتياط حين يُحجب DuckDuckGo (403/مهلة). */
+    internal fun searchBingWeb(query: String, max: Int = 4): List<WebSource> {
         val enc = URLEncoder.encode(query, "UTF-8")
-        val html = fetchText("https://www.bing.com/search?q=$enc&count=6") ?: return emptyList()
+        val html = fetchText("https://www.bing.com/search?q=$enc&count=${(max * 2).coerceAtLeast(6)}") ?: return emptyList()
         val itemRegex = Regex(
             """<li class="b_algo"[^>]*>.*?<h2[^>]*><a[^>]*href="([^"]+)"[^>]*>(.*?)</a></h2>.*?(?:<p[^>]*>(.*?)</p>)?""",
             setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
         )
-        return itemRegex.findAll(html).take(4).mapNotNull { m ->
+        return itemRegex.findAll(html).take(max).mapNotNull { m ->
             val url = m.groupValues[1].trim()
             val title = stripHtml(m.groupValues[2])
             val snippet = stripHtml(m.groupValues[3])

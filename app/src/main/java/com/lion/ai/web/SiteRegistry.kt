@@ -181,6 +181,25 @@ object SiteRegistry {
         return if (c.isBlank()) on else normalizeCategory(c).let { cat -> on.filter { it.category == cat } }
     }
 
+    /**
+     * تصفية مرنة للبحث: مواقع التصنيف المطابق أولاً، ثم بقية المواقع المفعّلة.
+     *
+     * سبب الإصلاح («فشل بكل شيء»): select() الصارم كان يُسقط موقعاً أضافه المستخدم
+     * لأفلام وصُنّف «عام» أو خطأً «رياضة» — فيطلب المستخدم فيلماً ولا يُسأل أي موقع
+     * من موقعه، ويعتذر المزود. الآن لا يبقى موقع مفعّل خارج البحث؛ المطابق للتصنيف
+     * يتقدم في الترتيب فقط. دالة نقية قابلة للاختبار.
+     */
+    fun selectWithFallback(list: List<Site>, category: String, max: Int): List<Site> {
+        val on = enabledSites(list)
+        if (on.isEmpty() || max <= 0) return emptyList()
+        val c = category.trim()
+        if (c.isBlank()) return on.take(max)
+        val cat = normalizeCategory(c)
+        val primary = on.filter { it.category == cat }
+        val rest = on.filterNot { it in primary }
+        return (primary + rest).take(max)
+    }
+
     /** تصفية للعرض في الواجهة: كل المواقع (بما فيها المعطّلة) مع تصنيف اختياري. */
     fun selectAll(list: List<Site>, category: String): List<Site> {
         val c = category.trim()
@@ -239,7 +258,8 @@ object SiteRegistry {
         maxSites: Int = 8
     ): List<WebSource> {
         val cat = if (category.isBlank()) guessCategory(query) else category
-        val sites = select(load(prefs), cat).take(maxSites)
+        // تصفية مرنة: مواقع التصنيف المطابق أولاً ثم بقية المواقع المفعّلة (LION-SITE-FALLBACK).
+        val sites = selectWithFallback(load(prefs), cat, maxSites)
         if (sites.isEmpty()) return emptyList()
         val out = ArrayList<WebSource>()
         for (site in sites) {
@@ -353,7 +373,8 @@ object SiteRegistry {
      */
     suspend fun search(prefs: SharedPreferences, query: String, category: String, limitPerSite: Int = 4): String {
         val all = load(prefs)
-        val sites = select(all, category)
+        // تصفية مرنة هنا أيضاً: طلب فيلم على موقع صُنّف خطأً لا يبقى بلا نتائج (LION-SITE-FALLBACK).
+        val sites = selectWithFallback(all, category, 12)
         if (sites.isEmpty()) {
             val off = all.count { !it.enabled }
             return "لا مواقع مفعّلة" + (if (category.isBlank()) "" else " في هذا التصنيف") +

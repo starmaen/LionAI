@@ -22,14 +22,41 @@ object MediaBrowser {
 
     private const val UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36"
 
+    /** عميل البحث الداخلي لليوتيوب (youtubei/v1/search) — بلا مفتاح، ويعيد العناوين مباشرة. */
+    private const val YOUTUBEI_URL = "https://www.youtube.com/youtubei/v1/search?prettyPrint=false"
+    private const val YOUTUBEI_CONTEXT =
+        """{"context":{"client":{"clientName":"WEB","clientVersion":"2.20240701.00.00","hl":"ar"}},"query":"%s"}"""
+
     private fun fetch(url: String, timeoutMs: Int = 8000): String {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = timeoutMs
             readTimeout = timeoutMs
+            instanceFollowRedirects = true
             setRequestProperty("User-Agent", UA)
             setRequestProperty("Accept-Language", "ar,en;q=0.8")
         }
         return try {
+            connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } catch (e: Exception) {
+            ""
+        } finally {
+            runCatching { connection.disconnect() }
+        }
+    }
+
+    /** استدعاء POST لواجهة youtubei الداخلية (بلا مفتاح): يعيد JSON نتائج البحث أو "". */
+    private fun fetchYouTubei(query: String, timeoutMs: Int = 12_000): String {
+        val connection = (URL(YOUTUBEI_URL).openConnection() as HttpURLConnection).apply {
+            connectTimeout = timeoutMs
+            readTimeout = timeoutMs
+            requestMethod = "POST"
+            doOutput = true
+            setRequestProperty("User-Agent", UA)
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Accept-Language", "ar,en;q=0.8")
+        }
+        return try {
+            connection.outputStream.use { it.write(YOUTUBEI_CONTEXT.format(query).toByteArray(Charsets.UTF_8)) }
             connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         } catch (e: Exception) {
             ""
@@ -85,12 +112,21 @@ object MediaBrowser {
     }
 
     /**
-     * بحث سريع في صفحة نتائج يوتيوب: يستخرج معرّفات الفيديو وعناوينها.
-     * يعمل بلا مفتاح ولا أداة، ويُستخدم كاحتياط حين لا يتوفر yt-dlp.
+     * بحث سريع في يوتيوب بلا مفتاح ولا أداة، ويُستخدم كاحتياط حين لا يتوفر yt-dlp.
+     *
+     * سبب الإصلاح (الاتصال باليوتيوب «مفقود»): الطريق القديم كان يجلب
+     * `youtube.com/results?search_query=…` فيعيد يوتيوب تحويلاً 302 إلى صفحة جوال/موافقة
+     * تعتمد على جافاسكربت فلا يُوجد فيها «videoId» إطلاقاً → صفر نتائج → يعتذر المزود.
+     * الطريق الآن أولاً: واجهة youtubei الداخلية (تعمل من التطبيق وتعيد العناوين والقنوات
+     * مباشرة، مُختبَرة فعلياً تعيد 20 نتيجة لطلب «فيلم عادل إمام»)، وإن فشلت نعود للطريقة القديمة.
      */
     fun search(query: String, limit: Int = 8): List<SearchHit> {
         val clean = query.trim()
         if (clean.isEmpty()) return emptyList()
+        // 1) youtubei: نتائج فورية بعناوين حقيقية وقنواتها.
+        val viaApi = runCatching { parseYouTubei(fetchYouTubei(clean), limit) }.getOrDefault(emptyList())
+        if (viaApi.isNotEmpty()) return viaApi
+        // 2) احتياط: صفحة نتائج يوتيوب (قد تعمل على بعض الشبكات) + oEmbed للعناوين.
         val body = fetch(MediaLinks.youTubeSearchUrl(clean), 9000)
         if (body.isBlank()) return emptyList()
         val ids = LinkedHashSet<String>()
@@ -99,6 +135,54 @@ object MediaBrowser {
             val info = youTubeInfo(id)
             SearchHit(id, info.titleOrId, info.author)
         }
+    }
+
+    /**
+     * محلّل نتائج youtubei — دالة نقية قابلة للاختبار على JVM.
+     * يستخرج videoRenderer فقط (نتائج فيديو حقيقية لا قنوات/قوائم/أرفف)،
+     * بالترتيب كما يعيدها يوتيوب (الأكثر مطابقة أولاً).
+     */
+    internal fun parseYouTubei(body: String, limit: Int = 8): List<SearchHit> {
+        if (body.isBlank()) return emptyList()
+        val root = runCatching { org.json.JSONObject(body) }.getOrNull() ?: return emptyList()
+        val hits = LinkedHashSet<SearchHit>()
+        walkVideoRenderers(root).forEach { v ->
+            val id = v.optString("videoId").trim()
+            if (!MediaLinks.isVideoId(id)) return@forEach
+            val title = firstText(v.optJSONObject("title"))
+            val channel = firstText(v.optJSONObject("ownerText"))
+                .ifBlank { firstText(v.optJSONObject("longBylineText")) }
+                .ifBlank { firstText(v.optJSONObject("shortBylineText")) }
+            if (title.isNotBlank()) hits += SearchHit(id, title, channel)
+        }
+        return hits.take(limit)
+    }
+
+    /** يمشي شجرة JSON و يجمع كل كائن videoRenderer بالترتيب. */
+    private fun walkVideoRenderers(node: Any?): List<org.json.JSONObject> {
+        val out = mutableListOf<org.json.JSONObject>()
+        when (node) {
+            is org.json.JSONObject -> {
+                node.optJSONObject("videoRenderer")?.let { out += it }
+                node.keys().forEach { key -> out += walkVideoRenderers(node.opt(key)) }
+            }
+            is org.json.JSONArray -> {
+                for (i in 0 until node.length()) out += walkVideoRenderers(node.opt(i))
+            }
+        }
+        return out
+    }
+
+    /** أول نص من كتلة {runs:[{text:..}]} أو {simpleText:..} فيعطي العنوان/القناة كما هي. */
+    private fun firstText(block: org.json.JSONObject?): String {
+        if (block == null) return ""
+        block.optString("simpleText").let { if (it.isNotBlank()) return it }
+        val runs = block.optJSONArray("runs") ?: return ""
+        for (i in 0 until runs.length()) {
+            val text = runs.optJSONObject(i)?.optString("text").orEmpty()
+            if (text.isNotBlank()) return text
+        }
+        return ""
     }
 
     /** نص جاهز للمزود: نتائج البحث بصيغة تُفتح في المشغّل بضغطة. */

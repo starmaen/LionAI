@@ -459,8 +459,14 @@ object WebGrounding {
     }
 
     private fun searchWeb(query: String, max: Int = 8): List<WebSource> {
-        val url = "https://html.duckduckgo.com/html/?q=${encode(query)}&kl=wt-wt"
-        return parseDuckDuckGoHtml(httpGet(url, "text/html"), max)
+        val ddg = parseDuckDuckGoHtml(
+            httpGet("https://html.duckduckgo.com/html/?q=${encode(query)}&kl=wt-wt", "text/html"), max
+        )
+        if (ddg.isNotEmpty()) return ddg
+        // LION-SEARCH-FALLBACK: DuckDuckGo يُحجب كثيرًا (403/مهلة/كابتشا) فكانت مصادر الويب
+        // العامة فارغة وظهر البحث «معطّلاً». البدائل: Bing ثم Mojeek بلا مفتاح.
+        return runCatching { com.lion.ai.web.GlobalSearch.searchBingWeb(query, max) }.getOrDefault(emptyList())
+            .ifEmpty { runCatching { EngineSearch.search("mojeek", query, max) }.getOrDefault(emptyList()) }
     }
 
     private fun searchDuckDuckGo(query: String): List<WebSource> {
