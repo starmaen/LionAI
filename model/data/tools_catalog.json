@@ -452,6 +452,63 @@
   "connector": null
  },
  {
+  "name": "site_add",
+  "group": "web",
+  "args": {
+   "url": "https://site.com",
+   "name": "",
+   "category": "movies|music|sports|apps|news|politics|society|arts|culture|science|research|devs|general",
+   "search": "https://site.com/search?q={q}",
+   "enabled": true
+  },
+  "description": "إضافة موقع إلى قاعدة مواقع المستخدم (أفلام/أغاني/رياضة/تطبيقات/أخبار/سياسة/مجتمع/فنون/ثقافة/علوم/أبحاث/مطورين/عام)؛ search قالب بحث اختياري، enabled=false يضيفه معطّلاً",
+  "write": false,
+  "connector": null
+ },
+ {
+  "name": "site_list",
+  "group": "web",
+  "args": {
+   "category": "",
+   "all": false
+  },
+  "description": "عرض المواقع المضافة في قاعدة المواقع، مع تصفية بالتصنيف اختيارياً؛ all=true يعرض المعطّلة أيضاً",
+  "write": false,
+  "connector": null
+ },
+ {
+  "name": "site_remove",
+  "group": "web",
+  "args": {
+   "site": "site.com"
+  },
+  "description": "حذف موقع من قاعدة المواقع بالرابط أو النطاق أو الاسم",
+  "write": false,
+  "connector": null
+ },
+ {
+  "name": "site_toggle",
+  "group": "web",
+  "args": {
+   "site": "site.com",
+   "enabled": true
+  },
+  "description": "تفعيل أو تعطيل موقع في قاعدة المواقع: المعطّل يبقى محفوظاً لكنه لا يدخل البحث ولا فهرس المزود",
+  "write": false,
+  "connector": null
+ },
+ {
+  "name": "site_search",
+  "group": "web",
+  "args": {
+   "query": "...",
+   "category": ""
+  },
+  "description": "البحث داخل المواقع المضافة في قاعدة المواقع (يُستعمل لطلب فيلم أو أغنية أو بث مباراة أو تطبيق أو خبر أو بحث علمي من مواقع المستخدم)؛ category اختياري. للبث المباشر: category=sports ثم اكتب [[MEDIA:رابط صفحة البث]] فيستخرج التطبيق البث الحقيقي ويشغّله حيّاً",
+  "write": false,
+  "connector": null
+ },
+ {
   "name": "image_generate",
   "group": "web",
   "args": {
@@ -770,7 +827,7 @@
    "query": "اسم أغنية أو فيلم",
    "limit": 8
   },
-  "description": "بحث يوتيوب: يحوّل الاسم إلى روابط حقيقية بعناوينها (yt-dlp يُثبَّت تلقائياً، وبدون أدوات يعرض بحثاً حيّاً) — يعمل مع أي مزود ضعيف",
+  "description": "بحث وسائط: يجرب مواقع المستخدم المضافة أولاً (أفلام/أغاني/بث مباريات، كل نتيجة بعلامة [[MEDIA:..]]) ثم يوتيوب بعناوينه الحقيقية (yt-dlp يُثبَّت تلقائياً، وبدون أدوات يعرض بحثاً حيّاً) — يعمل مع أي مزود ضعيف",
   "write": false,
   "connector": null
  },

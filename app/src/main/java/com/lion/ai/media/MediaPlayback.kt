@@ -228,7 +228,11 @@ object MediaPlayback {
     fun playStream(context: Context, key: String, streamUrl: String, title: String = "", startSec: Int = 0): Boolean {
         val exo = ensure(context)
         val item = androidx.media3.common.MediaItem.Builder().setUri(streamUrl).apply {
-            if (streamUrl.contains("m3u8")) setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8)
+            // نوع المحتوى الصريح يمنع تشجّع المُختبِر على بثوث HLS/DASH المكتوبة بلا امتداد واضح.
+            when {
+                streamUrl.contains("m3u8") -> setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8)
+                streamUrl.contains("mpd") -> setMimeType(androidx.media3.common.MimeTypes.APPLICATION_MPD)
+            }
         }.build()
         exo.setMediaItem(item)
         if (startSec > 0) exo.seekTo(startSec * 1000L)

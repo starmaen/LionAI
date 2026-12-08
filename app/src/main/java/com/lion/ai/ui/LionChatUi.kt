@@ -44,7 +44,6 @@ import com.lion.ai.agent.ToolMarkup
 import com.lion.ai.agent.WorkVisual
 import com.lion.ai.agent.WorkVisualState
 import com.lion.ai.agent.buildWorkVisuals
-import com.lion.ai.media.MediaPaths
 
 @Composable
 private fun TypingDots() {
@@ -155,15 +154,9 @@ internal fun LionMessageList(
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier) {
-        // شريط الوسائط على الشاشة الرئيسية: أفلام/فيديو المكتبة ومصادر البث المباشر ظاهرة
-        // دائماً فوق المحادثة (كانت مدفونة في ورقة المكتبة فقط) — الضغط يشغّل في المشغّل
-        // الموحّد عبر MediaScreenHost، وزر «المكتبة» يفتح ورقة مكتبة الوسائط.
-        HomeMediaStrip(
-            onPlay = { url, title ->
-                MediaScreenHost.play(MediaPaths.resolve(context, url), title)
-            },
-            onOpenLibrary = { MediaScreenHost.openLibrary() }
-        )
+        // (شريط الوسائط أُزيل بطلب المستخدم 2026-12-09: المكتبة موجودة أصلاً في الإعدادات
+        // تحت «البيئة المحلية»، والبث المباشر يُشغَّل الآن من طلب المزود مباشرة عبر
+        // [[MEDIA:..]] — لا شريط دائم فوق المحادثة.)
         LazyColumn(
             state = listState,
             modifier = Modifier.weight(1f),

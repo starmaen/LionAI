@@ -74,4 +74,25 @@ class StreamExtractTest {
         assertEquals(listOf("https://stream.example.com/embed/2"), StreamExtract.iframes(page, html))
         assertTrue(StreamExtract.candidates(page, html).isEmpty())
     }
+
+    // ── LION-LIVE-EXTRACT-2: روابط البث المهرّبة داخل سكربتات الصفحات ──
+
+    @Test
+    fun jsEscapedSlashesAreUnescaped() {
+        // الشكل الشائع في مواقع البث: الرابط داخل JS بنص مهرَّب `\/` فلا يُرى بمسح عادي.
+        val html = """<script>var s = "https:\/\/cdn.example.com\/live\/ch1\/index.m3u8";</script>"""
+        assertEquals("https://cdn.example.com/live/ch1/index.m3u8", StreamExtract.pick(page, html))
+    }
+
+    @Test
+    fun unicodeEscapedSlashIsUnescaped() {
+        // داخل raw string تبقى `\u002F` كما هي حرفياً — نفس ما تتركه مواقع البث في سكربتاتها.
+        val html = """<script>var s = "https:\u002F\u002Fcdn.example.com\u002Flive\u002Fa.m3u8";</script>"""
+        assertEquals("https://cdn.example.com/live/a.m3u8", StreamExtract.pick(page, html))
+    }
+
+    @Test
+    fun unescapeJsKeepsNormalTextIntact() {
+        assertEquals("normal text https://a.com/x.m3u8", StreamExtract.unescapeJs("normal text https://a.com/x.m3u8"))
+    }
 }

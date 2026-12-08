@@ -110,6 +110,16 @@ private fun mediaPresent(ctx: ToolContext, args: JSONObject): String {
             append("\n(يعمل داخل شاشة التلفزيون بلا مغادرة التطبيق)")
         }
     }
+    // صفحة ويب (صفحة بث مباراة/قناة/حدث): تُفتح في شاشة التلفزيون ويستخرج التطبيق البث الحقيقي
+    // منها تلقائياً (HLS/DASH) ويشغّله حيّاً — لا media_download ولا متصفح أمام المستخدم.
+    if (ref.kind == MediaLinks.Kind.PAGE) {
+        return buildString {
+            append("🔴 صفحة بث/عرض: ").append(title.ifBlank { raw.substringAfterLast('/').ifBlank { raw } })
+            append("\n").append(MediaLinks.marker(raw))
+            append("\n(تُفتح في شاشة التلفزيون ويستخرج التطبيق رابط البث الحقيقي منها ويشغّله حيّاً؛ " +
+                "عند فشل الاستخراج تُفتح الصفحة في متصفح داخلي تلقائياً)")
+        }
+    }
     // رابط مباشر: افحصه أولاً حتى لا يُفتح مشغّل فارغ.
     val probe = runCatching { MediaProbe.check(raw) }.getOrDefault(MediaProbe.Result(raw, MediaProbe.Status.UNKNOWN))
     return buildString {
@@ -122,10 +132,25 @@ private fun mediaPresent(ctx: ToolContext, args: JSONObject): String {
 
 // ===== البحث =====
 
-private fun mediaSearch(ctx: ToolContext, args: JSONObject): String {
+private suspend fun mediaSearch(ctx: ToolContext, args: JSONObject): String {
     val query = args.optString("query").trim().ifBlank { args.optString("q").trim() }
     if (query.isEmpty()) throw IllegalArgumentException("المعامل query مطلوب (اسم الأغنية/الفيلم/الفيديو).")
     val limit = (args.optInt("limit", 8)).coerceIn(1, 15)
+
+    // 0) مواقع المستخدم المفعّلة أولاً (LION-SITE-MEDIA-FIRST): الخيار الأول والمميز في البحث
+    //    عن وسائط — أفلام/أغاني/بث مباريات من مواقعك أنت قبل يوتيوب، بجلب فعلي لصفحات الموقع
+    //    (قالب بحث الموقع ثم مساراته الشائعة ثم مقتطف من أول نتيجة). كل نتيجة بعلامة [[MEDIA:..]]
+    //    فتفتح في شاشة التلفزيون ويستخرج التطبيق البث الحقيقي من صفحة البث تلقائياً.
+    val siteBlock = formatSiteMediaHits(
+        query,
+        runCatching {
+            com.lion.ai.web.SiteRegistry.sources(
+                ctx.prefs, query,
+                com.lion.ai.web.SiteRegistry.guessCategory(query),
+                limitPerSite = 3, maxSites = 6
+            )
+        }.getOrDefault(emptyList())
+    )
 
     // 1) yt-dlp: نتائج دقيقة بروابط وتفاصيل.
     val ytdlp = runCatching {
@@ -135,21 +160,40 @@ private fun mediaSearch(ctx: ToolContext, args: JSONObject): String {
     }.getOrNull()
     if (ytdlp != null && ytdlp.ok) {
         val hits = parseSearchEntries(ytdlp.output)
-        if (hits.isNotEmpty()) return formatHits(query, hits.take(limit), source = "yt-dlp")
+        if (hits.isNotEmpty()) return siteBlock + formatHits(query, hits.take(limit), source = "yt-dlp")
     }
 
     // 2) احتياط بلا أدوات: صفحة نتائج يوتيوب + oEmbed للعناوين.
     val hits = runCatching { MediaBrowser.search(query, limit) }
         .getOrDefault(emptyList())
         .map { SearchHit(it.id, it.url, it.title, it.channel, 0) }
-    if (hits.isNotEmpty()) return formatHits(query, hits, source = "بحث يوتيوب مباشر")
+    if (hits.isNotEmpty()) return siteBlock + formatHits(query, hits, source = "بحث يوتيوب مباشر")
 
     // 3) الملاذ الأخير: بطاقة بحث حيّة تُفتح في المتصفح الداخلي.
+    if (siteBlock.isNotBlank()) return siteBlock + "لو أردت نتائج يوتيوب أيضاً: media_search بلا category."
     return buildString {
         append("🔎 لم أستطع جلب نتائج مؤكدة الآن (شبكة أو أدوات غير جاهزة).\n")
         append("افتح البحث الحيّ من هنا واختر النتيجة التي تريدها:\n")
         append(MediaBrowser.searchPage(query))
         append("\n").append(MediaOps.missingToolHint(MediaRunner.YTDLP, "البحث الحيّ أعلاه يعمل فوراً."))
+    }
+}
+
+/**
+ * صياغة نتائج مواقع المستخدم في البحث عن الوسائط: عنوان + رابط + علامة [[MEDIA:..]] لكل نتيجة.
+ * نقية وقابلة للاختبار بلا شبكة — الشبكة كلها داخل SiteRegistry.sources.
+ */
+internal fun formatSiteMediaHits(query: String, sources: List<com.lion.ai.web.WebSource>): String {
+    if (sources.isEmpty()) return ""
+    return buildString {
+        append("📡 من مواقعك المضافة أولاً («").append(query).append("»):\n")
+        sources.take(8).forEach { s ->
+            append("• ").append(s.title.ifBlank { "نتيجة" }).append('\n')
+                .append("  ").append(s.url).append('\n')
+            if (s.snippet.isNotBlank()) append("  ").append(s.snippet.take(160)).append('\n')
+            append("  ").append(MediaLinks.marker(s.url)).append('\n')
+        }
+        append("الصفحة تُفتح في شاشة التلفزيون، وإن كانت صفحة بث يستخرج التطبيق البث الحقيقي منها ويشغّله.\n\n")
     }
 }
 

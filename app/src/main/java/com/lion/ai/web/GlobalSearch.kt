@@ -68,8 +68,15 @@ object GlobalSearch {
         val bingNewsRss = async(Dispatchers.IO) {
             if (includeNews) runCatching { searchBingNewsRss(q) }.getOrDefault(emptyList()) else emptyList()
         }
+        // مواقع المستخدم المفعّلة (LION-SITES-FIRST): خيار أول ومميز في البحث العام —
+        // نتائج مواقعك أنت (أفلام/أغاني/رياضة/أخبار/أبحاث…) قبل كل محركات الويب العامة،
+        // مع جلب فعلي لصفحات الموقع عبر SiteRegistry.sources. بلا مواقع مفعّلة تعيد قائمة فارغة.
+        val userSites = async(Dispatchers.IO) {
+            runCatching { SiteRegistry.sources(q) }.getOrDefault(emptyList())
+        }
 
         val combined = buildList {
+            addAll(userSites.await())
             addAll(googleRss.await())
             addAll(bingNewsRss.await())
             addAll(hub.await())
@@ -119,9 +126,15 @@ object GlobalSearch {
         val bingNewsRss = async(Dispatchers.IO) { runCatching { searchBingNewsRss(effective) }.getOrDefault(emptyList()) }
         val webNews = async(Dispatchers.IO) { runCatching { WebNews.search(effective) }.getOrDefault(emptyList()) }
         val hub = async(Dispatchers.IO) { runCatching { NewsHub.search(effective, category, limit) }.getOrDefault(emptyList()) }
+        // مواقع المستخدم المفعّلة أولاً هنا أيضاً (أخبار/سياسة/رياضة…) ثم مصادر الأخبار العامة.
+        val userSites = async(Dispatchers.IO) {
+            runCatching { SiteRegistry.sources(effective, category.ifBlank { SiteRegistry.guessCategory(effective) }) }
+                .getOrDefault(emptyList())
+        }
 
         // خلاصات المجال المحدد أولاً (تقنية/علوم/برمجة…) ثم الأخبار العامة.
-        dedupe(hub.await() + googleRss.await() + bingNewsRss.await() + webNews.await()).take(limit.coerceIn(1, 15))
+        dedupe(userSites.await() + hub.await() + googleRss.await() + bingNewsRss.await() + webNews.await())
+            .take(limit.coerceIn(1, 15))
     }
 
     private fun searchGoogleRss(query: String, lang: String): List<WebSource> {

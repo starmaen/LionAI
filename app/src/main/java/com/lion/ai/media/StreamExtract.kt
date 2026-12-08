@@ -45,14 +45,26 @@ object StreamExtract {
         "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
 
     /**
+     * يفكّ التهريب الشائع لروابط البث داخل سكربتات الصفحات (LION-LIVE-EXTRACT-2):
+     * `https:\/\/cdn.example.com\/live\/a.m3u8` في JavaScript تُكتب `\/` و`\u002F` أحياناً،
+     * وبلا فكّها تفلت كل روابط البث من المسح فتذهب الصفحة للمتصفح بدل البث الحيّ.
+     * فكّ `\/` آمن هنا لأننا نمسح الروابط فقط ولا نعيد HTML للمستخدم.
+     */
+    internal fun unescapeJs(html: String): String =
+        html.replace("\\u002F", "/").replace("\\u002f", "/").replace("\\/", "/")
+
+    /**
      * كل روابط البث المرشّحة في الصفحة: مطلقة ثم نسبية (تحلّ على مضيف الصفحة) ثم ملفات
      * مباشرة — بترتيب الظهور وبلا تكرار. الرابط غير الصالح يُسقَط.
+     * يُمسح نص الصفحة بعد فكّ تهريب JavaScript ([unescapeJs]) كي لا تفلت روابط البث المكتوبة
+     * داخل السكربتات بصيغة `\/`.
      */
     fun candidates(pageUrl: String, html: String): List<String> {
+        val text = unescapeJs(html)
         val out = LinkedHashSet<String>()
-        ABSOLUTE.findAll(html).forEach { out += normalize(it.value, pageUrl) }
-        RELATIVE.findAll(html).forEach { out += normalize(it.value, pageUrl) }
-        DIRECT_VIDEO.findAll(html).forEach { out += normalize(it.value, pageUrl) }
+        ABSOLUTE.findAll(text).forEach { out += normalize(it.value, pageUrl) }
+        RELATIVE.findAll(text).forEach { out += normalize(it.value, pageUrl) }
+        DIRECT_VIDEO.findAll(text).forEach { out += normalize(it.value, pageUrl) }
         return out.filter { it.startsWith("http") }.take(24).toList()
     }
 
