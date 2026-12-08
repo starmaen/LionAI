@@ -479,7 +479,10 @@ object AiTools {
     internal val TOPK_ALWAYS = setOf(
         "tools_schema", "tools_groups", "todo_write", "task_complete",
         "file_read", "file_edit", "list_dir", "repo_map", "web_search", "github_repo_overview",
-        "media_present", "media_do", "media_capabilities", "mcp_find"
+                "media_present", "media_do", "media_capabilities", "mcp_find",
+        // LION-SITES-BOUND: البحث في مواقع المستخدم لا يجوز أن يسقطه اقتطاع Top-K:
+        // كان يخرج من القائمة عند الطلبات الطويلة فيجهل المزود وجود المواقع المضافة.
+        "site_search", "site_list"
     )
 
     /**
@@ -888,7 +891,10 @@ object AiTools {
                     .append(". استخدمها عند الحاجة إلى بيانات حقيقية بدل التخمين.\n")
             }
         }
-        if (ToolGroup.MCP in groups && (only == null || "mcp_call" in only)) {
+                // LION-MCP-BOUND: فهرس أدوات MCP كان يُحقن فقط عند تفعيل مجموعة MCP، فبقي كل خادم
+        // أضافه المستخدم يدوياً «وجوداً شكلياً» لا يراه المزوّد. الآن يُحقن متى وُجد خادم مفعّل
+        // فعلاً (promptBlock تعيد "" إن لا خوادم)، لأن قائمة الأدوات نفسها لا تُفلتر بالمجموعة.
+        if (only == null || "mcp_call" in only || "mcp_find" in only) {
             builder.append(McpToolIndex.promptBlock(prefs))
         }
         if (phase != null) {

@@ -1,6 +1,5 @@
 package com.lion.ai.web
 
-import com.lion.ai.core.TimeBox
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -32,18 +31,10 @@ object GlobalSearch {
     private const val CONNECT_TIMEOUT_MS = 4_500
     private const val READ_TIMEOUT_MS = 6_500
 
-    /**
-     * سقف انتظار مواقع المستخدم داخل البحث العام (LION-TIMEBOX).
-     * كان البحث كله ينتظر أبطأ موقع مضاف بلا حد، فيتأخر الجواب دقائق أو لا يصل؛ الآن تصل نتائج
-     * المحركات العامة في زمنها العادي، ومواقعك تُضاف إن وصلت ضمن هذا السقف.
-     */
-    private const val USER_SITES_BUDGET_MS = 8_000L
-
     suspend fun search(
         query: String,
         limit: Int = 10,
-        includeNews: Boolean = false,
-        includeUserSites: Boolean = true
+        includeNews: Boolean = false
     ): List<WebSource> = coroutineScope {
         val q = WebGrounding.buildQuery(query)
         if (q.isBlank()) return@coroutineScope emptyList()
@@ -78,21 +69,14 @@ object GlobalSearch {
             if (includeNews) runCatching { searchBingNewsRss(q) }.getOrDefault(emptyList()) else emptyList()
         }
         // مواقع المستخدم المفعّلة (LION-SITES-FIRST): خيار أول ومميز في البحث العام —
-        // نتائج مواقعك أنت (أفلام/أغاني/رياضة/أخبار/أبحاث…) قبل كل محركات الويب العامة.
-        // LION-TIMEBOX: (1) لا تُطلب إطلاقاً حين يكون الاستعلام نفسه بحثاً داخل نطاق (site:) أو حين
-        // includeUserSites=false — كان SiteRegistry.sources يستدعي هذا البحث بـ"site:النطاق" فيعود
-        // هو لـSiteRegistry.sources فيتكرر الاستدعاء دائرياً بلا نهاية (سبب التأخير بالدقائق)؛
-        // (2) تُطلق في نطاق مستقل بميزانية زمنية فلا يتعطل البحث كله على موقع بطيء.
-        val withSites = includeUserSites && !query.trimStart().startsWith("site:", ignoreCase = true)
-        val userSites = if (withSites) {
-            TimeBox.start(emptyList<WebSource>()) { SiteRegistry.sources(q) }
-        } else {
-            null
+        // نتائج مواقعك أنت (أفلام/أغاني/رياضة/أخبار/أبحاث…) قبل كل محركات الويب العامة،
+        // مع جلب فعلي لصفحات الموقع عبر SiteRegistry.sources. بلا مواقع مفعّلة تعيد قائمة فارغة.
+        val userSites = async(Dispatchers.IO) {
+            runCatching { SiteRegistry.sources(q) }.getOrDefault(emptyList())
         }
-        val sitesFound = userSites?.let { TimeBox.await(it, USER_SITES_BUDGET_MS, emptyList()) }.orEmpty()
 
         val combined = buildList {
-            addAll(sitesFound)
+            addAll(userSites.await())
             addAll(googleRss.await())
             addAll(bingNewsRss.await())
             addAll(hub.await())
@@ -112,13 +96,6 @@ object GlobalSearch {
         }
         dedupe(combined).take(limit.coerceIn(1, 20))
     }
-
-    /**
-     * البحث العام بلا مواقع المستخدم — يستعمله SiteRegistry لبحث «site:النطاق» عبر المحركات
-     * دون أن يعود إلى نفسه (LION-TIMEBOX: كسر الاستدعاء الدائري).
-     */
-    suspend fun searchPublic(query: String, limit: Int = 8): List<WebSource> =
-        search(query, limit, includeNews = false, includeUserSites = false)
 
     /** بحث بمحرك محدد (google|bing|duckduckgo|yandex|yahoo|brave|mojeek)؛ "all"/فارغ = البحث الموحّد. */
     suspend fun searchEngine(engine: String, query: String, limit: Int = 8): List<WebSource> {
@@ -149,14 +126,13 @@ object GlobalSearch {
         val bingNewsRss = async(Dispatchers.IO) { runCatching { searchBingNewsRss(effective) }.getOrDefault(emptyList()) }
         val webNews = async(Dispatchers.IO) { runCatching { WebNews.search(effective) }.getOrDefault(emptyList()) }
         val hub = async(Dispatchers.IO) { runCatching { NewsHub.search(effective, category, limit) }.getOrDefault(emptyList()) }
-        // مواقع المستخدم المفعّلة أولاً هنا أيضاً (أخبار/سياسة/رياضة…) ثم مصادر الأخبار العامة،
-        // بميزانية زمنية (LION-TIMEBOX) كي لا يعلّق موقع بطيء جواب الأخبار.
-        val userSites = TimeBox.start(emptyList<WebSource>()) {
-            SiteRegistry.sources(effective, category.ifBlank { SiteRegistry.guessCategory(effective) })
+        // مواقع المستخدم المفعّلة أولاً هنا أيضاً (أخبار/سياسة/رياضة…) ثم مصادر الأخبار العامة.
+        val userSites = async(Dispatchers.IO) {
+            runCatching { SiteRegistry.sources(effective, category.ifBlank { SiteRegistry.guessCategory(effective) }) }
+                .getOrDefault(emptyList())
         }
-        val sitesFound = TimeBox.await(userSites, USER_SITES_BUDGET_MS, emptyList())
         // خلاصات المجال المحدد أولاً (تقنية/علوم/برمجة…) ثم الأخبار العامة.
-        dedupe(sitesFound + hub.await() + googleRss.await() + bingNewsRss.await() + webNews.await())
+        dedupe(userSites.await() + hub.await() + googleRss.await() + bingNewsRss.await() + webNews.await())
             .take(limit.coerceIn(1, 15))
     }
 

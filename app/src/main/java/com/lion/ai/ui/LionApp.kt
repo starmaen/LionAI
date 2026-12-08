@@ -1492,14 +1492,22 @@ fun LionApp() {
             // وعي MCP لكل المزودين في المسار المباشر (بلا وكيل): يرى النموذج الخوادم المربوطة
             // وأدوارها فيعرف أن التأريض يغذّيه منها، ويطلب تفعيل وضع الأدوات عند حاجة تنفيذية.
             // في وضع الوكيل لا يُحقن: تعليمات الوكيل (AiTools) تحمل الكتلة الكاملة أصلاً.
-            val mcpAwareness = if (!agentRequested) {
+                        val mcpAwareness = if (!agentRequested) {
                 runCatching { McpToolIndex.awarenessBlock(prefs) }.getOrDefault("")
+            } else ""
+            // LION-SITES-AWARE: فهرس مواقع المستخدم المفعّلة كان يُحقن في مسار الوكيل فقط
+            // (ToolAgent)، فالمزود المباشر لا يعرف أن لديه مواقع/بث/أفلام أصلاً فيعتذر أو يخمّن.
+            // الآن يراه كل مزود في رسالة النظام ويوجَّه إلى site_search/web_fetch.
+            val siteAwareness = if (!agentRequested) {
+                runCatching {
+                    com.lion.ai.web.SiteRegistry.indexBlock(com.lion.ai.web.SiteRegistry.load(prefs))
+                }.getOrDefault("")
             } else ""
             val systemPrompt = basePrompt + modeProfile.promptSuffix + projectBlock +
                 (if (toolGroups.isEmpty()) sessionBlock else "") +
                 answerLengthSuffix() +
                 (if (sources.isNotEmpty()) "\n\n" + LLM_GROUNDED_RULES else "") + githubNote + toolsNote +
-                mcpAwareness +
+                mcpAwareness + siteAwareness +
                 continuityBlock
             val baseLlmPromptBase = if (sources.isEmpty()) {
                 prompt
