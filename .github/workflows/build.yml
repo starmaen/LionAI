@@ -168,28 +168,14 @@ jobs:
     - name: Compile androidTest sources
       run: ./gradlew compileDebugAndroidTestKotlin --stacktrace
 
-    # تقرير Lint للقراءة فقط الآن (لا يفشل البناء) لقياس التحذيرات قبل تشديد abortOnError.
-    - name: Android Lint report (non-blocking)
-      continue-on-error: true
-      run: ./gradlew lintDebug --stacktrace
-
     - name: Run unit tests
       run: |
         set -o pipefail
         ./gradlew testDebugUnitTest --stacktrace 2>&1 | tee /tmp/unit-tests.log
 
-    - name: Coverage report (Kover) + summary
-      if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-      run: |
-        ./gradlew koverXmlReport --stacktrace
-        python3 - <<'PY'
-        import xml.etree.ElementTree as ET
-        r = ET.parse("app/build/reports/kover/report.xml").getroot()
-        for c in r.iter("counter"):
-            if c.get("type") == "LINE":
-                m, cv = int(c.get("missed")), int(c.get("covered"))
-                print(f"::notice::Line coverage: {cv / (m + cv) * 100:.1f}% ({cv}/{m + cv} lines)")
-        PY
+    # LION-CI-SPEED: تقرير Lint وتغطية Kover صارا في quality.yml (يعملان بالتوازي بعد دمج main وأسبوعياً):
+    # كانا يضيفان نحو 15 دقيقة (Kover وحده 11 دقيقة لأنه يعيد تشغيل كل الاختبارات) إلى مسار بناء APK
+    # بلا أي فائدة لمن ينتظر الملف. بناء APK الآن: ترجمة، اختبارات، توقيع، فحوص — وفقط.
 
     - name: Report failing tests
       if: failure()
@@ -283,7 +269,5 @@ jobs:
         name: quality-reports
         path: |
           build/reports/detekt/
-          app/build/reports/kover/
-          app/build/reports/lint-results-debug.*
         if-no-files-found: ignore
         retention-days: 14

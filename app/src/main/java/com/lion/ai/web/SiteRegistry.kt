@@ -1,13 +1,13 @@
 package com.lion.ai.web
 
 import android.content.SharedPreferences
-import com.lion.ai.data.ContextHolder
-import com.lion.ai.data.SecurePrefs
+import com.lion.ai.core.TimeBox
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * سجل مواقع يديره المستخدم: يضيف الموقع برابطه ويصنّفه، فيبحث المزود داخل هذه المواقع
@@ -22,6 +22,9 @@ import java.net.URI
  *    المواقع المتاحة قبل أن يقرر البحث — بدل أن يجهلها.
  * 4) [sources] تأريض تلقائي: نتائج من المواقع المفعّلة تُضاف إلى مصادر الرد
  *    كباقي مصادر الويب وMCP، فلا يحتاج المزود استدعاء أداة.
+ * 5) LION-TIMEBOX: [sources] و[search] يعملان على كل المواقع بالتوازي وبميزانية زمنية صارمة
+ *    (كان تسلسلاً بلا مهلة: موقع بطيء أو محجوب = جواب بعد دقائق أو لا جواب)، وبحث «site:» عبر
+ *    GlobalSearch.searchPublic لا searchEngine("all") — كان الأخير يعود إلى [sources] دائرياً.
  *
  * التخزين في التفضيلات كـ JSON؛ المنطق الخالص (تطبيع/تحليل/بناء الاستعلام) بلا اعتماد
  * على أندرويد فيُختبر مباشرة.
@@ -31,7 +34,16 @@ object SiteRegistry {
     const val MAX_SITES = 200
     /** سقف المواقع المعروضة في فهرس المزود (الباقي يُذكر عدداً) كي لا يتضخّم الطلب. */
     const val MAX_INDEX_SITES = 40
-    const val MAX_INDEX_CHARS = 2_400
+    const val MAX_INDEX_CHARS = 3_800
+
+    /** ميزانية التأريض التلقائي (كل المواقع معاً)، تُقتطع النتائج الجزئية عند انتهائها. */
+    const val SOURCES_BUDGET_MS = 7_000L
+
+    /** ميزانية أداة site_search (كل المواقع معاً). */
+    const val SEARCH_BUDGET_MS = 20_000L
+
+    /** حصة الموجة الأولى (مواقع نوع السؤال) من ميزانية التأريض حين يوجد احتياط. */
+    private const val FIRST_WAVE_SHARE_PERCENT = 65L
 
     /** التصنيفات: الستة الأصلية + سبعة تغطي السياسة والمجتمع والفن والثقافة والعلوم والأبحاث والمطورين. */
     val CATEGORIES = listOf(
@@ -110,10 +122,7 @@ object SiteRegistry {
     }
 
     /** يخمّن تصنيفاً من نص السؤال (يُستعمل للتأريض التلقائي)؛ "" إن لم يظهر أي مجال. */
-    fun guessCategory(text: String): String {
-        val c = normalizeCategory(text)
-        return if (c == "general") "" else c
-    }
+    fun guessCategory(text: String): String = SearchRouter.plan(text).primaryCategory
 
     fun parse(json: String?): List<Site> {
         if (json.isNullOrBlank()) return emptyList()
@@ -231,22 +240,25 @@ object SiteRegistry {
     /**
      * فهرس المواقع المفعّلة لرسالة النظام: يجعل المزود يعرف ما لدى المستخدم قبل أن يقرر
      * البحث، ويوجّهه إلى site_search/web_fetch بدل تخمين الروابط. "" إن لا مواقع مفعّلة.
+     *
+     * LION-SITES-STRUCTURED: الفهرس مجمّع بالتصنيفات مع بروتوكول بحث صريح بدل قائمة نطاقات مسطحة،
+     * وهو يطابق خطة [SearchRouter] التي ينفّذها التطبيق نفسه (سياسة ← مواقع السياسة والأخبار،
+     * رياضة/بث ← مواقع الرياضة، أغنية/فيلم ← مواقعها ويوتيوب).
      */
-        fun indexBlock(list: List<Site>, maxChars: Int = MAX_INDEX_CHARS): String {
+    fun indexBlock(list: List<Site>, maxChars: Int = MAX_INDEX_CHARS): String {
         val on = enabledSites(list)
         if (on.isEmpty()) return ""
         val sb = StringBuilder()
-        // LION-SITES-STRUCTURED: فهرس منظّم بالتصنيفات + بروتوكول بحث صريح، بدل قائمة مسطحة
-        // كان المزوّد يقرأها كأسماء نطاقات فقط فلا يعرف أي موقع يخدم أي مجال ولا كيف يبحث فيه.
         sb.append("=== فهرس مواقع المستخدم (").append(on.size).append(" موقعاً مفعّلاً) ===\n")
         sb.append("هذه مواقع حقيقية أضافها المستخدم وتعمل الآن. لا تقل إنك لا تستطيع الوصول إليها.\n")
         sb.append("بروتوكول البحث المنضبط (اتّبعه بهذا الترتيب):\n")
-        sb.append("1) حدّد تصنيف السؤال من القائمة أدناه.\n")
+        sb.append("1) حدّد تصنيف السؤال من القائمة أدناه (سياسة، رياضة، أغاني، أفلام، علوم…).\n")
         sb.append("2) استدعِ site_search مع category=التصنيف وquery=كلمات السؤال الأساسية فقط (بلا حشو).\n")
         sb.append("3) إن أعادت نتائج، افتح أفضل رابط بـ web_fetch واقرأه قبل الإجابة.\n")
         sb.append("4) إن لم تُعِد نتائج، أعد site_search بلا category (يبحث في كل المواقع المفعّلة) قبل أن تعتذر.\n")
-        sb.append("5) اذكر اسم الموقع والرابط في المصادر. لا تخمّن روابط لم تُعِدها الأداة.\n")
-        // تجميع حسب التصنيف بترتيب CATEGORIES الثابت (لا LinkedHashMap عشوائي).
+        sb.append("5) للأغاني والأفلام والبث استعمل media_search: يجمع مواقعك ويوتيوب معاً.\n")
+        sb.append("6) اذكر اسم الموقع والرابط في المصادر. لا تخمّن روابط لم تُعِدها الأداة.\n")
+        // تجميع حسب التصنيف بترتيب CATEGORIES الثابت.
         val shown = on.take(MAX_INDEX_SITES)
         val grouped = CATEGORIES.mapNotNull { cat ->
             val items = shown.filter { it.category == cat }
@@ -260,47 +272,119 @@ object SiteRegistry {
                 sb.append('\n')
             }
         }
-        if (on.size > MAX_INDEX_SITES) sb.append("\n… و").append(on.size - MAX_INDEX_SITES).append(" موقعاً آخر غير معروض هنا.\n")
+        if (on.size > MAX_INDEX_SITES) {
+            sb.append("\n… و").append(on.size - MAX_INDEX_SITES).append(" موقعاً آخر غير معروض هنا.\n")
+        }
         return sb.toString().trim().take(maxChars)
+    }
+
+    /** هل الموقع مطابق لخطة السؤال؟ (تصنيف مطلوب، أو «عام»، أو اسمه/نطاقه يظهر في السؤال) */
+    private fun fitsPlan(site: Site, cats: List<String>, tokens: List<String>): Boolean {
+        if (cats.isEmpty() || site.category == "general" || site.category in cats) return true
+        val hay = normalizeForMatch(site.name + " " + site.domain)
+        return tokens.any { hay.contains(it) }
+    }
+
+    /**
+     * ترتيب مواقع المستخدم لسؤال (LION-ROUTER): من يظهر اسمه في السؤال، ثم تصنيفات الخطة بترتيب
+     * أولويتها، ثم «عام»، ثم البقية. دالة نقية مستقرة قابلة للاختبار؛ لا تُسقط أي موقع مفعّل.
+     */
+    internal fun orderForQuery(list: List<Site>, categories: List<String>, query: String): List<Site> {
+        val on = enabledSites(list)
+        if (on.isEmpty()) return emptyList()
+        val cats = categories.map { normalizeCategory(it) }
+        val tokens = queryTokens(query)
+        fun rank(s: Site): Int {
+            val hay = normalizeForMatch(s.name + " " + s.domain)
+            val nameHit = tokens.any { hay.contains(it) }
+            val idx = cats.indexOf(s.category)
+            val catRank = when {
+                idx >= 0 -> idx
+                s.category == "general" -> cats.size
+                else -> cats.size + 1
+            }
+            return (if (nameHit) 0 else 1000) + catRank
+        }
+        return on.sortedBy { rank(it) }
+    }
+
+    /** موجتا البحث: (المطابق للخطة بحد [max]، والبقية احتياطاً). */
+    internal fun splitWaves(
+        list: List<Site>,
+        categories: List<String>,
+        query: String,
+        max: Int
+    ): Pair<List<Site>, List<Site>> {
+        val ordered = orderForQuery(list, categories, query)
+        if (ordered.isEmpty() || max <= 0) return emptyList<Site>() to emptyList()
+        val cats = categories.map { normalizeCategory(it) }
+        val tokens = queryTokens(query)
+        val matched = ordered.filter { fitsPlan(it, cats, tokens) }
+        val first = (if (cats.isEmpty()) ordered else matched).take(max)
+        val rest = ordered.filterNot { it in first }
+        return first to rest
     }
 
     /**
      * تأريض تلقائي: نتائج من المواقع المفعّلة تُضاف إلى مصادر الرد كباقي مصادر الويب وMCP،
      * فلا يضطر المزود لاستدعاء أداة. تُجرَّب أول [maxSites] موقعاً فقط حفاظاً على الزمن.
+     *
+     * LION-TIMEBOX: كل موقع في مهمة مستقلة بالتوازي، والكل بميزانية [budgetMs]؛ ما جُمع قبل انتهائها
+     * يُسلَّم وما تأخر يُترك. كان التسلسل بلا مهلة يعلّق الجواب دقائق عند موقع بطيء أو محجوب.
      */
     suspend fun sources(
         prefs: SharedPreferences,
         query: String,
         category: String = "",
         limitPerSite: Int = 3,
-        maxSites: Int = 8
+        maxSites: Int = 8,
+        budgetMs: Long = SOURCES_BUDGET_MS,
+        categories: List<String>? = null
     ): List<WebSource> {
-        val cat = if (category.isBlank()) guessCategory(query) else category
-        // تصفية مرنة: مواقع التصنيف المطابق أولاً ثم بقية المواقع المفعّلة (LION-SITE-FALLBACK).
-        val sites = selectWithFallback(load(prefs), cat, maxSites)
-        if (sites.isEmpty()) return emptyList()
-        val out = ArrayList<WebSource>()
-        for (site in sites) {
-            // 1) قالب البحث الخاص بالموقع (searchTemplate): يُجلب فعلياً ويُقتطع منه ما يخص السؤال،
-            //    بدل الاكتفاء بـ site:النطاق الذي يعيد الصفحة الرئيسية غالباً.
-            searchUrl(site, query)?.let { direct ->
-                runCatching { WebGrounding.fetchExcerpt(direct, query) }.getOrNull()?.let { (url, text) ->
-                    out.add(WebSource(site.name + " — بحث الموقع", url, text, origin = "site"))
-                }
-            }
-            // 2) نتائج محرك البحث داخل النطاق (site:) كمسار ثانٍ.
-            val results = runCatching { GlobalSearch.searchEngine("all", engineQuery(site, query), limitPerSite) }
-                .getOrDefault(emptyList())
-                .filter { domainOf(it.url).endsWith(site.domain, ignoreCase = true) }
-            results.forEach { out.add(WebSource(it.title, it.url, it.snippet, origin = "site")) }
-            // 3) قراءة كاملة لصفحة النتيجة الأولى داخل الموقع: تحلّ مشكلة «الصفحة الرئيسية فقط».
-            results.firstOrNull()?.let { first ->
-                runCatching { WebGrounding.fetchExcerpt(first.url, query) }.getOrNull()?.let { (url, text) ->
-                    out.add(WebSource(site.name + " — قراءة كاملة", url, text, origin = "site"))
-                }
+        // التصنيفات: صريحة من المستدعي، أو التصنيف الممرَّر، أو خطة الموجّه من نص السؤال.
+        val cats = categories
+            ?: if (category.isBlank()) SearchRouter.plan(query).siteCategories else listOf(normalizeCategory(category))
+        val (first, rest) = splitWaves(load(prefs), cats, query, maxSites)
+        if (first.isEmpty()) return emptyList()
+        val end = System.currentTimeMillis() + budgetMs
+        // الموجة الأولى: مواقع نوع السؤال. إن وُجد احتياط فلها 65% من الميزانية وتبقى 35% للموجة الثانية.
+        val firstBudget = if (rest.isEmpty()) budgetMs else (budgetMs * FIRST_WAVE_SHARE_PERCENT / 100L)
+        val got = runWave(first, query, limitPerSite, firstBudget)
+        if (got.isNotEmpty() || rest.isEmpty()) return got
+        // لا نتائج من مواقع النوع المطابق: نسأل بقية المواقع المفعّلة بالميزانية المتبقية (لا يُحجب شيء).
+        return runWave(rest.take(maxSites), query, limitPerSite, TimeBox.remaining(end))
+    }
+
+    private suspend fun runWave(sites: List<Site>, query: String, limitPerSite: Int, budgetMs: Long): List<WebSource> {
+        val sinks = sites.map { CopyOnWriteArrayList<WebSource>() }
+        val jobs = sites.mapIndexed { index, site ->
+            TimeBox.start(Unit) { collectSite(site, query, limitPerSite, sinks[index]) }
+        }
+        val end = System.currentTimeMillis() + budgetMs
+        jobs.forEach { TimeBox.await(it, TimeBox.remaining(end), Unit) }
+        return sinks.flatMap { it.toList() }
+    }
+
+    /** مصادر موقع واحد، تُضاف إلى [sink] أولاً بأول فيبقى ما جُمع حتى لو انتهت الميزانية في المنتصف. */
+    private suspend fun collectSite(site: Site, query: String, limitPerSite: Int, sink: MutableList<WebSource>) {
+        // 1) قالب البحث الخاص بالموقع (searchTemplate): يُجلب فعلياً ويُقتطع منه ما يخص السؤال،
+        //    بدل الاكتفاء بـ site:النطاق الذي يعيد الصفحة الرئيسية غالباً.
+        searchUrl(site, query)?.let { direct ->
+            runCatching { WebGrounding.fetchExcerpt(direct, query) }.getOrNull()?.let { (url, text) ->
+                sink.add(WebSource(site.name + " — بحث الموقع", url, text, origin = "site"))
             }
         }
-        return out
+        // 2) نتائج محرك البحث داخل النطاق (site:) كمسار ثانٍ — بلا مواقع المستخدم (لا تداخل دائري).
+        val results = runCatching { GlobalSearch.searchPublic(engineQuery(site, query), limitPerSite) }
+            .getOrDefault(emptyList())
+            .filter { domainOf(it.url).endsWith(site.domain, ignoreCase = true) }
+        results.forEach { sink.add(WebSource(it.title, it.url, it.snippet, origin = "site")) }
+        // 3) قراءة كاملة لصفحة النتيجة الأولى داخل الموقع: تحلّ مشكلة «الصفحة الرئيسية فقط».
+        results.firstOrNull()?.let { first ->
+            runCatching { WebGrounding.fetchExcerpt(first.url, query) }.getOrNull()?.let { (url, text) ->
+                sink.add(WebSource(site.name + " — قراءة كاملة", url, text, origin = "site"))
+            }
+        }
     }
 
     /** كلمات السؤال بعد تطبيع عربي مبسّط — تُستعمل لمطابقة عناوين روابط الموقع. */
@@ -388,11 +472,18 @@ object SiteRegistry {
      * 2) تُقرأ الصفحة الرئيسية كاحتياط لاستخراج روابط مطابقة (يحلّ مشكلة «الصفحة الرئيسية فقط»).
      * 3) يُقتطع نص يخص السؤال من أول نتيجة عبر WebGrounding.fetchExcerpt.
      * 4) محرك البحث (site:) يبقى مساراً أخيراً فقط إن فشل الجلب الفعلي.
+     *
+     * LION-TIMEBOX: المواقع تُفحص بالتوازي وبميزانية [SEARCH_BUDGET_MS]؛ موقع بطيء يظهر بسطر
+     * «تأخّر» ولا يعلّق الباقين (كان تسلسلاً حتى 12 موقعاً × عشرات الجلبات).
      */
     suspend fun search(prefs: SharedPreferences, query: String, category: String, limitPerSite: Int = 4): String {
         val all = load(prefs)
         // تصفية مرنة هنا أيضاً: طلب فيلم على موقع صُنّف خطأً لا يبقى بلا نتائج (LION-SITE-FALLBACK).
-        val sites = selectWithFallback(all, category, 12)
+        val sites = if (category.isBlank()) {
+            orderForQuery(all, SearchRouter.plan(query).siteCategories, query).take(12)
+        } else {
+            selectWithFallback(all, category, 12)
+        }
         if (sites.isEmpty()) {
             val off = all.count { !it.enabled }
             return "لا مواقع مفعّلة" + (if (category.isBlank()) "" else " في هذا التصنيف") +
@@ -400,71 +491,85 @@ object SiteRegistry {
                 ". أضف موقعاً بالأداة site_add (الرابط والاسم والتصنيف)."
         }
         val tokens = queryTokens(query)
-        val out = StringBuilder()
-        for (site in sites.take(12)) {
-            out.append("■ ").append(site.name).append(" (").append(site.domain).append(")\n")
-            val hits = LinkedHashMap<String, String>() // url -> title
-            var fetchedAny = false
+        val picked = sites.take(12)
+        val jobs = picked.map { site ->
+            TimeBox.start("") { searchOneSite(site, query, tokens, limitPerSite) }
+        }
+        val end = System.currentTimeMillis() + SEARCH_BUDGET_MS
+        val parts = jobs.mapIndexed { index, job ->
+            TimeBox.await(job, TimeBox.remaining(end), "").ifBlank {
+                val site = picked[index]
+                "■ " + site.name + " (" + site.domain + ")\n  تأخّر الموقع في الرد أو حجب الطلب؛ افتحه مباشرة: " + site.url + "\n"
+            }
+        }
+        return parts.joinToString("\n").trim()
+    }
 
-            // 1) صفحات بحث الموقع (قالب المستخدم ثم المسارات الشائعة)
-            for (candidate in candidateSearchUrls(site, query)) {
-                val page = runCatching {
-                    withContext(Dispatchers.IO) { WebTools.fetch(candidate, 1_500_000, true) }
-                }.getOrNull() ?: continue
+    /** بحث موقع واحد وإرجاع نصه الجاهز (انظر [search]). */
+    private suspend fun searchOneSite(site: Site, query: String, tokens: List<String>, limitPerSite: Int): String {
+        val out = StringBuilder()
+        out.append("■ ").append(site.name).append(" (").append(site.domain).append(")\n")
+        val hits = LinkedHashMap<String, String>() // url -> title
+        var fetchedAny = false
+
+        // 1) صفحات بحث الموقع (قالب المستخدم ثم المسارات الشائعة — أول 4 فقط حفاظاً على الزمن)
+        for (candidate in candidateSearchUrls(site, query).take(4)) {
+            val page = runCatching {
+                withContext(Dispatchers.IO) { WebTools.fetch(candidate, 1_500_000, true) }
+            }.getOrNull() ?: continue
+            fetchedAny = true
+            page.links.forEach { (label, href) ->
+                if (!domainOf(href).endsWith(site.domain, ignoreCase = true)) return@forEach
+                if (href == candidate) return@forEach
+                if (matchesQuery(label, href, tokens)) hits.putIfAbsent(href, label)
+            }
+            if (hits.size >= limitPerSite) break
+        }
+
+        // 2) الصفحة الرئيسية: روابط مطابقة للسؤال
+        if (hits.size < limitPerSite) {
+            val home = runCatching {
+                withContext(Dispatchers.IO) { WebTools.fetch(site.url, 1_500_000, true) }
+            }.getOrNull()
+            if (home != null) {
                 fetchedAny = true
-                page.links.forEach { (label, href) ->
+                home.links.forEach { (label, href) ->
                     if (!domainOf(href).endsWith(site.domain, ignoreCase = true)) return@forEach
-                    if (href == candidate) return@forEach
                     if (matchesQuery(label, href, tokens)) hits.putIfAbsent(href, label)
                 }
-                if (hits.size >= limitPerSite) break
             }
-
-            // 2) الصفحة الرئيسية: روابط مطابقة للسؤال
-            if (hits.size < limitPerSite) {
-                val home = runCatching {
-                    withContext(Dispatchers.IO) { WebTools.fetch(site.url, 1_500_000, true) }
-                }.getOrNull()
-                if (home != null) {
-                    fetchedAny = true
-                    home.links.forEach { (label, href) ->
-                        if (!domainOf(href).endsWith(site.domain, ignoreCase = true)) return@forEach
-                        if (matchesQuery(label, href, tokens)) hits.putIfAbsent(href, label)
-                    }
-                }
-            }
-
-            // 3) نص يخص السؤال من أول نتيجة (أو من الصفحة الرئيسية)
-            // الترتيب بالأدق أولاً: scoreOf يقيس كلمات السؤال في العنوان (وزن 2) والمسار (وزن 1).
-            // (sortedByDescending مستقرّة: تعاد النتائج المتساوية بترتيب الجلب الأصلي.)
-            val ranked = hits.entries.sortedByDescending { scoreOf(it.value, it.key, tokens) }
-            val firstUrl = ranked.firstOrNull()?.key ?: site.url
-            val excerpt = runCatching { WebGrounding.fetchExcerpt(firstUrl, query) }.getOrNull()
-
-            if (hits.isNotEmpty()) {
-                ranked.take(limitPerSite).forEach { (url, title) ->
-                    out.append("  • ").append(title.ifBlank { url }).append('\n')
-                        .append("    ").append(url).append('\n')
-                }
-            }
-            excerpt?.second?.takeIf { it.isNotBlank() }?.let { text ->
-                out.append("  ↳ مقتطف: ").append(text.replace(Regex("\\s+"), " ").take(400)).append('\n')
-            }
-
-            // 4) مسار أخير: محرك بحث خارجي داخل النطاق (site:) إن لم يُجلب شيء من الموقع
-            if (hits.isEmpty() && excerpt == null) {
-                val results = runCatching { GlobalSearch.searchEngine("all", engineQuery(site, query), limitPerSite) }
-                    .getOrDefault(emptyList()).filter { domainOf(it.url).endsWith(site.domain, ignoreCase = true) }
-                if (results.isEmpty()) {
-                    out.append("  لم أستطع استخراج نتائج من الموقع")
-                    out.append(if (fetchedAny) " (جُلب لكن بلا روابط مطابقة)" else " (تعذّر الجلب)")
-                    out.append("؛ افتحه مباشرة: ").append(site.url).append('\n')
-                } else {
-                    results.forEach { out.append("  • ").append(it.title).append('\n').append("    ").append(it.url).append('\n') }
-                }
-            }
-            out.append('\n')
         }
-        return out.toString().trim()
+
+        // 3) نص يخص السؤال من أول نتيجة (أو من الصفحة الرئيسية)
+        // الترتيب بالأدق أولاً: scoreOf يقيس كلمات السؤال في العنوان (وزن 2) والمسار (وزن 1).
+        // (sortedByDescending مستقرّة: تعاد النتائج المتساوية بترتيب الجلب الأصلي.)
+        val ranked = hits.entries.sortedByDescending { scoreOf(it.value, it.key, tokens) }
+        val firstUrl = ranked.firstOrNull()?.key ?: site.url
+        val excerpt = runCatching { WebGrounding.fetchExcerpt(firstUrl, query) }.getOrNull()
+
+        if (hits.isNotEmpty()) {
+            ranked.take(limitPerSite).forEach { (url, title) ->
+                out.append("  • ").append(title.ifBlank { url }).append('\n')
+                    .append("    ").append(url).append('\n')
+            }
+        }
+        excerpt?.second?.takeIf { it.isNotBlank() }?.let { text ->
+            out.append("  ↳ مقتطف: ").append(text.replace(Regex("\\s+"), " ").take(400)).append('\n')
+        }
+
+        // 4) مسار أخير: محرك بحث خارجي داخل النطاق (site:) إن لم يُجلب شيء من الموقع
+        if (hits.isEmpty() && excerpt == null) {
+            val results = runCatching { GlobalSearch.searchPublic(engineQuery(site, query), limitPerSite) }
+                .getOrDefault(emptyList()).filter { domainOf(it.url).endsWith(site.domain, ignoreCase = true) }
+            if (results.isEmpty()) {
+                out.append("  لم أستطع استخراج نتائج من الموقع")
+                out.append(if (fetchedAny) " (جُلب لكن بلا روابط مطابقة)" else " (تعذّر الجلب)")
+                out.append("؛ افتحه مباشرة: ").append(site.url).append('\n')
+            } else {
+                results.forEach { out.append("  • ").append(it.title).append('\n').append("    ").append(it.url).append('\n') }
+            }
+        }
+        out.append('\n')
+        return out.toString()
     }
 }

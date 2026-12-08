@@ -1,7 +1,9 @@
 package com.lion.ai.media
 
 import android.content.SharedPreferences
+import com.lion.ai.core.TimeBox
 import com.lion.ai.web.SiteRegistry
+import com.lion.ai.web.WebSource
 
 /**
  * نتائج وسائط جاهزة للتشغيل تُجلب تلقائياً مع كل طلب فيلم/أغنية/بث، وتُحقن في طلب المزود
@@ -14,21 +16,32 @@ import com.lion.ai.web.SiteRegistry
  * [[MEDIA:رابط]] جاهزة للعرض، فتُفتح شاشة التلفزيون وتُشغَّل مباشرة.
  *
  * مستقل عن إعداد «البحث الموثّق» تمامًا (كروابط يوتيوب/أنغامي)، ويحكمه إعداده الخاص
- * «media_auto_search» (مفعّل افتراضيًا). البحث هنا محدود ومهلّل، فلا يبطئ الدردشة العادية.
+ * «media_auto_search» (مفعّل افتراضيًا).
+ *
+ * LION-TIMEBOX: يوتيوب ومواقع المستخدم يعملان معاً (لا تباعاً) وبميزانية زمنية صارمة؛ كان البحث
+ * يمرّ على المواقع تسلسلاً بلا مهلة قبل أن يصل أي شيء للمزود فيتأخر الرد دقائق.
  */
 object MediaAutoBlock {
 
     const val PREF_ENABLED = "media_auto_search"
 
+    /** ميزانية مواقع المستخدم (تُقتطع النتائج الجزئية عند انتهائها). */
+    const val SITES_BUDGET_MS = 5_000L
+
+    /** السقف الكلي لبناء الكتلة كلها. */
+    const val TOTAL_BUDGET_MS = 9_000L
+
     /**
      * أفعال طلب تشغيل/مشاهدة/استماع/تنزيل — الطلب التعبيري ما بعدها لا يحتاج نتائج جاهزة.
      * الصيغ مكتوبة كما يُنظّمها TextNorm.forMatch (أ/إ→ا، ة→ه، ى→ي، بلا تشكيل):
      * «ابغى» تطبيعها «ابغي»، و«شغّل» تطبيعها «شغل» — لذا تتكرر الصيغتان قبل التطبيع وبعده.
+     * تشمل الآن المصادر الاسمية (تشغيل/مشاهدة/عرض/استماع) وبادئة «ال» وصيغ لهجية إضافية.
      */
     private val PLAY_VERB = Regex(
-        "(?<![\\p{L}])(?:و|ف)?(?:شغّل|شغل|شغّلي|شغلي|ابغى|أبغى|ابغي|دور|دوّر|دورلي|اجيب|أجيب|" +
-            "اريد|أريد|عايز|عيز|بدي|ابحث لي|أبحث لي|" +
-            "شاهد|أشاهد|اشاهد|استمع|اسمع|نزّل|نزل|حمّل|حمل|اعرض|أعرض|أرني|ارني|ورني|بيتا|" +
+        "(?<![\\p{L}])(?:و|ف)?(?:ال)?(?:شغّل|شغل|شغّلي|شغلي|تشغيل|ابغى|أبغى|ابغي|ابي|ابا|دور|دوّر|دورلي|اجيب|أجيب|" +
+            "اريد|أريد|عايز|عيز|بدي|بدنا|ابحث لي|أبحث لي|اطلب|" +
+            "شاهد|أشاهد|اشاهد|مشاهده|مشاهدة|شوف|شوفلي|استمع|اسمع|استماع|نزّل|نزل|حمّل|حمل|اعرض|أعرض|عرض|" +
+            "أرني|ارني|ورني|وريني|بيتا|" +
             "اديني|أديني|هاطيني|هاطين|جيب لي|أجيب لي|جيبلي|طلبت|طلب|أعطني|اعطني|هات|هاتلي|ممكن|احضر|أحضر|" +
             "ابحث عن|ابحث|" +
             "play|watch|listen|show|open)(?![\\p{L}])",
@@ -37,14 +50,14 @@ object MediaAutoBlock {
 
     /** كلمات الوسائط القابلة للتشغيل (فيلم/أغنية/بث…) — أضيق من MediaGuide.mentionsMedia: الصور ليست هنا. */
     private val PLAYABLE_WORD = Regex(
-        "(?<![\\p{L}])(?:فيلم|افلام|أفلام|مسلسل|مسلسلات|حلقه|حلقة|اغنيه|أغنية|اغنية|اغاني|أغاني|انشوده|أنشودة|" +
-            "موسيقى|موسيقي|كليب|مقطع|فيديو|تريلر|بث مباشر|بث|مباراه|مباراة|مباريات|قناه|قناة|قنوات|" +
-            "احداث|أحداث|حدث|الاحداث|" +
+        "(?<![\\p{L}])(?:ال|لل|ل|ب|و)?(?:فيلم|افلام|أفلام|مسلسل|مسلسلات|حلقه|حلقة|اغنيه|أغنية|اغنية|اغاني|أغاني|انشوده|أنشودة|اناشيد|" +
+            "موسيقى|موسيقي|كليب|مقطع|فيديو|فيديوهات|تريلر|بث مباشر|بث|مباراه|مباراة|مباريات|قناه|قناة|قنوات|" +
+            "احداث|أحداث|حدث|الاحداث|كرتون|انمي|مسرحيه|مسرحية|حفله|حفلة|تلاوه|تلاوة|" +
             "movie|film|series|episode|song|music|video|clip|trailer|live|match|channel)(?![\\p{L}])",
         RegexOption.IGNORE_CASE
     )
 
-        /**
+    /**
      * بدايات السؤال المعرفي (من هو/ما هو/متى/لماذا…) — تمنع بناء كتلة الوسائط لسؤال عن فيلم
      * لا لطلب تشغيله. الصيغ بعد TextNorm.forMatch (أ/إ→ا، ة→ه، ى→ي).
      */
@@ -63,24 +76,33 @@ object MediaAutoBlock {
         // LION-MEDIA-SHORT: طلب مختصر بلا فعل صريح («اغنية ام كلثوم»، «فيلم العائدون») كان لا يُبنى
         // فيعتذر المزود عن التشغيل. نبنيه ما دام ليس سؤالاً معرفياً.
         if (QUESTION_START.containsMatchIn(norm)) return false
-        return PLAYABLE_WORD.containsMatchIn(norm) && t.length <= 60 &&
-            !t.contains('?') && !t.contains('؟')
+        return PLAYABLE_WORD.containsMatchIn(norm) && t.length <= 60 && !t.contains('?') && !t.contains('؟')
     }
 
     fun enabled(prefs: SharedPreferences): Boolean = prefs.getBoolean(PREF_ENABLED, true)
 
     /**
      * يجلب النتائج ويرسم الكتلة: مواقع المستخدم المفعّلة أولًا (حسب تصنيفها مع بقاء البقية
-     * احتياطًا)، ثم يوتيوب عبر MediaBrowser. شبكة داخل الدالة؛ المستدعي يناديها من Dispatchers.IO.
+     * احتياطًا)، ثم يوتيوب عبر MediaBrowser. البحثان يعملان معاً، وكل منهما بميزانية زمنية؛
+     * ما وصل في الوقت يُسلَّم وما تأخر يُترك بدل تعليق الرد. شبكة داخل الدالة؛ المستدعي يناديها من IO.
      */
     suspend fun build(prefs: SharedPreferences, prompt: String, ytLimit: Int = 6): String {
         val query = com.lion.ai.web.WebGrounding.buildQuery(prompt)
         if (query.isBlank()) return ""
 
+        val ytJob = TimeBox.start(emptyList<MediaBrowser.SearchHit>()) { MediaBrowser.search(query, ytLimit) }
+        val siteJob = TimeBox.start(emptyList<WebSource>()) {
+            SiteRegistry.sources(
+                prefs, query, limitPerSite = 2, maxSites = 3, budgetMs = SITES_BUDGET_MS - 500L,
+                categories = com.lion.ai.web.SearchRouter.mediaCategories(query)
+            )
+        }
+        val end = System.currentTimeMillis() + TOTAL_BUDGET_MS
+        val siteHits = TimeBox.await(siteJob, SITES_BUDGET_MS, emptyList())
+        val ytHits = TimeBox.await(ytJob, TimeBox.remaining(end), emptyList())
+
         val siteLines = StringBuilder()
-        runCatching {
-            SiteRegistry.sources(prefs, query, SiteRegistry.guessCategory(query), limitPerSite = 2, maxSites = 4)
-        }.getOrDefault(emptyList()).take(6).forEach { s ->
+        siteHits.distinctBy { it.url }.take(6).forEach { s ->
             val label = s.title.ifBlank { s.url.substringAfterLast('/') }
             siteLines.append("• ").append(label.take(90)).append('\n')
                 .append("  ").append(s.url).append('\n')
@@ -88,12 +110,11 @@ object MediaAutoBlock {
         }
 
         val ytLines = StringBuilder()
-        runCatching { MediaBrowser.search(query, ytLimit) }.getOrDefault(emptyList()).take(ytLimit)
-            .forEachIndexed { index, hit ->
-                ytLines.append(index + 1).append(". ").append(hit.title.take(100))
-                if (hit.channel.isNotBlank()) ytLines.append(" — ").append(hit.channel)
-                ytLines.append('\n').append("   ").append(MediaLinks.marker(hit.url)).append('\n')
-            }
+        ytHits.take(ytLimit).forEachIndexed { index, hit ->
+            ytLines.append(index + 1).append(". ").append(hit.title.take(100))
+            if (hit.channel.isNotBlank()) ytLines.append(" — ").append(hit.channel)
+            ytLines.append('\n').append("   ").append(MediaLinks.marker(hit.url)).append('\n')
+        }
 
         if (siteLines.isBlank() && ytLines.isBlank()) return ""
         return render(query, siteLines.toString(), ytLines.toString())

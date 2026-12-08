@@ -1,0 +1,67 @@
+name: Quality reports (Lint + Coverage)
+
+# LION-CI-SPEED: تقارير الجودة غير المانعة خارج مسار بناء APK.
+# كان Kover (نحو 11 دقيقة) وLint (نحو 3.5 دقيقة) يعملان داخل build.yml عند كل دفع على main فيتجاوز
+# البناء 20 دقيقة. هنا يعملان بالتوازي ولا يؤخران ملف APK أبداً، ولا يفشلان البناء.
+on:
+  push:
+    branches: [ main ]
+  schedule:
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: quality-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  reports:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Set up JDK 17
+      uses: actions/setup-java@v5
+      with:
+        java-version: '17'
+        distribution: 'temurin'
+
+    - name: Set up Gradle
+      uses: gradle/actions/setup-gradle@v4
+      with:
+        cache-read-only: false
+
+    - name: Grant execute permission for gradlew
+      run: chmod +x gradlew
+
+    - name: Fetch proot (needed by the app module)
+      run: bash scripts/fetch-proot.sh
+
+    - name: Android Lint report (non-blocking)
+      continue-on-error: true
+      run: ./gradlew lintDebug --stacktrace
+
+    - name: Coverage report (Kover) + summary
+      continue-on-error: true
+      run: |
+        ./gradlew koverXmlReport --stacktrace
+        python3 - <<'PY'
+        import xml.etree.ElementTree as ET
+        r = ET.parse("app/build/reports/kover/report.xml").getroot()
+        for c in r.iter("counter"):
+            if c.get("type") == "LINE":
+                m, cv = int(c.get("missed")), int(c.get("covered"))
+                print(f"::notice::Line coverage: {cv / (m + cv) * 100:.1f}% ({cv}/{m + cv} lines)")
+        PY
+
+    - name: Upload quality reports
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: quality-reports-extra
+        path: |
+          app/build/reports/kover/
+          app/build/reports/lint-results-debug.*
+        if-no-files-found: ignore
+        retention-days: 14
