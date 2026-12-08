@@ -232,19 +232,35 @@ object SiteRegistry {
      * فهرس المواقع المفعّلة لرسالة النظام: يجعل المزود يعرف ما لدى المستخدم قبل أن يقرر
      * البحث، ويوجّهه إلى site_search/web_fetch بدل تخمين الروابط. "" إن لا مواقع مفعّلة.
      */
-    fun indexBlock(list: List<Site>, maxChars: Int = MAX_INDEX_CHARS): String {
+        fun indexBlock(list: List<Site>, maxChars: Int = MAX_INDEX_CHARS): String {
         val on = enabledSites(list)
         if (on.isEmpty()) return ""
         val sb = StringBuilder()
-        sb.append("مواقع المستخدم المفعّلة (").append(on.size)
-            .append(") — ابحث داخلها بـ site_search، وافتح أي صفحة منها بـ web_fetch:\n")
-        on.take(MAX_INDEX_SITES).forEach { s ->
-            sb.append("• ").append(s.name).append(" — ").append(s.domain)
-                .append(" [").append(label(s.category)).append(']')
-            if (s.searchTemplate.contains("{q}")) sb.append(" (بحث مباشر)")
-            sb.append('\n')
+        // LION-SITES-STRUCTURED: فهرس منظّم بالتصنيفات + بروتوكول بحث صريح، بدل قائمة مسطحة
+        // كان المزوّد يقرأها كأسماء نطاقات فقط فلا يعرف أي موقع يخدم أي مجال ولا كيف يبحث فيه.
+        sb.append("=== فهرس مواقع المستخدم (").append(on.size).append(" موقعاً مفعّلاً) ===\n")
+        sb.append("هذه مواقع حقيقية أضافها المستخدم وتعمل الآن. لا تقل إنك لا تستطيع الوصول إليها.\n")
+        sb.append("بروتوكول البحث المنضبط (اتّبعه بهذا الترتيب):\n")
+        sb.append("1) حدّد تصنيف السؤال من القائمة أدناه.\n")
+        sb.append("2) استدعِ site_search مع category=التصنيف وquery=كلمات السؤال الأساسية فقط (بلا حشو).\n")
+        sb.append("3) إن أعادت نتائج، افتح أفضل رابط بـ web_fetch واقرأه قبل الإجابة.\n")
+        sb.append("4) إن لم تُعِد نتائج، أعد site_search بلا category (يبحث في كل المواقع المفعّلة) قبل أن تعتذر.\n")
+        sb.append("5) اذكر اسم الموقع والرابط في المصادر. لا تخمّن روابط لم تُعِدها الأداة.\n")
+        // تجميع حسب التصنيف بترتيب CATEGORIES الثابت (لا LinkedHashMap عشوائي).
+        val shown = on.take(MAX_INDEX_SITES)
+        val grouped = CATEGORIES.mapNotNull { cat ->
+            val items = shown.filter { it.category == cat }
+            if (items.isEmpty()) null else cat to items
         }
-        if (on.size > MAX_INDEX_SITES) sb.append("… و").append(on.size - MAX_INDEX_SITES).append(" موقعاً آخر.\n")
+        grouped.forEach { (cat, items) ->
+            sb.append("\n[").append(label(cat)).append("] category=").append(cat).append('\n')
+            items.forEach { s ->
+                sb.append("• ").append(s.name).append(" — ").append(s.domain)
+                if (s.searchTemplate.contains("{q}")) sb.append(" (قالب بحث مباشر)")
+                sb.append('\n')
+            }
+        }
+        if (on.size > MAX_INDEX_SITES) sb.append("\n… و").append(on.size - MAX_INDEX_SITES).append(" موقعاً آخر غير معروض هنا.\n")
         return sb.toString().trim().take(maxChars)
     }
 
