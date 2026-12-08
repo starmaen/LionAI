@@ -1,5 +1,6 @@
 package com.lion.ai.tools
 
+import com.lion.ai.core.TimeBox
 import com.lion.ai.data.FileDelivery
 import com.lion.ai.media.MediaBrowser
 import com.lion.ai.media.MediaKit
@@ -132,51 +133,77 @@ private fun mediaPresent(ctx: ToolContext, args: JSONObject): String {
 
 // ===== البحث =====
 
+/** ميزانية مواقع المستخدم داخل media_search (LION-TIMEBOX): ما تأخر عنها يُترك ولا يعلّق الجواب. */
+private const val MEDIA_SITES_BUDGET_MS = 5_000L
+
+/** السقف الكلي لانتظار يوتيوب (واجهة youtubei سريعة عادةً: 1–3 ثوانٍ). */
+private const val MEDIA_YT_BUDGET_MS = 9_000L
+
+/** yt-dlp احتياط فقط ويُستعمل إن كان مثبّتاً أصلاً — لا تثبيت تلقائي داخل البحث. */
+private const val MEDIA_YTDLP_BUDGET_MS = 25_000L
+
 private suspend fun mediaSearch(ctx: ToolContext, args: JSONObject): String {
     val query = args.optString("query").trim().ifBlank { args.optString("q").trim() }
     if (query.isEmpty()) throw IllegalArgumentException("المعامل query مطلوب (اسم الأغنية/الفيلم/الفيديو).")
     val limit = (args.optInt("limit", 8)).coerceIn(1, 15)
 
-    // 0) مواقع المستخدم المفعّلة أولاً (LION-SITE-MEDIA-FIRST): الخيار الأول والمميز في البحث
-    //    عن وسائط — أفلام/أغاني/بث مباريات من مواقعك أنت قبل يوتيوب، بجلب فعلي لصفحات الموقع
-    //    (قالب بحث الموقع ثم مساراته الشائعة ثم مقتطف من أول نتيجة). كل نتيجة بعلامة [[MEDIA:..]]
-    //    فتفتح في شاشة التلفزيون ويستخرج التطبيق البث الحقيقي من صفحة البث تلقائياً.
+    // يوتيوب (واجهة youtubei بلا مفتاح: سريع ومضمون) ومواقع المستخدم يعملان معاً لا تباعاً.
+    //
+    // سبب الإصلاح (LION-TIMEBOX): كانت مواقع المستخدم تُسأل أولاً تسلسلاً بلا مهلة، ثم yt-dlp
+    // عبر MediaRunner.run(..., YTDLP, 480) الذي يحاول «تثبيت» الأداة تلقائياً (دقائق، وفي كل طلب)
+    // قبل أن يصل أي شيء إلى المسار السريع — فيتأخر الجواب دقائق أو لا يصل، ولا يُعرض أي يوتيوب.
+    val ytJob = TimeBox.start(emptyList<MediaBrowser.SearchHit>()) { MediaBrowser.search(query, limit) }
+    val siteJob = TimeBox.start(emptyList<com.lion.ai.web.WebSource>()) {
+        com.lion.ai.web.SiteRegistry.sources(
+            ctx.prefs, query,
+            com.lion.ai.web.SiteRegistry.guessCategory(query),
+            limitPerSite = 2, maxSites = 4, budgetMs = MEDIA_SITES_BUDGET_MS - 500L
+        )
+    }
+    val end = System.currentTimeMillis() + MEDIA_YT_BUDGET_MS
+
+    // مواقع المستخدم المفعّلة أولاً في العرض (LION-SITE-MEDIA-FIRST)، كل نتيجة بعلامة [[MEDIA:..]].
     val siteBlock = formatSiteMediaHits(
         query,
-        runCatching {
-            com.lion.ai.web.SiteRegistry.sources(
-                ctx.prefs, query,
-                com.lion.ai.web.SiteRegistry.guessCategory(query),
-                limitPerSite = 3, maxSites = 6
-            )
-        }.getOrDefault(emptyList())
+        TimeBox.await(siteJob, MEDIA_SITES_BUDGET_MS, emptyList()).distinctBy { it.url }
     )
 
-    // 1) yt-dlp: نتائج دقيقة بروابط وتفاصيل.
-    val ytdlp = runCatching {
-        val command = "yt-dlp --flat-playlist --no-warnings --dump-single-json " +
-            MediaOps.quote("ytsearch$limit:$query")
-        MediaRunner.run(ctx.context, command, MediaRunner.YTDLP, 480)
-    }.getOrNull()
-    if (ytdlp != null && ytdlp.ok) {
-        val hits = parseSearchEntries(ytdlp.output)
-        if (hits.isNotEmpty()) return siteBlock + formatHits(query, hits.take(limit), source = "yt-dlp")
-    }
-
-    // 2) احتياط بلا أدوات: صفحة نتائج يوتيوب + oEmbed للعناوين.
-    val hits = runCatching { MediaBrowser.search(query, limit) }
-        .getOrDefault(emptyList())
+    var hits = TimeBox.await(ytJob, TimeBox.remaining(end), emptyList())
         .map { SearchHit(it.id, it.url, it.title, it.channel, 0) }
-    if (hits.isNotEmpty()) return siteBlock + formatHits(query, hits, source = "بحث يوتيوب مباشر")
+    var source = "بحث يوتيوب مباشر"
 
-    // 3) الملاذ الأخير: بطاقة بحث حيّة تُفتح في المتصفح الداخلي.
-    if (siteBlock.isNotBlank()) return siteBlock + "لو أردت نتائج يوتيوب أيضاً: media_search بلا category."
+    // احتياط: yt-dlp إن كان مثبّتاً أصلاً، بمهلة قصيرة.
+    if (hits.isEmpty()) {
+        val viaTool = TimeBox.await(
+            TimeBox.start(emptyList<SearchHit>()) { searchViaYtDlp(ctx, query, limit) },
+            MEDIA_YTDLP_BUDGET_MS,
+            emptyList()
+        )
+        if (viaTool.isNotEmpty()) {
+            hits = viaTool
+            source = "yt-dlp"
+        }
+    }
+    if (hits.isNotEmpty()) return siteBlock + formatHits(query, hits.take(limit), source = source)
+
+    // الملاذ الأخير: بطاقة بحث حيّة تُفتح في المتصفح الداخلي.
+    if (siteBlock.isNotBlank()) {
+        return siteBlock + "لم أجد نتائج يوتيوب الآن؛ افتح البحث الحيّ:\n" + MediaBrowser.searchPage(query)
+    }
     return buildString {
         append("🔎 لم أستطع جلب نتائج مؤكدة الآن (شبكة أو أدوات غير جاهزة).\n")
         append("افتح البحث الحيّ من هنا واختر النتيجة التي تريدها:\n")
         append(MediaBrowser.searchPage(query))
-        append("\n").append(MediaOps.missingToolHint(MediaRunner.YTDLP, "البحث الحيّ أعلاه يعمل فوراً."))
     }
+}
+
+/** بحث يوتيوب عبر yt-dlp — فقط إن كان مثبّتاً (لا تثبيت تلقائي هنا) وبمهلة قصيرة. */
+private fun searchViaYtDlp(ctx: ToolContext, query: String, limit: Int): List<SearchHit> {
+    if (!MediaRunner.has(ctx.context, MediaRunner.YTDLP)) return emptyList()
+    val command = "yt-dlp --flat-playlist --no-warnings --dump-single-json " +
+        MediaOps.quote("ytsearch$limit:$query")
+    val result = MediaRunner.run(ctx.context, command, "", 20)
+    return if (result.ok) parseSearchEntries(result.output) else emptyList()
 }
 
 /**
@@ -348,17 +375,9 @@ private fun mediaFetch(ctx: ToolContext, args: JSONObject): String {
             if (what == "info") return mediaProbe(ctx, JSONObject().put("url", raw))
             return mediaDownload(ctx, args)
         }
-        val hits = parseSearchEntries(
-            runCatching {
-                MediaRunner.run(
-                    ctx.context,
-                    "yt-dlp --flat-playlist --no-warnings --dump-single-json " + MediaOps.quote("ytsearch1:$raw"),
-                    MediaRunner.YTDLP, 480
-                ).output
-            }.getOrDefault("")
-        )
-        val first = hits.firstOrNull()
-            ?: MediaBrowser.search(raw, 1).firstOrNull()?.let { SearchHit(it.id, it.url, it.title, it.channel, 0) }
+        // المسار السريع أولاً (youtubei بلا مفتاح)، وyt-dlp احتياط إن كان مثبّتاً (LION-TIMEBOX).
+        val first = MediaBrowser.search(raw, 1).firstOrNull()?.let { SearchHit(it.id, it.url, it.title, it.channel, 0) }
+            ?: searchViaYtDlp(ctx, raw, 1).firstOrNull()
             ?: return "لم أجد «$raw». جرّب media_search لترى النتائج واختر رابطاً."
         return if (what == "info") {
             "▶️ ${first.title}\n${first.url}\n" + MediaLinks.marker(first.url) +
