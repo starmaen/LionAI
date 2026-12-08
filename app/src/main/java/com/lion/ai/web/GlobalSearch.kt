@@ -1,5 +1,9 @@
 package com.lion.ai.web
 
+import com.lion.ai.core.TimeBox
+import com.lion.ai.media.MediaBrowser
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -31,71 +35,142 @@ object GlobalSearch {
     private const val CONNECT_TIMEOUT_MS = 4_500
     private const val READ_TIMEOUT_MS = 6_500
 
+    /**
+     * سقف انتظار مواقع المستخدم داخل البحث العام (LION-TIMEBOX).
+     * كان البحث كله ينتظر أبطأ موقع مضاف بلا حد، فيتأخر الجواب دقائق أو لا يصل؛ الآن تصل نتائج
+     * المحركات العامة في زمنها العادي، ومواقعك تُضاف إن وصلت ضمن هذا السقف.
+     */
+    private const val USER_SITES_BUDGET_MS = 8_000L
+
+    /** قناة بحث واحدة: ترتيب عرضها، وهل تدخل الموجة الأولى، وعملها الكسول (لا يبدأ قبل طلبه). */
+    private class Channel(val rank: Int, val firstWave: Boolean, val job: Deferred<List<WebSource>>)
+
+    /** إن أعادت الموجة الأولى أقل من هذا العدد من النتائج الفريدة تُطلق موجة الاحتياط (بقية القنوات). */
+    private const val MIN_ENOUGH_RESULTS = 4
+
+    /** مهلة قناة يوتيوب داخل البحث العام (واجهة youtubei عادةً 1–3 ثوانٍ). */
+    private const val YOUTUBE_BUDGET_MS = 7_000L
+
+    /** أقصى حصة لمواقع المستخدم من النتائج النهائية (بالنسبة المئوية) كي لا تُغرق المحركات العامة ويوتيوب. */
+    private const val SITES_MAX_SHARE_PERCENT = 60
+
+    /**
+     * البحث العام الموجَّه (LION-ROUTER). بدل سؤال أكثر من 15 مصدراً معاً لكل سؤال:
+     *  1) [SearchRouter.plan] يصنّف السؤال (سياسة/رياضة/أغنية/فيلم/برمجة/علوم…).
+     *  2) الموجة الأولى: مواقع المستخدم من تصنيف السؤال + القنوات المناسبة للنوع فقط
+     *     (سياسة ← أخبار ومحركات، أغنية/فيلم/بث ← يوتيوب ومواقع الوسائط، برمجة ← StackOverflow وGitHub…).
+     *  3) إن قلّت النتائج: موجة احتياط تسأل بقية القنوات والمواقع المفعّلة — فلا يُحجب أي مصدر أبداً.
+     *  4) توازن نهائي: لا تتجاوز مواقع المستخدم [SITES_MAX_SHARE_PERCENT]% من النتائج.
+     * يوتيوب قناة مستقلة بمهلتها؛ تعطّل موقع أو خادم لا يمسّها.
+     */
     suspend fun search(
         query: String,
         limit: Int = 10,
-        includeNews: Boolean = false
+        includeNews: Boolean = false,
+        includeUserSites: Boolean = true
     ): List<WebSource> = coroutineScope {
         val q = WebGrounding.buildQuery(query)
         if (q.isBlank()) return@coroutineScope emptyList()
         val lang = if (q.any { it in '\u0600'..'\u06FF' }) "ar" else "en"
+        val plan = SearchRouter.plan(q)
 
-        val ddgHtml = async(Dispatchers.IO) { runCatching { searchDuckDuckGoHtml(q) }.getOrDefault(emptyList()) }
-        val ddgLite = async(Dispatchers.IO) { runCatching { searchDuckDuckGoLite(q) }.getOrDefault(emptyList()) }
-        val ddgInstant = async(Dispatchers.IO) { runCatching { searchDuckDuckGoInstant(q) }.getOrDefault(emptyList()) }
-        val bingWeb = async(Dispatchers.IO) { runCatching { searchBingWeb(q) }.getOrDefault(emptyList()) }
-        val brave = async(Dispatchers.IO) { runCatching { searchBrave(q) }.getOrDefault(emptyList()) }
-        val wikiPrimary = async(Dispatchers.IO) { runCatching { searchWikipedia(q, lang) }.getOrDefault(emptyList()) }
-        val wikiSecondary = async(Dispatchers.IO) {
-            val other = if (lang == "ar") "en" else "ar"
-            runCatching { searchWikipedia(q, other) }.getOrDefault(emptyList())
-        }
-        val reddit = async(Dispatchers.IO) { runCatching { searchReddit(q) }.getOrDefault(emptyList()) }
-        val hn = async(Dispatchers.IO) { runCatching { searchHackerNews(q) }.getOrDefault(emptyList()) }
-        val so = async(Dispatchers.IO) { runCatching { searchStackOverflow(q) }.getOrDefault(emptyList()) }
-        val gh = async(Dispatchers.IO) { runCatching { searchGitHub(q) }.getOrDefault(emptyList()) }
-        val extra = listOf("google", "yahoo", "yandex", "mojeek").map { id ->
-            async(Dispatchers.IO) { runCatching { EngineSearch.search(id, q, 4) }.getOrDefault(emptyList()) }
-        }
-        val hub = async(Dispatchers.IO) { runCatching { NewsHub.search(q, limit = 5) }.getOrDefault(emptyList()) }
-        val research = async(Dispatchers.IO) {
-            if (ResearchKit.looksAcademic(q)) runCatching { ResearchKit.webSources(q) }.getOrDefault(emptyList())
-            else emptyList()
-        }
-        val googleRss = async(Dispatchers.IO) {
-            if (includeNews) runCatching { searchGoogleRss(q, lang) }.getOrDefault(emptyList()) else emptyList()
-        }
-        val bingNewsRss = async(Dispatchers.IO) {
-            if (includeNews) runCatching { searchBingNewsRss(q) }.getOrDefault(emptyList()) else emptyList()
-        }
-        // مواقع المستخدم المفعّلة (LION-SITES-FIRST): خيار أول ومميز في البحث العام —
-        // نتائج مواقعك أنت (أفلام/أغاني/رياضة/أخبار/أبحاث…) قبل كل محركات الويب العامة،
-        // مع جلب فعلي لصفحات الموقع عبر SiteRegistry.sources. بلا مواقع مفعّلة تعيد قائمة فارغة.
-        val userSites = async(Dispatchers.IO) {
-            runCatching { SiteRegistry.sources(q) }.getOrDefault(emptyList())
+        val channels = ArrayList<Channel>()
+        fun add(rank: Int, firstWave: Boolean, block: suspend () -> List<WebSource>) {
+            val job = async(Dispatchers.IO, start = CoroutineStart.LAZY) {
+                runCatching { block() }.getOrDefault(emptyList())
+            }
+            channels.add(Channel(rank, firstWave, job))
         }
 
-        val combined = buildList {
-            addAll(userSites.await())
-            addAll(googleRss.await())
-            addAll(bingNewsRss.await())
-            addAll(hub.await())
-            addAll(wikiPrimary.await())
-            addAll(ddgHtml.await())
-            addAll(bingWeb.await())
-            addAll(brave.await())
-            addAll(ddgLite.await())
-            addAll(ddgInstant.await())
-            addAll(wikiSecondary.await())
-            addAll(reddit.await())
-            addAll(hn.await())
-            addAll(so.await())
-            addAll(gh.await())
-            addAll(research.await())
-            extra.forEach { addAll(it.await()) }
+        val newsOn = includeNews || plan.news
+        val devRank = if (plan.dev) 3 else 12
+        val researchOn = plan.academic || ResearchKit.looksAcademic(q)
+
+        // يوتيوب: قناة مستقلة للأغاني والأفلام والبث والفيديو، ترتيبها بين الأخبار والموسوعة.
+        if (plan.youtube) {
+            add(1, true) {
+                val yt = TimeBox.start(emptyList<WebSource>()) {
+                    MediaBrowser.search(q, 5).map { WebSource(it.title, it.url, it.channel, origin = "youtube") }
+                }
+                TimeBox.await(yt, YOUTUBE_BUDGET_MS, emptyList())
+            }
         }
-        dedupe(combined).take(limit.coerceIn(1, 20))
+        add(1, newsOn) { searchGoogleRss(q, lang) }
+        add(2, newsOn) { searchBingNewsRss(q) }
+        add(3, true) { NewsHub.search(q, limit = 5) } // يحدد مجاله بنفسه ويعيد فارغاً إن لم يطابق.
+        add(4, plan.encyclopedia) { searchWikipedia(q, lang) }
+        add(5, true) { searchDuckDuckGoHtml(q) }
+        add(6, true) { searchBingWeb(q) }
+        add(7, true) { searchBrave(q) }
+        add(8, false) { searchDuckDuckGoLite(q) }
+        add(9, plan.encyclopedia) { searchDuckDuckGoInstant(q) }
+        add(10, false) { searchWikipedia(q, if (lang == "ar") "en" else "ar") }
+        add(11, plan.community) { searchReddit(q) }
+        add(devRank, plan.dev) { searchHackerNews(q) }
+        add(devRank + 1, plan.dev) { searchStackOverflow(q) }
+        add(devRank + 2, plan.dev) { searchGitHub(q) }
+        add(if (plan.academic) 3 else 15, researchOn) {
+            if (researchOn) ResearchKit.webSources(q) else emptyList()
+        }
+        add(16, true) { EngineSearch.search("google", q, 4) }
+        listOf("yahoo", "yandex", "mojeek").forEach { id -> add(17, false) { EngineSearch.search(id, q, 4) } }
+
+        // مواقع المستخدم (LION-SITES-FIRST): تُطلق فوراً وبميزانية زمنية، واختيارها بحسب تصنيف السؤال
+        // داخل SiteRegistry.sources. لا تُطلب حين يكون الاستعلام نفسه site: (كان يسبب دوراناً بلا نهاية).
+        val withSites = includeUserSites && !query.trimStart().startsWith("site:", ignoreCase = true)
+        val userSites = if (withSites) {
+            TimeBox.start(emptyList<WebSource>()) { SiteRegistry.sources(q) }
+        } else {
+            null
+        }
+
+        val collected = ArrayList<Pair<Int, List<WebSource>>>()
+        channels.filter { it.firstWave }.forEach { c ->
+            c.job.start()
+        }
+        channels.filter { it.firstWave }.forEach { c -> collected.add(c.rank to c.job.await()) }
+        val sitesFound = userSites?.let { TimeBox.await(it, USER_SITES_BUDGET_MS, emptyList()) }.orEmpty()
+
+        fun merged(): List<WebSource> = sitesFound + collected.sortedBy { it.first }.flatMap { it.second }
+        if (dedupe(merged()).size < MIN_ENOUGH_RESULTS) {
+            val rest = channels.filterNot { it.firstWave }
+            rest.forEach { it.job.start() }
+            rest.forEach { c -> collected.add(c.rank to c.job.await()) }
+        }
+        val result = balance(merged(), limit)
+        // قنوات كسولة لم تُطلق (موجة احتياط لم تلزم): تُلغى كي لا ينتظرها coroutineScope.
+        channels.forEach { it.job.cancel() }
+        result
     }
+
+    /** يقتطع [limit] نتيجة مع سقف لحصة مواقع المستخدم (origin = "site") لصالح المصادر العامة ويوتيوب. */
+    internal fun balance(all: List<WebSource>, limit: Int): List<WebSource> {
+        val max = limit.coerceIn(1, 20)
+        val unique = dedupe(all)
+        if (unique.size <= max) return unique
+        val siteCap = ((max * SITES_MAX_SHARE_PERCENT) / 100).coerceAtLeast(2)
+        val picked = ArrayList<WebSource>()
+        val skipped = ArrayList<WebSource>()
+        var siteCount = 0
+        for (s in unique) {
+            if (s.origin != "site") {
+                picked.add(s)
+            } else if (siteCount < siteCap) {
+                picked.add(s)
+                siteCount++
+            } else {
+                skipped.add(s)
+            }
+        }
+        return (picked + skipped).take(max)
+    }
+
+    /**
+     * البحث العام بلا مواقع المستخدم — يستعمله SiteRegistry لبحث «site:النطاق» عبر المحركات
+     * دون أن يعود إلى نفسه (LION-TIMEBOX: كسر الاستدعاء الدائري).
+     */
+    suspend fun searchPublic(query: String, limit: Int = 8): List<WebSource> =
+        search(query, limit, includeNews = false, includeUserSites = false)
 
     /** بحث بمحرك محدد (google|bing|duckduckgo|yandex|yahoo|brave|mojeek)؛ "all"/فارغ = البحث الموحّد. */
     suspend fun searchEngine(engine: String, query: String, limit: Int = 8): List<WebSource> {
@@ -126,13 +201,14 @@ object GlobalSearch {
         val bingNewsRss = async(Dispatchers.IO) { runCatching { searchBingNewsRss(effective) }.getOrDefault(emptyList()) }
         val webNews = async(Dispatchers.IO) { runCatching { WebNews.search(effective) }.getOrDefault(emptyList()) }
         val hub = async(Dispatchers.IO) { runCatching { NewsHub.search(effective, category, limit) }.getOrDefault(emptyList()) }
-        // مواقع المستخدم المفعّلة أولاً هنا أيضاً (أخبار/سياسة/رياضة…) ثم مصادر الأخبار العامة.
-        val userSites = async(Dispatchers.IO) {
-            runCatching { SiteRegistry.sources(effective, category.ifBlank { SiteRegistry.guessCategory(effective) }) }
-                .getOrDefault(emptyList())
+        // مواقع المستخدم المفعّلة أولاً هنا أيضاً (أخبار/سياسة/رياضة…) ثم مصادر الأخبار العامة،
+        // بميزانية زمنية (LION-TIMEBOX) كي لا يعلّق موقع بطيء جواب الأخبار.
+        val userSites = TimeBox.start(emptyList<WebSource>()) {
+            SiteRegistry.sources(effective, category.ifBlank { SiteRegistry.guessCategory(effective) })
         }
+        val sitesFound = TimeBox.await(userSites, USER_SITES_BUDGET_MS, emptyList())
         // خلاصات المجال المحدد أولاً (تقنية/علوم/برمجة…) ثم الأخبار العامة.
-        dedupe(userSites.await() + hub.await() + googleRss.await() + bingNewsRss.await() + webNews.await())
+        dedupe(sitesFound + hub.await() + googleRss.await() + bingNewsRss.await() + webNews.await())
             .take(limit.coerceIn(1, 15))
     }
 

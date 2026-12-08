@@ -193,7 +193,8 @@ object WebGrounding {
             null
         }
         val global = async<List<WebSource>>(Dispatchers.IO) {
-            runCatching { GlobalSearch.search(q, MAX_SOURCES) }.getOrDefault(emptyList())
+            // مواقع المستخدم تُجلب أدناه بمهمة مستقلة؛ لا تُجلب مرتين (includeUserSites=false).
+            runCatching { GlobalSearch.search(q, MAX_SOURCES, includeUserSites = false) }.getOrDefault(emptyList())
         }
         // خوادم MCP (Context7/DeepWiki/بحث): مصادر إضافية تلقائية لكل المزودات، بمهلة وتبريد داخليين.
                 val mcp = async<List<WebSource>>(Dispatchers.IO) {
