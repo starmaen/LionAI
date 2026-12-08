@@ -279,10 +279,46 @@ object SiteRegistry {
             .replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا')
             .replace('ة', 'ه').replace('ى', 'ي')
 
-    /** هل يخص هذا الرابط السؤال؟ (تطابق أي كلمة في العنوان أو في المسار) */
+        /**
+     * روابط ليست نتائج: صفحات البحث نفسها (?s= ?q= /search/)، وروابط التنقّل الثابتة
+     * (القائمة، تسجيل الدخول، twitter، الوضع المظلم…).
+     *
+     * سبب الإضافة: في الاختبار الفعلي على المواقع المضافة ظهرت «نتائج زائفة» — سؤال بلا معنى
+     * (`zzzqx غير موجود 12345`) أعاد `livesmatch.com/?s=…` بعنوان «القائمة»، و`cora.city/?q=…`
+     * بعنوان «twitter»، و`xda…/?s=…` بعنوان «Sign in». السبب أن المطابقة كانت تقبل أي رابط
+     * يحوي كلمة من السؤال، وصفحة البحث نفسها تحوي السؤال في رابطها فتُعدّ نتيجةً لنفسها.
+     */
+    private fun isNoiseLink(label: String, href: String): Boolean {
+        val l = normalizeForMatch(label).trim()
+        val h = href.lowercase()
+        if (l.length < 3) return true
+        if (l in NOISE_LABELS) return true
+        if (h.contains("?s=") || h.contains("&s=") || h.contains("?q=") || h.contains("&q=") ||
+            h.contains("?query=") || h.contains("?keyword=") || h.contains("/search/") ||
+            h.contains("?p=") || h.contains("/page/")
+        ) return true
+        return false
+    }
+
+    private val NOISE_LABELS = setOf(
+        "القائمه", "الرئيسيه", "تسجيل الدخول", "تسجيل خروج", "اتصل بنا", "سياسه الخصوصيه",
+        "twitter", "facebook", "google news", "الوضع المظلم", "اغلاق", "المزيد", "التالي",
+        "السابق", "الوسوم", "ارشيف", "الأرشيف", "home", "login", "sign in", "menu"
+    )
+
+    /** كم كلمة من السؤال تطابق هذا الرابط؟ (يُستخدم لترتيب النتائج بالأدق أولاً) */
+    private fun scoreOf(label: String, href: String, tokens: List<String>): Int {
+        if (tokens.isEmpty()) return 0
+        val title = normalizeForMatch(label)
+        val path = normalizeForMatch(href.substringBefore('?'))
+        return tokens.count { title.contains(it) } * 2 + tokens.count { path.contains(it) }
+    }
+
+    /** هل يخص هذا الرابط السؤال؟ تطابق حقيقي بعد استبعاد روابط البحث والتنقّل. */
     private fun matchesQuery(label: String, href: String, tokens: List<String>): Boolean {
         if (tokens.isEmpty()) return true
-        val hay = normalizeForMatch(label) + " " + normalizeForMatch(href)
+        if (isNoiseLink(label, href)) return false
+        val hay = normalizeForMatch(label) + " " + normalizeForMatch(href.substringBefore('?'))
         return tokens.any { hay.contains(it) }
     }
 

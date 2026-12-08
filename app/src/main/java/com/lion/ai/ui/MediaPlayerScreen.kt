@@ -104,7 +104,12 @@ fun MediaPlayerScreen(
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
-    var window by remember(request) { mutableStateOf(MediaWindowSize.FULL) }
+        var window by remember(request) { mutableStateOf(MediaWindowSize.FULL) }
+    // تحكم حرّ بحجم المسرح داخل التطبيق (نسبة من العرض/الارتفاع) بدل ثلاث حالات ثابتة فقط.
+    var stageW by remember(request) { mutableFloatStateOf(1f) }
+    var stageH by remember(request) { mutableFloatStateOf(1f) }
+    // ملاءمة الصورة: fit (كاملة بلا قصّ) / zoom (ملء مع قصّ) / stretch (تمطيط).
+    var fitMode by remember(request) { mutableStateOf(MediaFitMode.FIT) }
     var mode by remember(request) { mutableStateOf(request.mode) }
     // حلّ المسار النسبي (media/… uploads/…) إلى file:// مطلق عند الدخول — بلا هذا لا يُشغّل
     // ملف المكتبة/الأدوات في الشاشة المستقلة أيضاً.
@@ -205,10 +210,12 @@ fun MediaPlayerScreen(
             }
 
             // ==== المسرح ====
+                        // النسبة المختارة من المستخدم تُضرب في حجم الحالة الأساسية، فيتوسّع المسرح أفقياً
+            // أو رأسياً جزئياً داخل التطبيق بلا تدوير الشاشة ولا الخروج منها.
             val stageModifier = when (window) {
-                MediaWindowSize.FULL -> Modifier.fillMaxSize()
-                MediaWindowSize.WIDE -> Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-                MediaWindowSize.SMALL -> Modifier.fillMaxWidth().aspectRatio(16f / 9f).fillMaxHeight(0.45f)
+                MediaWindowSize.FULL -> Modifier.fillMaxWidth(stageW).fillMaxHeight(stageH)
+                MediaWindowSize.WIDE -> Modifier.fillMaxWidth(stageW).aspectRatio(16f / 9f)
+                MediaWindowSize.SMALL -> Modifier.fillMaxWidth(stageW).aspectRatio(16f / 9f).fillMaxHeight(0.45f * stageH)
             }
             Box(Modifier.fillMaxWidth().then(if (window == MediaWindowSize.FULL) Modifier.fillMaxSize() else Modifier)) {
                 if (showLibrary) {
@@ -233,8 +240,9 @@ fun MediaPlayerScreen(
                                 resumeMs = resumeMs,
                                 muted = settings.muted,
                                 speed = settings.speed,
-                                audioOnly = false,
+                                                                audioOnly = false,
                                 autoPlay = request.autoPlay,
+                                fitMode = fitMode,
                                 probeText = probeText,
                                 onPosition = { ms -> MediaStore.rememberPosition(context, url, ms) },
                                 onError = { message -> probeText = message },
@@ -246,8 +254,9 @@ fun MediaPlayerScreen(
                                 resumeMs = resumeMs,
                                 muted = settings.muted,
                                 speed = settings.speed,
-                                audioOnly = true,
+                                                                audioOnly = true,
                                 autoPlay = request.autoPlay,
+                                fitMode = fitMode,
                                 probeText = probeText,
                                 onPosition = { ms -> MediaStore.rememberPosition(context, url, ms) },
                                 onError = { message -> probeText = message },
@@ -266,6 +275,50 @@ fun MediaPlayerScreen(
                             }
                         }
                     }
+                }
+            }
+
+                        // ==== تحكم بحجم الصورة داخل التطبيق (عرض/ارتفاع/ملاءمة) ====
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("عرض", color = Color(0xFF8A8A8A), fontSize = 9.sp)
+                Slider(
+                    value = stageW,
+                    onValueChange = { stageW = it },
+                    valueRange = MediaStageSize.MIN_W..1f,
+                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
+                )
+                Text("ارتفاع", color = Color(0xFF8A8A8A), fontSize = 9.sp)
+                Slider(
+                    value = stageH,
+                    onValueChange = { stageH = it },
+                    valueRange = MediaStageSize.MIN_H..1f,
+                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
+                )
+            }
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = {
+                    stageW = MediaStageSize.FULL.widthFraction
+                    stageH = MediaStageSize.FULL.heightFraction
+                    window = MediaWindowSize.FULL
+                }) { Text("⛶ كامل", color = Color(0xFFEDEDED), fontSize = 10.sp) }
+                TextButton(onClick = {
+                    stageW = MediaStageSize.WIDE.widthFraction
+                    stageH = MediaStageSize.WIDE.heightFraction
+                    window = MediaWindowSize.WIDE
+                }) { Text("▬ عريض", color = Color(0xFFEDEDED), fontSize = 10.sp) }
+                TextButton(onClick = {
+                    stageW = MediaStageSize.SMALL.widthFraction
+                    stageH = MediaStageSize.SMALL.heightFraction
+                    window = MediaWindowSize.SMALL
+                }) { Text("▭ صغير", color = Color(0xFFEDEDED), fontSize = 10.sp) }
+                TextButton(onClick = { fitMode = fitMode.next() }) {
+                    Text(fitMode.label, color = Color(0xFFEDEDED), fontSize = 10.sp)
                 }
             }
 
@@ -567,8 +620,10 @@ internal fun DirectStage(
     resumeMs: Long,
     muted: Boolean,
     speed: Float,
-    audioOnly: Boolean,
+        audioOnly: Boolean,
     autoPlay: Boolean = true,
+    /** ملاءمة الصورة داخل المسرح: fit / zoom / stretch — يختارها المستخدم من الشاشة. */
+    fitMode: MediaFitMode = MediaFitMode.FIT,
     probeText: String,
     onPosition: (Long) -> Unit,
     onError: (String) -> Unit,
@@ -635,12 +690,15 @@ internal fun DirectStage(
                             useController = true
                             // fit صريح: الفيديو يُحجَّم بنسبته الحقيقية داخل المساحة بلا تمطيط أو قصّ
                             // (كانت الشاشة تبدو «مشوّهة» مع مقاطع لا تناسب 16:9).
-                            resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                                        resizeMode = fitMode.toResizeMode()
                             setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                             setBackgroundColor(android.graphics.Color.BLACK)
                         }
                     },
-                    update = { view -> view.player = MediaPlayback.player() }
+                                        update = { view ->
+                        view.player = MediaPlayback.player()
+                        view.resizeMode = fitMode.toResizeMode()
+                    }
                 )
             } else if (audioOnly) {
                 AudioArtwork(url = url, modifier = Modifier.fillMaxSize())
@@ -683,6 +741,13 @@ internal fun DirectStage(
             TextButton(onClick = { MediaPlayback.stop() }) { Text("⏹ إيقاف", color = Color(0xFFB0B0B0), fontSize = 11.sp) }
         }
     }
+}
+
+/** تحويل اختيار المستخدم للملاءمة إلى وضع PlayerView الفعلي. */
+internal fun MediaFitMode.toResizeMode(): Int = when (this) {
+    MediaFitMode.FIT -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+    MediaFitMode.ZOOM -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+    MediaFitMode.STRETCH -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FILL
 }
 
 /** غلاف الصوت: صورة مدمجة إن وُجدت، وإلا لوحة أنيقة بالاسم. */
