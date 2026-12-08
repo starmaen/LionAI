@@ -24,10 +24,10 @@ class SearchRepairTest {
         {"videoRenderer":{"videoId":"KpTd6KMOwik","title":{"simpleText":"فيلم المتسول | بطولة عادل امام"},
          "longBylineText":{"runs":[{"text":"أفلام نوميديا"}]}}},
         {"channelRenderer":{"channelId":"UCxx","title":{"simpleText":"قناة يجب أن تُستبعد"}}},
-        {"videoRenderer":{"videoId":"bad_id!!","title":{"runs":[{"text":"معرّف غير صالح يُستبعد"}}]}}
+                {"videoRenderer":{"videoId":"bad_id!!","title":{"runs":[{"text":"معرّف غير صالح يُستبعد"}]}}}
       ]}},
       {"shelfRenderer":{"title":{"simpleText":"رف يجب أن يُستبعد"}}}
-    ]}}}}
+    ]}}}}}
     """.trimIndent()
 
     @Test fun parseYouTubeiExtractsRealVideosInOrder() {
