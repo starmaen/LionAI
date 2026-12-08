@@ -31,8 +31,11 @@
 (`StreamExtract`/`MediaLinks`/`MediaEngine`): 13 فحصاً (المهرَّب `\/` و`\u002F`، انحدار
 الحالات القديمة الثمانية، تصنيف صفحة البث PAGE→BROWSER والبث المستخرج VIDEO→EXO، ونص
 PROMPT_RULE) كلها ناجحة، وصياغة نتائج المواقع (`formatSiteMediaHits`) فحصت فعلياً بعلاماتها.
-اختبارات جديدة: `StreamExtractTest` +3 و`SitesFirstAndLiveFlowTest` (5). **لم يُشغَّل Gradle
-محلياً (لا Android SDK هنا)** — `compileDebugKotlin`/`testDebugUnitTest`/detekt على CI.
+اختبارات جديدة: `StreamExtractTest` +3 و`SitesFirstAndLiveFlowTest` (5). **CI ✓:** أول دفعة فشلت
+على بوابة الترجمة (`mediaDo` كانت تستدعي `mediaSearch` المُعلَّقة suspend دون تعليق، وتصادم
+overload في `SiteRegistry.sources`) — أُصلح فوراً (`suspend fun mediaDo` + overload
+`sources(query, category)`)، والدفع الثاني `f84b393` نجح كاملاً: Build Lion AI APK
+(ترجمة + اختبارات الوحدة + detekt) ✓ وCodeQL ✓.
 
 ## جولة 2026-12-05 (ج): المعلومة الحيّة (أخبار/رياضة/سياسة/ثقافة/فن/أسعار/طقس) تفتح الأدوات في كل الأوضاع
 **الشكوى:** «أسأل عن أخبار الرياضة أو السياسة فلا يقدم المزود أي خبر، والمزود يقول لا أملك أدوات، حتى في وضع المطور».
