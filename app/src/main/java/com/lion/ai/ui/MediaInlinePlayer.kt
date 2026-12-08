@@ -178,8 +178,9 @@ internal fun InlineMediaPlayer(
                                 embedStarted = true
                             }
                         }
-                    MediaEngine.Kind.BROWSER -> BrowserStage(
+                    MediaEngine.Kind.BROWSER -> PageStreamStage(
                         startUrl = plan.url,
+                        title = title,
                         onOpenLink = { MediaScreenHost.play(it) },
                         onReady = { }
                     )
@@ -231,6 +232,12 @@ internal fun InlineMediaPlayer(
                         DropdownMenuItem(
                             text = { Text("⤢ الحجم: " + listOf("صغير", "عادي", "كبير")[sizeMode]) },
                             onClick = { sizeMode = (sizeMode + 1) % 3 }
+                        )
+                        // الجودة (دقة العرض): سقف ارتفاع الفيديو على ExoPlayer — كان التحكم بالدقة
+                        // غير موجود في التطبيق كله (LION-MEDIA-QUALITY). التلقائي يعيد التكيف بالشبكة.
+                        DropdownMenuItem(
+                            text = { Text("🎚 الجودة: " + state.quality) },
+                            onClick = { MediaPlayback.cycleQuality() }
                         )
                         DropdownMenuItem(
                             text = { Text(if (saving) "… جارٍ الحفظ" else "⬇ حفظ على الهاتف") },
