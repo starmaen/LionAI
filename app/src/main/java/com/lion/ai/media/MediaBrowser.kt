@@ -44,8 +44,17 @@ object MediaBrowser {
         }
     }
 
-    /** استدعاء POST لواجهة youtubei الداخلية (بلا مفتاح): يعيد JSON نتائج البحث أو "". */
-    private fun fetchYouTubei(query: String, timeoutMs: Int = 12_000): String {
+        /** سياق عميل ANDROID: احتياط يعمل حين يرفض عميل WEB أو يعيد صفحة موافقة. */
+    private const val YOUTUBEI_ANDROID_CONTEXT =
+        """{"context":{"client":{"clientName":"ANDROID","clientVersion":"19.09.37","androidSdkVersion":30,"hl":"ar","gl":"SA"}},"query":"%s"}"""
+
+    /** استدعاء POST واحد لواجهة youtubei مع ترويسات العميل المطلوبة (بلا مفتاح). */
+    private fun fetchYouTubeiOnce(
+        body: String,
+        clientName: String,
+        clientVersion: String,
+        timeoutMs: Int
+    ): String {
         val connection = (URL(YOUTUBEI_URL).openConnection() as HttpURLConnection).apply {
             connectTimeout = timeoutMs
             readTimeout = timeoutMs
@@ -54,15 +63,36 @@ object MediaBrowser {
             setRequestProperty("User-Agent", UA)
             setRequestProperty("Content-Type", "application/json")
             setRequestProperty("Accept-Language", "ar,en;q=0.8")
+            // LION-YT-HEADERS: بلا هذه الترويسات يرد youtubei بـ400/صفحة موافقة فيرجع صفر نتائج.
+            setRequestProperty("Origin", "https://www.youtube.com")
+            setRequestProperty("Referer", "https://www.youtube.com/")
+            setRequestProperty("X-YouTube-Client-Name", clientName)
+            setRequestProperty("X-YouTube-Client-Version", clientVersion)
         }
         return try {
-            connection.outputStream.use { it.write(YOUTUBEI_CONTEXT.format(query).toByteArray(Charsets.UTF_8)) }
+            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         } catch (e: Exception) {
             ""
         } finally {
             runCatching { connection.disconnect() }
         }
+    }
+
+    /**
+     * استدعاء youtubei بعميلين: WEB أولاً ثم ANDROID احتياطاً. يعيد أول رد يحوي نتائج فيديو.
+     * سبب الإصلاح: عميل WEB وحده كان يفشل على بعض الشبكات فيرجع "" → صفر نتائج → اعتذار المزود.
+     */
+    private fun fetchYouTubei(query: String, timeoutMs: Int = 8_000): String {
+        val web = fetchYouTubeiOnce(
+            YOUTUBEI_CONTEXT.format(query), "1", "2.20240701.00.00", timeoutMs
+        )
+        if (web.contains("videoRenderer")) return web
+        val android = fetchYouTubeiOnce(
+            YOUTUBEI_ANDROID_CONTEXT.format(query), "3", "19.09.37", timeoutMs
+        )
+        if (android.contains("videoRenderer")) return android
+        return web.ifBlank { android }
     }
 
     /** عنوان وقناة الفيديو من oEmbed (بلا مفاتيح، خفيف جداً). */
