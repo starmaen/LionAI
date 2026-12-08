@@ -44,6 +44,10 @@ private val SR_MUTED = Color(0xFF9A9A9A)
 /**
  * إدارة مواقع الويب داخل «البيئة المحلية» — بنفس منطق خوادم MCP: إضافة، تفعيل/تعطيل فوري،
  * حذف، وتصنيف. الموقع المفعّل يدخل فهرس المزود والتأريض التلقائي؛ المعطّل يبقى محفوظاً فقط.
+ *
+ * الواجهة مطويّة افتراضياً: سطر واحد يعرض العدد والحالة، وزر ⚙ بجانب الأيقونة يفتح
+ * لوحة الإعدادات (إضافة/حذف/تفعيل/تصفية/فهرس/اختبار) ويغلقها — كي لا تتحول القائمة
+ * الطويلة إلى جدار نصي داخل شاشة الإعدادات.
  */
 @Composable
 fun SiteRegistrySection() {
@@ -52,6 +56,7 @@ fun SiteRegistrySection() {
     val prefs = remember { SecurePrefs.get(context) }
 
     var sites by remember { mutableStateOf(SiteRegistry.load(prefs)) }
+    var expanded by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf("") }
     var newUrl by remember { mutableStateOf("") }
     var newName by remember { mutableStateOf("") }
@@ -84,13 +89,41 @@ fun SiteRegistrySection() {
         Modifier.fillMaxWidth().background(SR_CARD, RoundedCornerShape(14.dp)).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Text("🌐 مواقع الويب", color = SR_GOLD, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        // ── السطر الدائم: الأيقونة + العنوان + العدد + زر فتح/إغلاق اللوحة ──
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("🌐 مواقع الويب", color = SR_GOLD, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text(
+                    "المفعّل: $onCount من ${sites.size} — التصنيفات: ${SiteRegistry.CATEGORIES.size}",
+                    color = SR_MUTED, fontSize = 11.sp
+                )
+            }
+            TextButton(onClick = { expanded = !expanded }) {
+                Text(
+                    if (expanded) "⚙ إغلاق ▲" else "⚙ إعدادات ▼",
+                    color = SR_GOLD, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
+        // ملخّص مضغوط: أسماء المواقع المفعّلة في سطر واحد (يُقصّ) — بلا قائمة طويلة.
+        if (!expanded) {
+            val names = SiteRegistry.enabledSites(sites).joinToString(" · ") { it.name }
+            Text(
+                if (names.isBlank()) "لا مواقع مفعّلة — اضغط «⚙ إعدادات» لإضافة موقع."
+                else names.take(160) + if (names.length > 160) " …" else "",
+                color = SR_MUTED, fontSize = 11.sp
+            )
+            if (status.isNotBlank()) Text(status, color = SR_GOLD, fontSize = 11.sp)
+            return@Column
+        }
+
+        // ── اللوحة المفتوحة: الشرح والتصفية والقائمة والإضافة والفهرس والاختبار ──
         Text(
             "الموقع المفعّل يدخل فهرس المزود (يراه كل مزود قبل أن يبحث) ويُستخدم في التأريض التلقائي " +
                 "وفي أداة site_search. المعطّل يبقى محفوظاً ولا يظهر للمزود — تماماً كخادم MCP موقوف.",
             color = SR_MUTED, fontSize = 11.sp
         )
-        Text("المفعّل: $onCount من ${sites.size} — التصنيفات: ${SiteRegistry.CATEGORIES.size}", color = SR_GOLD, fontSize = 11.sp)
 
         // تصفية بالتصنيف
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -98,6 +131,7 @@ fun SiteRegistrySection() {
                 Text(if (filter.isBlank()) "• الكل" else "الكل", color = SR_GOLD, fontSize = 11.sp)
             }
             TextButton(onClick = { filter = "news" }) { Text("أخبار", color = SR_MUTED, fontSize = 11.sp) }
+            TextButton(onClick = { filter = "sports" }) { Text("رياضة", color = SR_MUTED, fontSize = 11.sp) }
             TextButton(onClick = { filter = "science" }) { Text("علوم", color = SR_MUTED, fontSize = 11.sp) }
             TextButton(onClick = { filter = "devs" }) { Text("مطورون", color = SR_MUTED, fontSize = 11.sp) }
         }
@@ -154,7 +188,7 @@ fun SiteRegistrySection() {
             label = { Text("قالب بحث اختياري: https://site.com/search?q={q}") },
             colors = colors, modifier = Modifier.fillMaxWidth()
         )
-        // اختيار التصنيف: صفّان من الأزرار (بلا قوائم منسدلة كي لا يعتمد على إصدار Material3)
+        // اختيار التصنيف: صفوف من الأزرار (بلا قوائم منسدلة كي لا يعتمد على إصدار Material3)
         SiteRegistry.CATEGORIES.chunked(5).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 row.forEach { cat ->
@@ -188,6 +222,15 @@ fun SiteRegistrySection() {
             },
             colors = ButtonDefaults.buttonColors(containerColor = SR_GOLD)
         ) { Text("إضافة وتفعيل", color = Color(0xFF0D0D0D)) }
+
+        // ── الفهرس الذي يقرأه المزود فعلاً (نفس النص المحقون في رسالة النظام) ──
+        Spacer(Modifier.height(4.dp))
+        Text("📋 الفهرس الذي يقرأه المزود", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+        val index = SiteRegistry.indexBlock(sites)
+        Text(
+            if (index.isBlank()) "فارغ — لا مواقع مفعّلة." else index,
+            color = SR_MUTED, fontSize = 10.sp, fontFamily = FontFamily.Monospace
+        )
 
         Spacer(Modifier.height(4.dp))
         Text("🔍 اختبار فعلي: هل يصل المزود إلى هذه المواقع؟", color = Color.White, fontSize = 12.sp)

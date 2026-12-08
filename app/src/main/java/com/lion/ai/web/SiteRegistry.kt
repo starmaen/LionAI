@@ -222,22 +222,36 @@ object SiteRegistry {
      * تأريض تلقائي: نتائج من المواقع المفعّلة تُضاف إلى مصادر الرد كباقي مصادر الويب وMCP،
      * فلا يضطر المزود لاستدعاء أداة. تُجرَّب أول [maxSites] موقعاً فقط حفاظاً على الزمن.
      */
-    suspend fun sources(
+        suspend fun sources(
         prefs: SharedPreferences,
         query: String,
         category: String = "",
-        limitPerSite: Int = 2,
-        maxSites: Int = 4
+        limitPerSite: Int = 3,
+        maxSites: Int = 8
     ): List<WebSource> {
         val cat = if (category.isBlank()) guessCategory(query) else category
         val sites = select(load(prefs), cat).take(maxSites)
         if (sites.isEmpty()) return emptyList()
         val out = ArrayList<WebSource>()
         for (site in sites) {
+            // 1) قالب البحث الخاص بالموقع (searchTemplate): يُجلب فعلياً ويُقتطع منه ما يخص السؤال،
+            //    بدل الاكتفاء بـ site:النطاق الذي يعيد الصفحة الرئيسية غالباً.
+            searchUrl(site, query)?.let { direct ->
+                runCatching { WebGrounding.fetchExcerpt(direct, query) }.getOrNull()?.let { (url, text) ->
+                    out.add(WebSource(site.name + " — بحث الموقع", url, text, origin = "site"))
+                }
+            }
+            // 2) نتائج محرك البحث داخل النطاق (site:) كمسار ثانٍ.
             val results = runCatching { GlobalSearch.searchEngine("all", engineQuery(site, query), limitPerSite) }
                 .getOrDefault(emptyList())
                 .filter { domainOf(it.url).endsWith(site.domain, ignoreCase = true) }
             results.forEach { out.add(WebSource(it.title, it.url, it.snippet, origin = "site")) }
+            // 3) قراءة كاملة لصفحة النتيجة الأولى داخل الموقع: تحلّ مشكلة «الصفحة الرئيسية فقط».
+            results.firstOrNull()?.let { first ->
+                runCatching { WebGrounding.fetchExcerpt(first.url, query) }.getOrNull()?.let { (url, text) ->
+                    out.add(WebSource(site.name + " — قراءة كاملة", url, text, origin = "site"))
+                }
+            }
         }
         return out
     }
