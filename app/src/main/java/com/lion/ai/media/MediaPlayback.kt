@@ -51,6 +51,7 @@ object MediaPlayback {
         val durationMs: Long = 0,
         val speed: Float = 1f,
         val muted: Boolean = false,
+        val quality: String = MediaQuality.AUTO,
         val error: String = ""
     ) {
         val progress: Float
@@ -119,6 +120,13 @@ object MediaPlayback {
                 /* handleAudioFocus = */ true
             )
             playWhenReady = true
+        }
+        // الجودة اليدوية المعتمدة قبل إنشاء هذا المشغّل (بعد releaseAll مثلاً) تعاد تطبيقها هنا
+        // كي لا يفقد الاختيار أثره على المشغّل الجديد.
+        if (state.quality != MediaQuality.AUTO) {
+            created.trackSelectionParameters = created.trackSelectionParameters.buildUpon()
+                .setMaxVideoSize(Int.MAX_VALUE, MediaQuality.heightOf(state.quality))
+                .build()
         }
         created.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -203,7 +211,8 @@ object MediaPlayback {
             url = plan.url,
             playing = true,
             buffering = true,
-            speed = 1f
+            speed = 1f,
+            quality = state.quality
         )
         exo.setPlaybackSpeed(1f)
         exo.volume = 1f
@@ -230,7 +239,8 @@ object MediaPlayback {
             url = key,
             playing = true,
             buffering = true,
-            speed = 1f
+            speed = 1f,
+            quality = state.quality
         )
         exo.setPlaybackSpeed(1f)
         exo.volume = 1f
@@ -284,6 +294,30 @@ object MediaPlayback {
         player?.volume = if (muted) 0f else 1f
         state = state.copy(muted = muted)
         flush(force = true)
+    }
+
+    /**
+     * يطبّق الجودة المختارة يدوياً كسقف على أقصى ارتفاع للفيديو (trackSelectionParameters).
+     * يعمل على HLS (m3u8) وDASH (mpd) والملفات معاً لأنه على مستوى اختيار المسارات،
+     * و«تلقائي» يلغي السقف فيعود التكيف حسب الشبكة. عند غياب المشغّل تُحفظ الدرجة في
+     * الحالة فقط، وتُعاد تطبيقها تلقائياً عند إنشاء مشغّل جديد في [ensure].
+     */
+    fun setQuality(label: String) {
+        val exo = player
+        if (exo != null) {
+            exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+                .setMaxVideoSize(Int.MAX_VALUE, MediaQuality.heightOf(label))
+                .build()
+        }
+        state = state.copy(quality = label)
+        flush(force = true)
+    }
+
+    /** يدوّر الجودة للدرجة التالية ([MediaQuality.STEPS]) ويعيد تسميتها للعرض في الواجهة. */
+    fun cycleQuality(): String {
+        val next = MediaQuality.next(state.quality)
+        setQuality(next)
+        return next
     }
 
     fun cycleSpeed(): Float {

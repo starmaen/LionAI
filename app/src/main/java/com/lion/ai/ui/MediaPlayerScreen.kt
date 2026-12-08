@@ -110,6 +110,8 @@ fun MediaPlayerScreen(
     var stageH by remember(request) { mutableFloatStateOf(1f) }
     // ملاءمة الصورة: fit (كاملة بلا قصّ) / zoom (ملء مع قصّ) / stretch (تمطيط).
     var fitMode by remember(request) { mutableStateOf(MediaFitMode.FIT) }
+    // الجودة المعتمدة حالياً (تُحدّث من شرائح التحكم وتُطبّق على المشغّل الموحّد).
+    var qualityLabel by remember { mutableStateOf(MediaPlayback.state().quality) }
     var mode by remember(request) { mutableStateOf(request.mode) }
     // حلّ المسار النسبي (media/… uploads/…) إلى file:// مطلق عند الدخول — بلا هذا لا يُشغّل
     // ملف المكتبة/الأدوات في الشاشة المستقلة أيضاً.
@@ -263,8 +265,9 @@ fun MediaPlayerScreen(
                                 onSave = { saveToDevice(context, url) }
                             )
                             MediaScreenMode.IMAGE -> ImageStage(url = url, title = title)
-                            MediaScreenMode.BROWSER -> BrowserStage(
+                            MediaScreenMode.BROWSER -> PageStreamStage(
                                 startUrl = url,
+                                title = title,
                                 onOpenLink = { link -> open(link) },
                                 onReady = { loading = false }
                             )
@@ -319,6 +322,11 @@ fun MediaPlayerScreen(
                 }) { Text("▭ صغير", color = Color(0xFFEDEDED), fontSize = 10.sp) }
                 TextButton(onClick = { fitMode = fitMode.next() }) {
                     Text(fitMode.label, color = Color(0xFFEDEDED), fontSize = 10.sp)
+                }
+                // الجودة (دقة العرض): نفس سقف ExoPlayer في البطاقة والشاشة — القائمة التي كانت
+                // تحمل الحجم فقط لم تكن تتحكم بالدقة إطلاقاً (LION-MEDIA-QUALITY).
+                TextButton(onClick = { qualityLabel = MediaPlayback.cycleQuality() }) {
+                    Text("🎚 الجودة: " + qualityLabel, color = Color(0xFFEDEDED), fontSize = 10.sp)
                 }
             }
 
