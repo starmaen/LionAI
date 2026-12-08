@@ -1384,7 +1384,7 @@ fun LionApp() {
             // مواقع الويب محادثات حيّة ببحثها الخاص: لا نحقن فيها مقتطفات بحث التطبيق ولا سياقاً خارجياً،
             // وإلا ظهرت في صفحتها كجزء من رسالتك وتداخلت مع الجواب (مقتطفات لا علاقة لها بسؤال تقني).
             val answeringViaWeb = plan.firstOrNull()?.let { WebChatRuntime.handles(it.provider) } == true
-            val searchSources = if (!answeringViaWeb && CentralBrain.shouldSearch(prefs, kind, chatMode, prompt, central)) {
+                        val searchSources = if (CentralBrain.shouldSearch(prefs, kind, chatMode, prompt, central)) {
                 withContext(Dispatchers.IO) {
                     // مهام التطوير/الكود: قراءة كاملة للصفحة الأولى الموثوقة إضافة إلى المقتطفات.
                     val deep = kind == TaskKind.DEV || kind == TaskKind.CODE
@@ -1409,7 +1409,8 @@ fun LionApp() {
             // من Context7/DeepWiki/خوادم التوثيق تُحسب ثم تُهمَل له — أي «ربط شكلي» في نصف المسار.
             // الآن تصل مصادر MCP (origin="mcp") إلى مزود الويب أيضاً، لكن مقتطفات البحث العامة تبقى
             // مستبعدة عنه عمداً لأنها تُفسد صفحة المحادثة الحيّة.
-            val mcpSourcesForWeb = (sources.filter { it.origin == "mcp" } + mcpAssist)
+                        // التأريض الكامل لمزودات الويب: مصادر MCP + مواقع المستخدم (origin="site") + مساعدة MCP.
+            val mcpSourcesForWeb = (sources.filter { it.origin == "mcp" || it.origin == "site" } + mcpAssist)
                 .distinctBy { it.url }
             val mcpWebBlock = if (answeringViaWeb && mcpSourcesForWeb.isNotEmpty())
                 "\n\n" + WebGrounding.contextBlock(

@@ -289,6 +289,23 @@ object WebGrounding {
         return TRUSTED_DOMAINS.any { host == it || host.endsWith(".$it") }
     }
 
+        /**
+     * جلب صفحة واحدة واقتطاع ما يخص السؤال منها — تُستعمل من سجل مواقع المستخدم
+     * (قالب بحث الموقع أو صفحة النتيجة الأولى) لتفادي الاكتفاء بالصفحة الرئيسية.
+     * تعيد (الرابط، النص) أو null إن فشل الجلب أو كان النص غير كافٍ.
+     */
+    suspend fun fetchExcerpt(
+        url: String,
+        query: String,
+        maxChars: Int = DEEP_EXCERPT_CHARS
+    ): Pair<String, String>? = withContext(Dispatchers.IO) {
+        if (!url.startsWith("http")) return@withContext null
+        val html = runCatching { httpGet(url, "text/html,*/*") }.getOrDefault("")
+        if (html.isBlank()) return@withContext null
+        val excerpt = pageExcerpt(html, query, maxChars)
+        if (excerpt.isBlank()) null else url to excerpt
+    }
+
     /** ينزّع HTML ويعيد المقاطع الأكثر صلة بالسؤال عبر LocalRag (دالة نقية قابلة للاختبار). */
     internal fun pageExcerpt(html: String, query: String, maxChars: Int = DEEP_EXCERPT_CHARS): String {
         val stripped = html
