@@ -486,7 +486,7 @@ private fun mediaExtractAudio(ctx: ToolContext, args: JSONObject): String {
  * media_do: يقبل أسماء بديهية (play/download/song/search/info/compress…) ويعيد التوزيع على نفس
  * الدوال أعلاه. هذا ما يجعل القدرات متساوية للمزود الضعيف الذي لا يحفظ أسماء طويلة.
  */
-private fun mediaDo(ctx: ToolContext, args: JSONObject): String {
+private suspend fun mediaDo(ctx: ToolContext, args: JSONObject): String {
     val opRaw = args.optString("op").ifBlank { args.optString("action") }.trim()
     if (opRaw.isEmpty()) {
         return buildString {

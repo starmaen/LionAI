@@ -201,6 +201,13 @@ object SiteRegistry {
         prefsRef?.let { sources(it, query) } ?: emptyList()
 
     /**
+     * نسخة بتصنيف صريح لمسار GlobalSearch (LION-SITES-FIRST): نفس التأريض مع تصنيف محدد
+     * أو مُستنبط من السؤال، بلا تمرير تفضيلات في كل موضع استدعاء.
+     */
+    suspend fun sources(query: String, category: String): List<WebSource> =
+        prefsRef?.let { sources(it, query, category) } ?: emptyList()
+
+    /**
      * فهرس المواقع المفعّلة لرسالة النظام: يجعل المزود يعرف ما لدى المستخدم قبل أن يقرر
      * البحث، ويوجّهه إلى site_search/web_fetch بدل تخمين الروابط. "" إن لا مواقع مفعّلة.
      */

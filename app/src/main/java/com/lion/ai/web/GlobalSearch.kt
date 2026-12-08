@@ -131,7 +131,6 @@ object GlobalSearch {
             runCatching { SiteRegistry.sources(effective, category.ifBlank { SiteRegistry.guessCategory(effective) }) }
                 .getOrDefault(emptyList())
         }
-
         // خلاصات المجال المحدد أولاً (تقنية/علوم/برمجة…) ثم الأخبار العامة.
         dedupe(userSites.await() + hub.await() + googleRss.await() + bingNewsRss.await() + webNews.await())
             .take(limit.coerceIn(1, 15))
