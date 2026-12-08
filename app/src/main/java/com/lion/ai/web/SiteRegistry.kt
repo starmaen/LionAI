@@ -1,6 +1,8 @@
 package com.lion.ai.web
 
 import android.content.SharedPreferences
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
@@ -256,7 +258,56 @@ object SiteRegistry {
         return out
     }
 
-    /** البحث داخل المواقع المضافة: نتائج كل موقع عبر محركات البحث (site:)، مع رابط بحث الموقع نفسه إن حُدد قالب. */
+        /** كلمات السؤال بعد تطبيع عربي مبسّط — تُستعمل لمطابقة عناوين روابط الموقع. */
+    private fun queryTokens(query: String): List<String> =
+        query.lowercase()
+            .replace(Regex("[\\u064B-\\u0652\\u0640]"), "")
+            .replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا')
+            .replace('ة', 'ه').replace('ى', 'ي')
+            .split(Regex("[^\\p{L}\\p{N}]+"))
+            .filter { it.length >= 3 && it !in STOP_WORDS }
+            .distinct()
+
+    private val STOP_WORDS = setOf(
+        "اليوم", "الان", "الآن", "افضل", "أفضل", "موقع", "مواقع", "صفحه", "صفحة",
+        "the", "and", "for", "with", "from", "this", "that"
+    )
+
+    private fun normalizeForMatch(text: String): String =
+        text.lowercase()
+            .replace(Regex("[\\u064B-\\u0652\\u0640]"), "")
+            .replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا')
+            .replace('ة', 'ه').replace('ى', 'ي')
+
+    /** هل يخص هذا الرابط السؤال؟ (تطابق أي كلمة في العنوان أو في المسار) */
+    private fun matchesQuery(label: String, href: String, tokens: List<String>): Boolean {
+        if (tokens.isEmpty()) return true
+        val hay = normalizeForMatch(label) + " " + normalizeForMatch(href)
+        return tokens.any { hay.contains(it) }
+    }
+
+    /** مسارات بحث شائعة داخل المواقع، تُجرَّب حين لا يوجد قالب بحث محدد للموقع. */
+    private val SEARCH_PATHS = listOf(
+        "/search?q={q}", "/?s={q}", "/search?query={q}", "/search?keyword={q}", "/search/{q}"
+    )
+
+    /** روابط بحث مرشّحة للموقع: القالب المحدد أولاً ثم المسارات الشائعة. */
+    private fun candidateSearchUrls(site: Site, query: String): List<String> {
+        val enc = runCatching { java.net.URLEncoder.encode(query, "UTF-8") }.getOrDefault(query)
+        val out = LinkedHashSet<String>()
+        searchUrl(site, query)?.let { out.add(it) }
+        val base = site.url.trimEnd('/')
+        SEARCH_PATHS.forEach { out.add(base + it.replace("{q}", enc)) }
+        return out.toList()
+    }
+
+    /**
+     * البحث داخل المواقع المضافة بجلب فعلي لصفحات الموقع (لا محرك خارجي فقط):
+     * 1) يُجرَّب قالب بحث الموقع ثم مسارات بحث شائعة، وتُستخرج روابط النتائج المطابقة للسؤال.
+     * 2) تُقرأ الصفحة الرئيسية كاحتياط لاستخراج روابط مطابقة (يحلّ مشكلة «الصفحة الرئيسية فقط»).
+     * 3) يُقتطع نص يخص السؤال من أول نتيجة عبر WebGrounding.fetchExcerpt.
+     * 4) محرك البحث (site:) يبقى مساراً أخيراً فقط إن فشل الجلب الفعلي.
+     */
     suspend fun search(prefs: SharedPreferences, query: String, category: String, limitPerSite: Int = 4): String {
         val all = load(prefs)
         val sites = select(all, category)
@@ -266,14 +317,67 @@ object SiteRegistry {
                 (if (off > 0) " (لديك $off موقعاً معطّلاً — فعّلها من «البيئة المحلية ← مواقع الويب»)" else "") +
                 ". أضف موقعاً بالأداة site_add (الرابط والاسم والتصنيف)."
         }
+        val tokens = queryTokens(query)
         val out = StringBuilder()
         for (site in sites.take(12)) {
-            val results = runCatching { GlobalSearch.searchEngine("all", engineQuery(site, query), limitPerSite) }
-                .getOrDefault(emptyList()).filter { domainOf(it.url).endsWith(site.domain, ignoreCase = true) }
             out.append("■ ").append(site.name).append(" (").append(site.domain).append(")\n")
-            searchUrl(site, query)?.let { out.append("  بحث الموقع: ").append(it).append('\n') }
-            if (results.isEmpty()) out.append("  لا نتائج مفهرسة؛ افتح الموقع مباشرة: ").append(site.url).append('\n')
-            results.forEach { out.append("  • ").append(it.title).append('\n').append("    ").append(it.url).append('\n') }
+            val hits = LinkedHashMap<String, String>() // url -> title
+            var fetchedAny = false
+
+            // 1) صفحات بحث الموقع (قالب المستخدم ثم المسارات الشائعة)
+            for (candidate in candidateSearchUrls(site, query)) {
+                val page = runCatching {
+                    withContext(Dispatchers.IO) { WebTools.fetch(candidate, 1_500_000, true) }
+                }.getOrNull() ?: continue
+                fetchedAny = true
+                page.links.forEach { (label, href) ->
+                    if (!domainOf(href).endsWith(site.domain, ignoreCase = true)) return@forEach
+                    if (href == candidate) return@forEach
+                    if (matchesQuery(label, href, tokens)) hits.putIfAbsent(href, label)
+                }
+                if (hits.size >= limitPerSite) break
+            }
+
+            // 2) الصفحة الرئيسية: روابط مطابقة للسؤال
+            if (hits.size < limitPerSite) {
+                val home = runCatching {
+                    withContext(Dispatchers.IO) { WebTools.fetch(site.url, 1_500_000, true) }
+                }.getOrNull()
+                if (home != null) {
+                    fetchedAny = true
+                    home.links.forEach { (label, href) ->
+                        if (!domainOf(href).endsWith(site.domain, ignoreCase = true)) return@forEach
+                        if (matchesQuery(label, href, tokens)) hits.putIfAbsent(href, label)
+                    }
+                }
+            }
+
+            // 3) نص يخص السؤال من أول نتيجة (أو من الصفحة الرئيسية)
+            val firstUrl = hits.keys.firstOrNull() ?: site.url
+            val excerpt = runCatching { WebGrounding.fetchExcerpt(firstUrl, query) }.getOrNull()
+
+            if (hits.isNotEmpty()) {
+                hits.entries.take(limitPerSite).forEach { (url, title) ->
+                    out.append("  • ").append(title.ifBlank { url }).append('\n')
+                        .append("    ").append(url).append('\n')
+                }
+            }
+            excerpt?.second?.takeIf { it.isNotBlank() }?.let { text ->
+                out.append("  ↳ مقتطف: ").append(text.replace(Regex("\\s+"), " ").take(400)).append('\n')
+            }
+
+            // 4) مسار أخير: محرك بحث خارجي داخل النطاق (site:) إن لم يُجلب شيء من الموقع
+            if (hits.isEmpty() && excerpt == null) {
+                val results = runCatching { GlobalSearch.searchEngine("all", engineQuery(site, query), limitPerSite) }
+                    .getOrDefault(emptyList()).filter { domainOf(it.url).endsWith(site.domain, ignoreCase = true) }
+                if (results.isEmpty()) {
+                    out.append("  لم أستطع استخراج نتائج من الموقع")
+                    out.append(if (fetchedAny) " (جُلب لكن بلا روابط مطابقة)" else " (تعذّر الجلب)")
+                    out.append("؛ افتحه مباشرة: ").append(site.url).append('\n')
+                } else {
+                    results.forEach { out.append("  • ").append(it.title).append('\n').append("    ").append(it.url).append('\n') }
+                }
+            }
             out.append('\n')
         }
         return out.toString().trim()
