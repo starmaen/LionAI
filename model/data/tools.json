@@ -218,6 +218,7 @@
  "site_probe",
  "site_remove",
  "site_search",
+ "site_toggle",
  "slack_channels",
  "slack_history",
  "slack_post",

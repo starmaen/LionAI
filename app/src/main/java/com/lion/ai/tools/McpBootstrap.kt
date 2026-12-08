@@ -22,7 +22,9 @@ object McpBootstrap {
 
     fun run(context: Context) {
         val prefs = SecurePrefs.get(context)
-        McpGrounding.attach(prefs)
+                McpGrounding.attach(prefs)
+        // مواقع المستخدم: تُثبَّت التفضيلات كي يعمل التأريض التلقائي من WebGrounding بلا تمريرها.
+        runCatching { com.lion.ai.web.SiteRegistry.attach(prefs) }
         // تنظيف قبل الأرضاع: أدوات خادم حُذف/عُطّل كانت تبقى في التعليمات فيحاول المزوّد
         // استدعاءها ويفشل. التنظيف هنا لأن هذا هو المسار الذي يعمل في كل فتح للتطبيق.
         McpLink.prune(prefs)

@@ -125,7 +125,7 @@ object WebToolBridge {
         "github_push_workspace", "github_dispatch", "github_wait_run", "github_run_logs", "build_diagnose",
         "media_present", "media_search", "media_fetch", "media_download", "media_library", "media_do",
         "web_search", "web_fetch", "web_research", "research_search", "news_search", "web_api",
-        "site_add", "site_list", "site_remove", "site_search",
+                "site_add", "site_list", "site_remove", "site_toggle", "site_search",
         "image_generate", "web_images", "image_read",
         "execute_command", "shell_exec", "termux_run", "termux_status", "tools_schema", "tools_groups", "tools_request_access",
         "mcp_servers", "mcp_find", "mcp_ping", "mcp_list_tools", "mcp_call"
@@ -139,8 +139,17 @@ object WebToolBridge {
 
     const val CONTEXT_START = "[LION_WEB_CONTEXT]"
     const val CONTEXT_END = "[/LION_WEB_CONTEXT]"
-    const val MCP_START = "[LION_MCP_INDEX]"
+        const val MCP_START = "[LION_MCP_INDEX]"
     const val MCP_END = "[/LION_MCP_INDEX]"
+    const val SITE_START = "[LION_SITE_INDEX]"
+    const val SITE_END = "[/LION_SITE_INDEX]"
+
+    /** فهرس مواقع المستخدم المفعّلة: يراه المزود فيعرف ما لديه قبل أن يقرر البحث. */
+    private fun siteContext(system: String): String {
+        if (!system.contains(SITE_START)) return ""
+        val block = system.substringAfter(SITE_START).substringBefore(SITE_END).trim()
+        return if (block.isBlank()) "" else "\n\n" + redact(block).take(2_400)
+    }
 
     /** فهرس خوادم MCP وأدواتها الحقيقية للصفحة: يُرسل في أول رسالة/إعادة الترويسة فقط (لا في كل استكمال). */
     private fun mcpContext(system: String): String {
@@ -158,7 +167,7 @@ object WebToolBridge {
     }
 
     private fun first(msg: String, system: String): String =
-        header() + mcpContext(system) + taskContext(system) + "\n\n— — —\nطلب المستخدم:\n" + capFirst(redact(msg))
+                header() + mcpContext(system) + siteContext(system) + taskContext(system) + "\n\n— — —\nطلب المستخدم:\n" + capFirst(redact(msg))
 
     /** يُستدعى من WebSessionTransport.prompt(): الدردشة العادية تمرّ كما هي. (نقي: بلا حالة) */
     fun shape(system: String, message: String): String {
