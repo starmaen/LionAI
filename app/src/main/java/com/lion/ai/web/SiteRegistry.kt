@@ -187,7 +187,7 @@ object SiteRegistry {
         return if (c.isBlank()) list else normalizeCategory(c).let { cat -> list.filter { it.category == cat } }
     }
 
-            /** مرجع التفضيلات يُثبَّت عند فتح التطبيق، كي يعمل التأريض التلقائي بلا تمرير prefs في كل مسار. */
+    /** مرجع التفضيلات يُثبَّت عند فتح التطبيق، كي يعمل التأريض التلقائي بلا تمرير prefs في كل مسار. */
     @Volatile
     private var prefsRef: SharedPreferences? = null
 
@@ -224,7 +224,7 @@ object SiteRegistry {
      * تأريض تلقائي: نتائج من المواقع المفعّلة تُضاف إلى مصادر الرد كباقي مصادر الويب وMCP،
      * فلا يضطر المزود لاستدعاء أداة. تُجرَّب أول [maxSites] موقعاً فقط حفاظاً على الزمن.
      */
-        suspend fun sources(
+    suspend fun sources(
         prefs: SharedPreferences,
         query: String,
         category: String = "",
@@ -258,7 +258,7 @@ object SiteRegistry {
         return out
     }
 
-        /** كلمات السؤال بعد تطبيع عربي مبسّط — تُستعمل لمطابقة عناوين روابط الموقع. */
+    /** كلمات السؤال بعد تطبيع عربي مبسّط — تُستعمل لمطابقة عناوين روابط الموقع. */
     private fun queryTokens(query: String): List<String> =
         query.lowercase()
             .replace(Regex("[\\u064B-\\u0652\\u0640]"), "")
@@ -279,10 +279,46 @@ object SiteRegistry {
             .replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا')
             .replace('ة', 'ه').replace('ى', 'ي')
 
-    /** هل يخص هذا الرابط السؤال؟ (تطابق أي كلمة في العنوان أو في المسار) */
+    /**
+     * روابط ليست نتائج: صفحات البحث نفسها (?s= ?q= /search/)، وروابط التنقّل الثابتة
+     * (القائمة، تسجيل الدخول، twitter، الوضع المظلم…).
+     *
+     * سبب الإضافة: في الاختبار الفعلي على المواقع المضافة ظهرت «نتائج زائفة» — سؤال بلا معنى
+     * (`zzzqx غير موجود 12345`) أعاد `livesmatch.com/?s=…` بعنوان «القائمة»، و`cora.city/?q=…`
+     * بعنوان «twitter»، و`xda…/?s=…` بعنوان «Sign in». السبب أن المطابقة كانت تقبل أي رابط
+     * يحوي كلمة من السؤال، وصفحة البحث نفسها تحوي السؤال في رابطها فتُعدّ نتيجةً لنفسها.
+     */
+    private fun isNoiseLink(label: String, href: String): Boolean {
+        val l = normalizeForMatch(label).trim()
+        val h = href.lowercase()
+        if (l.length < 3) return true
+        if (l in NOISE_LABELS) return true
+        if (h.contains("?s=") || h.contains("&s=") || h.contains("?q=") || h.contains("&q=") ||
+            h.contains("?query=") || h.contains("?keyword=") || h.contains("/search/") ||
+            h.contains("?p=") || h.contains("/page/")
+        ) return true
+        return false
+    }
+
+    private val NOISE_LABELS = setOf(
+        "القائمه", "الرئيسيه", "تسجيل الدخول", "تسجيل خروج", "اتصل بنا", "سياسه الخصوصيه",
+        "twitter", "facebook", "google news", "الوضع المظلم", "اغلاق", "المزيد", "التالي",
+        "السابق", "الوسوم", "ارشيف", "الأرشيف", "home", "login", "sign in", "menu"
+    )
+
+    /** كم كلمة من السؤال تطابق هذا الرابط؟ (يُستخدم لترتيب النتائج بالأدق أولاً) */
+    private fun scoreOf(label: String, href: String, tokens: List<String>): Int {
+        if (tokens.isEmpty()) return 0
+        val title = normalizeForMatch(label)
+        val path = normalizeForMatch(href.substringBefore('?'))
+        return tokens.count { title.contains(it) } * 2 + tokens.count { path.contains(it) }
+    }
+
+    /** هل يخص هذا الرابط السؤال؟ تطابق حقيقي بعد استبعاد روابط البحث والتنقّل. */
     private fun matchesQuery(label: String, href: String, tokens: List<String>): Boolean {
         if (tokens.isEmpty()) return true
-        val hay = normalizeForMatch(label) + " " + normalizeForMatch(href)
+        if (isNoiseLink(label, href)) return false
+        val hay = normalizeForMatch(label) + " " + normalizeForMatch(href.substringBefore('?'))
         return tokens.any { hay.contains(it) }
     }
 
@@ -314,7 +350,7 @@ object SiteRegistry {
         if (sites.isEmpty()) {
             val off = all.count { !it.enabled }
             return "لا مواقع مفعّلة" + (if (category.isBlank()) "" else " في هذا التصنيف") +
-                (if (off > 0) " (لديك $off موقعاً معطّلاً — فعّلها من «البيئة المحلية ← مواقع الويب»)" else "") +
+                (if (off > 0) " (لديك $off موقعاً معطّلاً — فعّلها من «البيئة المحلية ← مواقع الويب)" else "") +
                 ". أضف موقعاً بالأداة site_add (الرابط والاسم والتصنيف)."
         }
         val tokens = queryTokens(query)
@@ -353,11 +389,14 @@ object SiteRegistry {
             }
 
             // 3) نص يخص السؤال من أول نتيجة (أو من الصفحة الرئيسية)
-            val firstUrl = hits.keys.firstOrNull() ?: site.url
+            // الترتيب بالأدق أولاً: scoreOf يقيس كلمات السؤال في العنوان (وزن 2) والمسار (وزن 1).
+            // (sortedByDescending مستقرّة: تعاد النتائج المتساوية بترتيب الجلب الأصلي.)
+            val ranked = hits.entries.sortedByDescending { scoreOf(it.value, it.key, tokens) }
+            val firstUrl = ranked.firstOrNull()?.key ?: site.url
             val excerpt = runCatching { WebGrounding.fetchExcerpt(firstUrl, query) }.getOrNull()
 
             if (hits.isNotEmpty()) {
-                hits.entries.take(limitPerSite).forEach { (url, title) ->
+                ranked.take(limitPerSite).forEach { (url, title) ->
                     out.append("  • ").append(title.ifBlank { url }).append('\n')
                         .append("    ").append(url).append('\n')
                 }

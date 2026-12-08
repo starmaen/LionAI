@@ -44,6 +44,7 @@ import com.lion.ai.agent.ToolMarkup
 import com.lion.ai.agent.WorkVisual
 import com.lion.ai.agent.WorkVisualState
 import com.lion.ai.agent.buildWorkVisuals
+import com.lion.ai.media.MediaPaths
 
 @Composable
 private fun TypingDots() {
@@ -153,43 +154,58 @@ internal fun LionMessageList(
     onAskReply: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    LazyColumn(state = listState, modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        itemsIndexed(messages, key = { index, _ -> "$currentChat:$index" }) { index, message ->
-            val previousUser = (index - 1 downTo 0).firstOrNull { messages[it].isUser }?.let { messages[it] }
-            val canRegenerate = !message.isUser && previousUser != null && index > 0 &&
-                messages[index - 1].isUser && message.pending == null &&
-                messages.drop(index + 1).none { it.isUser } && !ActionDetector.looksLikeCommand(previousUser.text)
-            // بروتوكول الأدوات الخام لا يُعرض: يظهر مكانه مسار التنفيذ.
-            val shown = if (!message.isUser && ToolMarkup.hasMarkup(message.text))
-                message.copy(text = ToolMarkup.strip(message.text)) else message
-            // رسالة كلها بروتوكول أدوات: لا تُعرض فقاعة فارغة، يكفي مسار العمل.
-            val hidden = !message.isUser && ToolMarkup.hasMarkup(message.text) && shown.text.isBlank()
-            if (!hidden) Bubble(
-                shown, context, tts, index, onPendingChoice, canRegenerate,
-                { onRegenerate(index) }, { onReply(index) },
-                askEnabled = !loading && index == messages.lastIndex,
-                onAskReply = onAskReply
-            )
-        }
-        if (loading) {
-            val live = ToolMarkup.strip(livePartial.orEmpty())
-            if (live.isNotBlank()) {
-                item(key = "$currentChat:live") {
-                    Bubble(
-                        Message(live, false, via = "مباشر"),
-                        context, tts, messages.size, onPendingChoice, false, {}, {},
-                        askEnabled = false, onAskReply = onAskReply
-                    )
-                }
+    Column(modifier = modifier) {
+        // شريط الوسائط على الشاشة الرئيسية: أفلام/فيديو المكتبة ومصادر البث المباشر ظاهرة
+        // دائماً فوق المحادثة (كانت مدفونة في ورقة المكتبة فقط) — الضغط يشغّل في المشغّل
+        // الموحّد عبر MediaScreenHost، وزر «المكتبة» يفتح ورقة مكتبة الوسائط.
+        HomeMediaStrip(
+            onPlay = { url, title ->
+                MediaScreenHost.play(MediaPaths.resolve(context, url), title)
+            },
+            onOpenLibrary = { MediaScreenHost.openLibrary() }
+        )
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            itemsIndexed(messages, key = { index, _ -> "$currentChat:$index" }) { index, message ->
+                val previousUser = (index - 1 downTo 0).firstOrNull { messages[it].isUser }?.let { messages[it] }
+                val canRegenerate = !message.isUser && previousUser != null && index > 0 &&
+                    messages[index - 1].isUser && message.pending == null &&
+                    messages.drop(index + 1).none { it.isUser } && !ActionDetector.looksLikeCommand(previousUser.text)
+                // بروتوكول الأدوات الخام لا يُعرض: يظهر مكانه مسار التنفيذ.
+                val shown = if (!message.isUser && ToolMarkup.hasMarkup(message.text))
+                    message.copy(text = ToolMarkup.strip(message.text)) else message
+                // رسالة كلها بروتوكول أدوات: لا تُعرض فقاعة فارغة، يكفي مسار العمل.
+                val hidden = !message.isUser && ToolMarkup.hasMarkup(message.text) && shown.text.isBlank()
+                if (!hidden) Bubble(
+                    shown, context, tts, index, onPendingChoice, canRegenerate,
+                    { onRegenerate(index) }, { onReply(index) },
+                    askEnabled = !loading && index == messages.lastIndex,
+                    onAskReply = onAskReply
+                )
             }
-            item(key = "$currentChat:progress") {
-                val lines = (progress ?: "").split("\n").filter { it.isNotBlank() }
-                if (!agentTurn) {
-                    // دردشة مباشرة: نقاط انتظار فقط، بلا بطاقة ولا خطوات قديمة.
-                    if (live.isBlank()) TypingDots()
-                } else if (lines.isEmpty() && sessionSteps.isEmpty()) {
-                    if (live.isBlank()) TypingDots()
-                } else WorkLog(lines, sessionSteps)
+            if (loading) {
+                val live = ToolMarkup.strip(livePartial.orEmpty())
+                if (live.isNotBlank()) {
+                    item(key = "$currentChat:live") {
+                        Bubble(
+                            Message(live, false, via = "مباشر"),
+                            context, tts, messages.size, onPendingChoice, false, {}, {},
+                            askEnabled = false, onAskReply = onAskReply
+                        )
+                    }
+                }
+                item(key = "$currentChat:progress") {
+                    val lines = (progress ?: "").split("\n").filter { it.isNotBlank() }
+                    if (!agentTurn) {
+                        // دردشة مباشرة: نقاط انتظار فقط، بلا بطاقة ولا خطوات قديمة.
+                        if (live.isBlank()) TypingDots()
+                    } else if (lines.isEmpty() && sessionSteps.isEmpty()) {
+                        if (live.isBlank()) TypingDots()
+                    } else WorkLog(lines, sessionSteps)
+                }
             }
         }
     }

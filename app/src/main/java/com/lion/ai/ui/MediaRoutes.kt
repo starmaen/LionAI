@@ -23,10 +23,47 @@ enum class MediaWindowSize(val label: String, val icon: String) {
     WIDE("عريضة", "▬"),
     FULL("شاشة كاملة", "⛶");
 
-    fun next(): MediaWindowSize = when (this) {
+        fun next(): MediaWindowSize = when (this) {
         SMALL -> WIDE
         WIDE -> FULL
         FULL -> SMALL
+    }
+}
+
+/**
+ * حجم المسرح الحرّ داخل التطبيق: نسبة من عرض الشاشة ونسبة من ارتفاعها.
+ *
+ * لماذا: الحالات الثلاث (صغيرة/عريضة/كاملة) كانت تُغيّر الشكل كله ولا تسمح بتوسيع أفقي أو
+ * رأسي جزئي حسب رغبة المستخدم. هنا يتحكم المستخدم بالنسبة مباشرة (شرائح) مع قيم جاهزة.
+ */
+data class MediaStageSize(
+    val widthFraction: Float = 1f,
+    val heightFraction: Float = 1f
+) {
+    fun clamped(): MediaStageSize = MediaStageSize(
+        widthFraction.coerceIn(MIN_W, 1f),
+        heightFraction.coerceIn(MIN_H, 1f)
+    )
+
+    companion object {
+        const val MIN_W = 0.35f
+        const val MIN_H = 0.25f
+        val FULL = MediaStageSize(1f, 1f)
+        val WIDE = MediaStageSize(1f, 0.45f)
+        val SMALL = MediaStageSize(0.7f, 0.3f)
+    }
+}
+
+/** طريقة ملاءمة الصورة داخل المسرح: كاملة بلا قصّ، ملء مع قصّ، أو تمطيط. */
+enum class MediaFitMode(val label: String) {
+    FIT("ملاءمة"),
+    ZOOM("ملء/قصّ"),
+    STRETCH("تمطيط");
+
+    fun next(): MediaFitMode = when (this) {
+        FIT -> ZOOM
+        ZOOM -> STRETCH
+        STRETCH -> FIT
     }
 }
 
