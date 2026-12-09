@@ -125,6 +125,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -242,6 +243,7 @@ import com.lion.ai.tools.ToolContext
 import com.lion.ai.tools.ToolGroup
 import com.lion.ai.web.WebChatRuntime
 import com.lion.ai.web.WebGateway
+import com.lion.ai.tools.McpClient
 import com.lion.ai.tools.McpGrounding
 import com.lion.ai.tools.McpToolIndex
 import com.lion.ai.web.WebGrounding
@@ -1384,11 +1386,42 @@ fun LionApp() {
             // مواقع الويب محادثات حيّة ببحثها الخاص: لا نحقن فيها مقتطفات بحث التطبيق ولا سياقاً خارجياً،
             // وإلا ظهرت في صفحتها كجزء من رسالتك وتداخلت مع الجواب (مقتطفات لا علاقة لها بسؤال تقني).
             val answeringViaWeb = plan.firstOrNull()?.let { WebChatRuntime.handles(it.provider) } == true
-                        val searchSources = if (CentralBrain.shouldSearch(prefs, kind, chatMode, prompt, central)) {
+            // LION-RESOURCES: قرار استعمال مواقعك وخوادم MCP يأتي من الفهرس نفسه (اسم موقع في السؤال،
+            // أو موقع مفعّل في تصنيف السؤال، أو خادم MCP يخدم مجاله) لا من بوابة كلمات البحث وحدها.
+            // لذلك يعمل في الوضع العام والوسائط بلا أمر صريح، ويشمل كل موقع/خادم يضيفه المستخدم لاحقاً.
+            val resourceDecision = if (image == null) {
+                runCatching {
+                    com.lion.ai.web.ResourceRouter.decide(
+                        prompt,
+                        com.lion.ai.web.SiteRegistry.load(prefs),
+                        hasMcpFor = {
+                            runCatching { McpClient.servers(prefs).any { s -> s.enabled } }.getOrDefault(false)
+                        }
+                    )
+                }.getOrNull()
+            } else null
+            val fullSearch = CentralBrain.shouldSearch(prefs, kind, chatMode, prompt, central)
+            val searchSources = if (fullSearch) {
                 withContext(Dispatchers.IO) {
                     // مهام التطوير/الكود: قراءة كاملة للصفحة الأولى الموثوقة إضافة إلى المقتطفات.
                     val deep = kind == TaskKind.DEV || kind == TaskKind.CODE
                     runCatching { WebGrounding.search(prompt, deep = deep) }.getOrDefault(emptyList<WebSource>())
+                }
+            } else if (resourceDecision?.ground == true && WebGrounding.enabled(prefs)) {
+                // موارد فقط (بلا بحث ويب عام): أسرع، ومرتبطة بنوع السؤال، وكل مصدر يوسَم بأصله.
+                if (chatMode != ChatMode.CODE) toolStatus[chatId] = "🔎 أراجع المصادر المناسبة لسؤالك…"
+                withContext(Dispatchers.IO) {
+                    kotlinx.coroutines.coroutineScope {
+                        val siteJob = async {
+                            runCatching { com.lion.ai.web.SiteRegistry.sources(prefs, prompt) }
+                                .getOrDefault(emptyList<WebSource>())
+                        }
+                        val mcpJob = async {
+                            runCatching { McpGrounding.sources(WebGrounding.buildQuery(prompt), true) }
+                                .getOrDefault(emptyList<WebSource>())
+                        }
+                        WebGrounding.finalizeSources(mcpJob.await() + siteJob.await())
+                    }
                 }
             } else {
                 emptyList<WebSource>()
