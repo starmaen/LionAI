@@ -48,7 +48,7 @@ class ResourceRouterTest {
     }
 
     @Test fun mcpDomainGroundsWhenNoSitesButServerExists() {
-        val d = ResourceRouter.decide("kotlin gradle compile error", emptyList()) { true }
+        val d = ResourceRouter.decide("kotlin gradle compile error", emptyList(), hasMcpFor = { true })
         assertEquals(Why.MCP_DOMAIN, d.why)
         assertFalse(ResourceRouter.decide("kotlin gradle compile error", emptyList()).ground)
     }
