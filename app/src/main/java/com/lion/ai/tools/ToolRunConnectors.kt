@@ -4,6 +4,7 @@ import com.lion.ai.connectors.Connectors
 import com.lion.ai.web.GlobalSearch
 import com.lion.ai.web.WebGrounding
 import com.lion.ai.web.WebTools
+import kotlinx.coroutines.async
 import org.json.JSONObject
 
 // أدوات الموصلات والويب — انتُزعت من موزّع AiTools.run الأصلي كدالة امتدادية على الكائن نفسه
@@ -162,9 +163,37 @@ internal suspend fun AiTools.aiRunConnectors(
             }
             "web_search" -> {
                 val q = req(args, "query")
-                val results = GlobalSearch.searchEngine(args.optString("engine"), q).ifEmpty { WebGrounding.search(q) }
-                if (results.isEmpty()) "لا نتائج." else results.joinToString("\n\n") {
-                    "• ${it.title}\n${it.url}\n${it.snippet.take(240)}"
+                val base = GlobalSearch.searchEngine(args.optString("engine"), q).ifEmpty { WebGrounding.search(q) }
+                // LION-RESOURCES: أداة البحث نفسها تستشير مواقع المستخدم وخوادم MCP المطابقة لمجال السؤال
+                // (من الفهرس لا من أمر صريح)، فلا يحتاج المزود أن يسمّي موقعاً أو خادماً ولا أن يختار أداة أخرى.
+                val decision = runCatching {
+                    com.lion.ai.web.ResourceRouter.decide(
+                        q, com.lion.ai.web.SiteRegistry.load(ctx.prefs),
+                        hasMcpFor = { runCatching { McpClient.servers(ctx.prefs).any { s -> s.enabled } }.getOrDefault(false) }
+                    )
+                }.getOrNull()
+                val extra = if (decision?.ground == true) {
+                    kotlinx.coroutines.coroutineScope {
+                        val sites = async {
+                            runCatching { com.lion.ai.web.SiteRegistry.sources(ctx.prefs, q) }.getOrDefault(emptyList())
+                        }
+                        val mcp = async {
+                            runCatching { McpGrounding.sources(WebGrounding.buildQuery(q), true) }.getOrDefault(emptyList())
+                        }
+                        mcp.await() + sites.await()
+                    }
+                } else emptyList()
+                val results = (extra + base).distinctBy { it.url }
+                if (results.isEmpty()) "لا نتائج." else buildString {
+                    if (decision?.ground == true) {
+                        append("المجال: ").append(com.lion.ai.web.SearchRouter.domainLabel(decision.plan.domain))
+                        if (decision.labels.isNotEmpty()) append(" — مواقعك المستشارة: ").append(decision.labels.joinToString("، "))
+                        append("\n\n")
+                    }
+                    append(results.joinToString("\n\n") {
+                        val tag = when (it.origin) { "site" -> "[موقعك] "; "mcp" -> "[MCP] "; else -> "" }
+                        "• $tag${it.title}\n${it.url}\n${it.snippet.take(240)}"
+                    })
                 }
             }
                         "site_add" -> {

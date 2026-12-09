@@ -125,6 +125,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -1411,11 +1412,11 @@ fun LionApp() {
                 if (chatMode != ChatMode.CODE) toolStatus[chatId] = "🔎 أراجع المصادر المناسبة لسؤالك…"
                 withContext(Dispatchers.IO) {
                     kotlinx.coroutines.coroutineScope {
-                        val siteJob = kotlinx.coroutines.async {
+                        val siteJob = async {
                             runCatching { com.lion.ai.web.SiteRegistry.sources(prefs, prompt) }
                                 .getOrDefault(emptyList<WebSource>())
                         }
-                        val mcpJob = kotlinx.coroutines.async {
+                        val mcpJob = async {
                             runCatching { McpGrounding.sources(WebGrounding.buildQuery(prompt), true) }
                                 .getOrDefault(emptyList<WebSource>())
                         }
