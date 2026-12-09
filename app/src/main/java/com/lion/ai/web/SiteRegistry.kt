@@ -434,6 +434,7 @@ object SiteRegistry {
                 WebGrounding.fetchExcerpt(direct, focus)?.let { (url, text) ->
                     sink.add(WebSource(site.name + " — بحث الموقع", url, text, origin = "site"))
                 }
+                Unit
             })
         }
         pages.forEach { runCatching { it.await() } }
