@@ -40,7 +40,7 @@ object MediaAutoBlock {
     private val PLAY_VERB = Regex(
         "(?<![\\p{L}])(?:و|ف)?(?:ال)?(?:شغّل|شغل|شغّلي|شغلي|تشغيل|ابغى|أبغى|ابغي|ابي|ابا|دور|دوّر|دورلي|اجيب|أجيب|" +
             "اريد|أريد|عايز|عيز|بدي|بدنا|ابحث لي|أبحث لي|اطلب|" +
-            "شاهد|أشاهد|اشاهد|مشاهده|مشاهدة|شوف|شوفلي|استمع|اسمع|استماع|نزّل|نزل|حمّل|حمل|اعرض|أعرض|عرض|" +
+            "شاهد|أشاهد|اشاهد|مشاهده|مشاهدة|شوف|شوفلي|نقل|انقل|أنقل|بث|ابث|أبث|تابع|متابعه|متابعة|استمع|اسمع|استماع|نزّل|نزل|حمّل|حمل|اعرض|أعرض|عرض|" +
             "أرني|ارني|ورني|وريني|بيتا|" +
             "اديني|أديني|هاطيني|هاطين|جيب لي|أجيب لي|جيبلي|طلبت|طلب|أعطني|اعطني|هات|هاتلي|ممكن|احضر|أحضر|" +
             "ابحث عن|ابحث|" +
@@ -86,9 +86,19 @@ object MediaAutoBlock {
      * احتياطًا)، ثم يوتيوب عبر MediaBrowser. البحثان يعملان معاً، وكل منهما بميزانية زمنية؛
      * ما وصل في الوقت يُسلَّم وما تأخر يُترك بدل تعليق الرد. شبكة داخل الدالة؛ المستدعي يناديها من IO.
      */
-    suspend fun build(prefs: SharedPreferences, prompt: String, ytLimit: Int = 6): String {
+    suspend fun build(prefs: SharedPreferences, prompt: String, ytLimit: Int = 6): String =
+        buildFull(prefs, prompt, ytLimit).block
+
+    /** نتيجة البناء: الكتلة المحقونة للمزود + أفضل 2–3 بطاقات تُعرض على الشاشة مهما كان رد المزود. */
+    data class Built(val block: String, val picks: List<Pick>) {
+        companion object { val EMPTY = Built("", emptyList()) }
+    }
+
+    data class Pick(val title: String, val url: String, val fromYouTube: Boolean)
+
+    suspend fun buildFull(prefs: SharedPreferences, prompt: String, ytLimit: Int = 6): Built {
         val query = com.lion.ai.web.WebGrounding.buildQuery(prompt)
-        if (query.isBlank()) return ""
+        if (query.isBlank()) return Built.EMPTY
 
         val ytJob = TimeBox.start(emptyList<MediaBrowser.SearchHit>()) { MediaBrowser.search(query, ytLimit) }
         val siteJob = TimeBox.start(emptyList<WebSource>()) {
@@ -98,11 +108,11 @@ object MediaAutoBlock {
             )
         }
         val end = System.currentTimeMillis() + TOTAL_BUDGET_MS
-        val siteHits = TimeBox.await(siteJob, SITES_BUDGET_MS, emptyList())
+        val siteHits = TimeBox.await(siteJob, SITES_BUDGET_MS, emptyList()).distinctBy { it.url }.take(6)
         val ytHits = TimeBox.await(ytJob, TimeBox.remaining(end), emptyList())
 
         val siteLines = StringBuilder()
-        siteHits.distinctBy { it.url }.take(6).forEach { s ->
+        siteHits.forEach { s ->
             val label = s.title.ifBlank { s.url.substringAfterLast('/') }
             siteLines.append("• ").append(label.take(90)).append('\n')
                 .append("  ").append(s.url).append('\n')
@@ -116,8 +126,43 @@ object MediaAutoBlock {
             ytLines.append('\n').append("   ").append(MediaLinks.marker(hit.url)).append('\n')
         }
 
-        if (siteLines.isBlank() && ytLines.isBlank()) return ""
-        return render(query, siteLines.toString(), ytLines.toString())
+        if (siteLines.isBlank() && ytLines.isBlank()) return Built.EMPTY
+        val picks = pickCards(
+            yt = ytHits.map { Pick(it.title, it.url, true) },
+            sites = siteHits.map { Pick(it.title.ifBlank { it.url }, it.url, false) }
+        )
+        return Built(render(query, siteLines.toString(), ytLines.toString()), picks)
+    }
+
+    /**
+     * يوتيوب مورد أساسي دائماً (أول نتيجة) ثم موقعان من مواقع المستخدم؛ إن غاب أحد المصدرين
+     * يُكمَّل العدد من الآخر. 3 بطاقات كحد أقصى بلا تكرار. دالة نقية قابلة للاختبار.
+     */
+    internal fun pickCards(yt: List<Pick>, sites: List<Pick>, max: Int = 3): List<Pick> {
+        val out = ArrayList<Pick>()
+        fun add(p: Pick) { if (out.size < max && out.none { it.url == p.url }) out.add(p) }
+        yt.firstOrNull()?.let(::add)
+        sites.take(2).forEach(::add)
+        yt.drop(1).forEach(::add)
+        sites.drop(2).forEach(::add)
+        return out
+    }
+
+    /**
+     * يضمن ظهور بطاقات التشغيل على الشاشة حتى لو لم يكتب المزود أي علامة [[MEDIA:]]
+     * (مزود ضعيف/صفحة ويب/اعتذار). إن كتب المزود علامات فلا يُضاف شيء، وردود الأخطاء لا تُلحق.
+     */
+    fun ensureCards(reply: String, picks: List<Pick>): String {
+        if (picks.isEmpty() || reply.isBlank()) return reply
+        if (reply.contains(MediaLinks.MARKER_OPEN) || reply.trimStart().startsWith("⚠️")) return reply
+        return buildString {
+            append(reply.trimEnd())
+            append("\n\n")
+            picks.forEach { p ->
+                append(if (p.fromYouTube) "▶️ " else "🌐 ").append(p.title.take(90)).append('\n')
+                append(MediaLinks.marker(p.url)).append("\n\n")
+            }
+        }.trimEnd()
     }
 
     /** رسم الكتلة — دالة نقية قابلة للاختبار. */
@@ -139,7 +184,8 @@ object MediaAutoBlock {
             "التوجيه الإلزامي: اختر النتيجة الأنسب والأكثر مطابقة لطلب المستخدم واكتبها بعلامة " +
                 "[[MEDIA:الرابط]] في سطر مستقل — تُفتح فورًا في شاشة التلفزيون وتُشغَّل، " +
                 "ولو كانت صفحة بث يستخرج التطبيق رابط البث الحقيقي منها ويشغّله حيًّا. " +
-                "قدّم من 1 إلى 3 نتائج فقط، ولطلب فيلم/أغنية اكتب العنوان المطابق بالضبط لا رابطًا مجردًا. " +
+                "قدّم 2 إلى 3 نتائج من مصادر مختلفة: يوتيوب مورد أساسي (نتيجة واحدة على الأقل منه) ثم نتيجة أو اثنتان من مواقع المستخدم، " +
+                "ولطلب فيلم/أغنية/مباراة اكتب العنوان المطابق بالضبط لا رابطًا مجردًا. " +
                 "لا تعتذر عن التشغيل ولا تقل إنك لا تستطيع؛ وإن لم تُطابق أي نتيجة الطلب فقل ذلك بوضوح واقترح صياغة أخرى."
         )
     }.trim()
