@@ -365,25 +365,99 @@ object SiteRegistry {
         return sinks.flatMap { it.toList() }
     }
 
-    /** مصادر موقع واحد، تُضاف إلى [sink] أولاً بأول فيبقى ما جُمع حتى لو انتهت الميزانية في المنتصف. */
+    /** كلمات طلب لا تخص موضوع البحث (أفعال تشغيل/نقل وصيغ سؤال) — تُحذف من استعلام الموقع. */
+    private val INTENT_WORDS = setOf(
+        "شغل", "شغلي", "تشغيل", "انقل", "نقل", "ابث", "بث", "ابغي", "ابغى", "ابي", "اريد", "هات", "هاتلي",
+        "شاهد", "اشاهد", "شوف", "شوفلي", "اعرض", "ارني", "ورني", "ابحث", "دور", "دورلي", "جيب", "جيبلي",
+        "ممكن", "لو", "سمحت", "من", "فضلك", "عن", "على", "في", "ماذا", "ما", "هي", "هو", "كم", "هل",
+        "يقول", "قال", "تقول", "اخبار", "خبر", "نتيجه", "نتائج"
+    )
+
+    /**
+     * استعلام الموقع: موضوع السؤال فقط. تُحذف أفعال الطلب وكلمات الاستفهام واسم الموقع نفسه (ذكره في السؤال
+     * اختيار للمصدر لا موضوع بحث)، فلا تُرسَل جملة كاملة إلى قالب بحث الموقع فتعود بلا نتائج. إن لم يبقَ شيء
+     * (مثل «افتح كووورة») يُرجَع النص الأصلي فيُعرض جديد الموقع.
+     */
+    internal fun focusQuery(site: Site, query: String): String {
+        val own = normalizeForMatch(site.name + " " + site.domain.substringBefore('.'))
+        val kept = query.lowercase()
+            .replace(Regex("[\\u064B-\\u0652\\u0640]"), "")
+            .replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا').replace('ة', 'ه').replace('ى', 'ي')
+            .split(Regex("[^\\p{L}\\p{N}]+"))
+            .filter { it.length >= 2 && it !in INTENT_WORDS && it !in STOP_WORDS && !(it.length >= 4 && own.contains(it)) }
+        return kept.joinToString(" ").ifBlank { query }
+    }
+
+    /**
+     * مصادر موقع واحد، تُضاف إلى [sink] أولاً بأول فيبقى ما جُمع حتى لو انتهت الميزانية في المنتصف.
+     *
+     * LION-SITES-DIRECT: المسار التلقائي كان يعتمد على قالب بحث اختياري ثم على محرك خارجي (site:) الذي
+     * يحجب الطلبات الآلية غالباً، بينما أداة site_search وحدها تجلب صفحة الموقع وتستخرج روابطها؛ فكان
+     * الموقع المسمّى في السؤال يعود بلا شيء. الآن الجلب المباشر (الرئيسية + صفحة بحث الموقع) يعمل بالتوازي
+     * لكل موقع، ويُضاف كل رابط مطابق فور وصوله، والمحرك الخارجي احتياط أخير، وإن لم يُجلب شيء يُسلَّم
+     * المزود مصدراً يسمّي الموقع ورابطه ليقرأه بـ web_fetch بدل أن يبدو الموقع غير موجود.
+     */
     private suspend fun collectSite(site: Site, query: String, limitPerSite: Int, sink: MutableList<WebSource>) {
-        // 1) قالب البحث الخاص بالموقع (searchTemplate): يُجلب فعلياً ويُقتطع منه ما يخص السؤال،
-        //    بدل الاكتفاء بـ site:النطاق الذي يعيد الصفحة الرئيسية غالباً.
-        searchUrl(site, query)?.let { direct ->
-            runCatching { WebGrounding.fetchExcerpt(direct, query) }.getOrNull()?.let { (url, text) ->
-                sink.add(WebSource(site.name + " — بحث الموقع", url, text, origin = "site"))
+        val focus = focusQuery(site, query)
+        val tokens = queryTokens(focus)
+        val seen = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        fun addLinks(page: WebTools.Page, from: String) {
+            val ranked = page.links
+                .filter { (label, href) ->
+                    domainOf(href).endsWith(site.domain, ignoreCase = true) && href != from && matchesQuery(label, href, tokens)
+                }
+                .sortedByDescending { scoreOf(it.first, it.second, tokens) }
+            for ((label, href) in ranked) {
+                if (seen.size >= limitPerSite * 2) break
+                if (seen.add(href)) {
+                    sink.add(WebSource(label.ifBlank { href }, href, "رابط من " + site.name + " يخص: " + focus, origin = "site"))
+                }
             }
         }
-        // 2) نتائج محرك البحث داخل النطاق (site:) كمسار ثانٍ — بلا مواقع المستخدم (لا تداخل دائري).
-        val results = runCatching { GlobalSearch.searchPublic(engineQuery(site, query), limitPerSite) }
-            .getOrDefault(emptyList())
-            .filter { domainOf(it.url).endsWith(site.domain, ignoreCase = true) }
-        results.forEach { sink.add(WebSource(it.title, it.url, it.snippet, origin = "site")) }
-        // 3) قراءة كاملة لصفحة النتيجة الأولى داخل الموقع: تحلّ مشكلة «الصفحة الرئيسية فقط».
-        results.firstOrNull()?.let { first ->
-            runCatching { WebGrounding.fetchExcerpt(first.url, query) }.getOrNull()?.let { (url, text) ->
+        val pages = ArrayList<kotlinx.coroutines.Deferred<Unit>>()
+        // أ) الصفحة الرئيسية (الأوثق جلباً): روابط الأخبار/الأفلام/المباريات المطابقة للموضوع.
+        pages.add(TimeBox.start(Unit) {
+            val home = withContext(Dispatchers.IO) { WebTools.fetch(site.url, 1_500_000, true) }
+            addLinks(home, site.url)
+        })
+        // ب) صفحة بحث الموقع: قالب المستخدم ثم أول مسار شائع.
+        val candidate = candidateSearchUrls(site, focus).firstOrNull()
+        if (candidate != null) {
+            pages.add(TimeBox.start(Unit) {
+                val page = withContext(Dispatchers.IO) { WebTools.fetch(candidate, 1_500_000, true) }
+                addLinks(page, candidate)
+            })
+        }
+        // ج) قالب البحث الصريح: مقتطف يخص السؤال من صفحة النتائج نفسها.
+        searchUrl(site, focus)?.let { direct ->
+            pages.add(TimeBox.start(Unit) {
+                WebGrounding.fetchExcerpt(direct, focus)?.let { (url, text) ->
+                    sink.add(WebSource(site.name + " — بحث الموقع", url, text, origin = "site"))
+                }
+            })
+        }
+        pages.forEach { runCatching { it.await() } }
+        // د) قراءة أول نتيجة مطابقة كاملة، أو محرك البحث (site:) إن لم يُجلب شيء.
+        val first = sink.firstOrNull { it.title != site.name + " — بحث الموقع" }
+        if (first != null) {
+            runCatching { WebGrounding.fetchExcerpt(first.url, focus) }.getOrNull()?.let { (url, text) ->
                 sink.add(WebSource(site.name + " — قراءة كاملة", url, text, origin = "site"))
             }
+        } else {
+            val results = runCatching { GlobalSearch.searchPublic(engineQuery(site, focus), limitPerSite) }
+                .getOrDefault(emptyList())
+                .filter { domainOf(it.url).endsWith(site.domain, ignoreCase = true) }
+            results.forEach { sink.add(WebSource(it.title, it.url, it.snippet, origin = "site")) }
+        }
+        if (sink.isEmpty()) {
+            sink.add(
+                WebSource(
+                    site.name, site.url,
+                    "موقع «" + site.name + "» مفعّل في فهرس المستخدم (تصنيف " + label(site.category) + ") لكن لم يُستخرج منه " +
+                        "رابط مطابق لـ«" + focus + "» تلقائياً. اقرأه مباشرة بـ web_fetch على هذا الرابط أو ابحث فيه بـ site_search.",
+                    origin = "site"
+                )
+            )
         }
     }
 
