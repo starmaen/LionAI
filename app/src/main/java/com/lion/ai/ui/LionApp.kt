@@ -1462,15 +1462,17 @@ fun LionApp() {
             // تُجلب تلقائياً وتُحقن في طلب كل المزودات (API وويب والضعيف) بعلامة [[MEDIA:رابط]] —
             // كان المزود يعتذر عن التشغيل لأنه لا يستدعي media_search بنفسه ونتائج الويب لا تشغَّل.
             // مستقل عن «البحث الموثّق» بإعداده الخاص (media_auto_search، مفعّل افتراضياً).
-            val mediaAutoBlock = if (image == null && chatMode != ChatMode.CODE &&
+            val mediaBuilt = if (image == null && chatMode != ChatMode.CODE &&
                 com.lion.ai.media.MediaAutoBlock.enabled(prefs) &&
                 com.lion.ai.media.MediaAutoBlock.shouldBuild(prompt)
             ) {
                 toolStatus[chatId] = "🔎 أبحث عن نتائج تشغيل من مواقعك ويوتيوب…"
                 withContext(Dispatchers.IO) {
-                    runCatching { com.lion.ai.media.MediaAutoBlock.build(prefs, prompt) }.getOrDefault("")
+                    runCatching { com.lion.ai.media.MediaAutoBlock.buildFull(prefs, prompt) }
+                        .getOrDefault(com.lion.ai.media.MediaAutoBlock.Built.EMPTY)
                 }
-            } else ""
+            } else com.lion.ai.media.MediaAutoBlock.Built.EMPTY
+            val mediaAutoBlock = mediaBuilt.block
             val driveContext = if (image == null && modeProfile.allowTools &&
                 ConnectorAuth.isConnected(prefs, "google_drive")
             ) {
@@ -2193,6 +2195,10 @@ fun LionApp() {
                 scope.launch(Dispatchers.IO) {
                     runCatching { LionLearn.observe(prefs, prompt, learnReply, learnRoute.provider, learnUrls) }
                 }
+            }
+            // LION-MEDIA-CARDS: بطاقات التشغيل (يوتيوب أولاً + مواقعك) تظهر على الشاشة حتى لو لم يكتب المزود علامة.
+            if (mediaBuilt.picks.isNotEmpty()) {
+                reply = com.lion.ai.media.MediaAutoBlock.ensureCards(reply, mediaBuilt.picks)
             }
             val newMessage = Message(
                 reply,
