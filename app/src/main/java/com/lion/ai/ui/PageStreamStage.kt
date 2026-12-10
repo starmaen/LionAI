@@ -26,7 +26,7 @@ import androidx.media3.ui.PlayerView
 import com.lion.ai.R
 import com.lion.ai.media.MediaPlayback
 import com.lion.ai.media.MediaPlaybackService
-import com.lion.ai.media.StreamExtract
+import com.lion.ai.media.StreamEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -51,6 +51,8 @@ internal fun PageStreamStage(
     val context = LocalContext.current
     var phase by remember(startUrl) { mutableStateOf(PageStreamPhase.EXTRACTING) }
     var state by remember { mutableStateOf(MediaPlayback.state()) }
+    // LION-STREAM-KIT: تشخيص صريح عند فشل الاستخراج (403/iframe/صفحة خطأ) بدل الانتقال الأعمى للمتصفح.
+    var diag by remember(startUrl) { mutableStateOf("") }
 
     DisposableEffect(Unit) {
         MediaPlaybackService.install(context)
@@ -59,8 +61,11 @@ internal fun PageStreamStage(
     }
 
     LaunchedEffect(startUrl) {
-        val found = withContext(Dispatchers.IO) { StreamExtract.extract(startUrl) }
-        val started = found != null && MediaPlayback.playStream(context, startUrl, found, title)
+        // الاستخراج الجديد: base64/atob/hex/packer + iframes + تأكيد HLS/DASH فعلي قبل التشغيل،
+        // بترويسات Referer/Origin المطلوبة من CDN (كانت 403 تُترجم إلى شاشة سوداء صامتة).
+        val resolved = withContext(Dispatchers.IO) { StreamEngine.resolve(startUrl, 25_000) }
+        val started = resolved.ok && MediaPlayback.playStream(context, startUrl, resolved.streamUrl, title)
+        diag = if (resolved.ok) "" else resolved.diag
         phase = if (started) PageStreamPhase.STREAM else PageStreamPhase.BROWSER
         onReady()
     }
@@ -106,8 +111,20 @@ internal fun PageStreamStage(
                 Box(Modifier.fillMaxSize().background(Color.Black))
             }
         }
-        PageStreamPhase.BROWSER ->
-            BrowserStage(startUrl = startUrl, onOpenLink = onOpenLink, onReady = {})
+        PageStreamPhase.BROWSER -> Column(Modifier.fillMaxSize()) {
+            // سبب الانتقال للمتصفح ظاهر مرة واحدة (لا شاشة صامتة): ما جُرِّب ولماذا فشل.
+            // height ثابت: المتصفح يحتاج ارتفاعاً محدداً داخل Column ولا يقبل fillMaxSize بحرية.
+            if (diag.isNotBlank()) {
+                Text(
+                    "⚠️ تعذّر استخراج بث مباشر من هذه الصفحة: " + diag.take(300),
+                    color = Color(0xFFFFB4AB), fontSize = 10.sp,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+            Box(Modifier.fillMaxSize()) {
+                BrowserStage(startUrl = startUrl, onOpenLink = onOpenLink, onReady = {})
+            }
+        }
     }
 }
 

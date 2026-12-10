@@ -215,6 +215,10 @@ object AiTools {
         Def("media_convert", ToolGroup.MEDIA, """{"path":"media/clip.mkv","format":"mp4","max_side":720,"bitrate":"","start_ms":0,"end_ms":0,"mute":false}""", "تحويل/ضغط/تصغير/قص فيديو (mp4/webm/mkv/gif) أو تحويل صيغة صوت بـ ffmpeg (يُثبَّت تلقائياً)؛ النتيجة في media/ والأصل لا يتغيّر", true),
         Def("media_extract_audio", ToolGroup.MEDIA, """{"path":"media/clip.mp4","format":"mp3","bitrate":"192k"}""", "استخراج الأغنية/الصوت من فيديو إلى mp3/m4a/wav/flac وتشغيله فوراً في المشغّل", true),
         Def("media_do", ToolGroup.MEDIA, """{"op":"extract_audio","path":"media/clip.mp4"}""", "الموجّه الموحّد للمزودات الضعيفة (ومنه op=save_to_device مع path لنقل ملف من المكتبة إلى ذاكرة الهاتف): op من media_capabilities (present/search_youtube/fetch_youtube/download_video/download_audio/convert_video/extract_audio/trim/info/library) مع بقية الوسائط، ويوزّعه على الأداة نفسها بلا نقص قدرات", true),
+        // ===== البث المباشر والقنوات (LION-LIVE): حلّ البث قبل العرض بدل تسليم صفحة للمشغّل =====
+        Def("live_play", ToolGroup.MEDIA, """{"url":"https://site/live/match-123","title":"اسم المباراة","budget_ms":25000}""", "بث مباشر حقيقي: يجلب صفحة البث ويستخرج رابط m3u8/mpd منها (بما في ذلك روابط JS المشفَّرة base64/atob/hex داخل iframe) ويؤكد أنه بث فعلي قبل التشغيل، ثم يعيد [[MEDIA:..]] للرابط الحقيقي. استخدمها لكل مباراة/قناة/حدث مباشر بدل تمرير الصفحة. عند الفشل تعيد التشخيص الحقيقي (403/iframe/صفحة خطأ) ورابط المتصفح كاحتياط"),
+        Def("iptv_search", ToolGroup.MEDIA, """{"query":"الجزيرة","category":"sports|arabic|news|movies|music|kids|documentary|syria","limit":8,"verify":false,"fresh":false}""", "قنوات IPTV مجانية بلا اشتراك ولا مفتاح من قوائم M3U العامة (iptv-org): بحث بالاسم أو فئة كاملة، كل قناة بعلامة [[MEDIA:..]] جاهزة للتشغيل. verify=true يؤكد أن القناة تبث الآن قبل عرضها (أبطأ لكنه يمنع الروابط الميتة)"),
+        Def("iptv_playlist", ToolGroup.MEDIA, """{"categories":"arabic,sports","query":"","limit":60,"name":"lion-playlist"}""", "يبني ملف M3U من قنوات مختارة/فئة ويحفظه في مساحة العمل ليُفتح في أي مشغّل IPTV، ويسجل ملفاً قابلاً للمشاركة", true),
 
         Def("image_read", ToolGroup.FILES, """{"path":"uploads/screenshot.png","mode":"auto","question":"","more":[],"pages":"1","engine":"auto","max_chars":12000}""", "قراءة وتحليل صورة (أو صفحات PDF ممسوحة) بأي صيغة وإرجاعها كنص حتى لو كان مزودك لا يرى الصور: mode=auto|ocr|describe|ui|table|error؛ more=صور إضافية (حتى 6)؛ question لتركيز التحليل؛ engine=auto|vision|local"),
         Def("pdf_info", ToolGroup.FILES, """{"path":"uploads/a.pdf"}""", "عدد صفحات PDF وبياناته"),
@@ -1367,6 +1371,8 @@ object AiTools {
         "media_convert" to listOf("path"),
         "media_extract_audio" to listOf("path"),
         "media_do" to listOf("op"),
+        "live_play" to listOf("url"),
+        "iptv_search" to listOf(),
         "shell_exec" to listOf("command"),
         "termux_run" to listOf("command"),
         "shell_which" to listOf("name"),
@@ -1759,6 +1765,7 @@ object AiTools {
         aiRunData(ctx, name, args)?.let { return it }
         aiRunFiles(ctx, name, args)?.let { return it }
         aiRunMedia(ctx, name, args)?.let { return it }
+        aiRunLive(ctx, name, args)?.let { return it }
         aiRunGithub(ctx, name, args)?.let { return it }
         aiRunWebDocs(ctx, name, args)?.let { return it }
         return when (name) {

@@ -590,6 +590,9 @@ object ToolAgent {
             if (metaOnlyTier) s += "\nتصحيح مهم: اختُصر عرض الأدوات التفصيلي هنا لتلائم حدود سياق المزود فقط، لكن الأدوات كلها " +
                 "(${ToolGroup.values().size} مجموعات) موجودة ومتاحة لك فعلاً. استدعِ tools_schema لعرض قائمة أي مجموعة " +
                 "أو tools_groups ثم استدعِ الأداة مباشرة بصيغة [[TOOL]]. ممنوع منعاً باتاً أن تقول إنك لا تملك أدوات أو لا تصل إليها."
+            // LION-LEDGER: عقد المهمة + ما أُنجز فعلاً + الخطوة التالية الوحيدة.
+            // هذا ما يمنع النموذج من إعادة خطوات منجزة أو نسيان عقد المهمة بعد تبديل المزود.
+            s += "\n\n" + workLedger.brief()
             if (!readOnly && effectiveGroups.isNotEmpty() && (provider != LionOne.ID || LionOne.remoteFirstActive())) s += WorkMethod.PROMPT
             if (analysisRequest && effectiveGroups.isNotEmpty()) s += AnalysisProtocol.PROMPT
             if (effectiveGroups.isNotEmpty()) s += ScopeGuard.DIRECTIVE
@@ -663,6 +666,32 @@ object ToolAgent {
             priorWork.filter { it.ok && it.tool.removePrefix("github_") == "clone" }.forEach {
                 onTool("github_clone", true)
                 if (it.path.isNotBlank()) rememberClone(canonicalTarget(it.path))
+            }
+        }
+        /**
+         * LION-LEDGER: دفتر العمل الواحد — يسجّل كل خطوة (نجحت/فشلت/مُنعت) ويحمل عقد المهمة
+         * ومعايير القبول. هو المرجع الذي يمنع إعادة الاستنساخ/الفرع/القراءة بعد إنجازها،
+         * ويوقف الدوران بقرار صريح بعد محاولتين فاشلتين بنفس المدخلات.
+         * (المراحل القديمة تبقى للتوافق، لكن القرار في مكان واحد هنا.)
+         */
+        private val workLedger = WorkLedger().apply {
+            val mode = when {
+                readOnly -> WorkLedger.Mode.READ_ONLY
+                // forceExecution يعني «دورة أدوات مفتوحة» لا «أمر تنفيذي» (قيمته الافتراضية true)،
+                // فالقرار من نص الطلب: سؤال/مراجعة ← قراءة ومقترحات، فعل صريح ← تنفيذ كامل.
+                else -> WorkLedger.inferMode(userRequest, hasProjectReference(userRequest), explicitExecute = false)
+            }
+            open(
+                request = userRequest,
+                mode = mode,
+                criteria = WorkLedger.inferCriteria(userRequest, mode),
+                repo = WorkLedger.repoFrom(userRequest),
+                branch = "",
+                now = System.currentTimeMillis()
+            )
+            // استئناف: ما أُنجز في الجلسة السابقة يبقى منجزاً (لا استنساخ/فرع ثانٍ).
+            priorWork.filter { it.ok }.forEach { st ->
+                record(tool = st.tool, target = st.path, ok = true, now = st.at)
             }
         }
         private var pushedAtMs = 0L
@@ -1797,6 +1826,41 @@ object ToolAgent {
 
         private fun cloneTarget(call: ToolCall): String = canonicalTarget(cloneTargetPath(call))
 
+        /**
+         * LION-LEDGER: بصمة العملية التي تُنجَز مرة واحدة (استنساخ/فرع/PR/دمج).
+         * الاستنساخ بمجلده الفعلي، والفرع باسمه، والبقية بالفرع أو المسار — فالتكرار يُكتشف
+         * حتى لو غيّر النموذج نصّ المسار بين الاستدعاءين.
+         */
+        private fun onceKey(call: ToolCall, target: String): Pair<WorkLedger.Op, String>? {
+            val op = WorkLedger.Op.of(call.name) ?: return null
+            if (op !in WorkLedger.ONCE) return null
+            val branch = call.args.optString("branch")
+                .ifBlank { call.args.optString("head") }
+                .ifBlank { call.args.optString("name") }
+                .ifBlank { target }
+            val key = when (op) {
+                WorkLedger.Op.CLONE -> cloneTarget(call)
+                else -> branch
+            }
+            return op to key
+        }
+
+        /** قبل التنفيذ: سبب رفض إن كانت العملية أُنجزت، أو null للمتابعة. */
+        private fun ledgerRepeat(call: ToolCall, target: String): String? {
+            val (op, key) = onceKey(call, target) ?: return null
+            if (!workLedger.done(op, key)) return null
+            if (workLedger.noteRepeatRejection(call.name, key)) {
+                failStopKey = "ledger-repeat|" + call.name + "|" + key
+            }
+            return "سبق إنجاز «${op.label}» ($key) في هذه الجلسة — لا تُعده. " + workLedger.nextHint()
+        }
+
+        /** بعد نجاح: تثبيت العملية ببصمتها الحقيقية في الدفتر (فتُمنع إعادتها لاحقاً). */
+        private fun markOnce(call: ToolCall, target: String) {
+            val (_, key) = onceKey(call, target) ?: return
+            workLedger.record(call.name, key, ok = true, now = System.currentTimeMillis())
+        }
+
         /** تنفيذ الأداة الواحدة: بصمة العملية، الإيصالات، ذاكرة القراءة، ثم محاسبة النتيجة. */
         private suspend fun processCall(call: ToolCall, prefetched: java.util.IdentityHashMap<ToolCall, ToolResult>): String {
             val path = call.args.optString("path").ifBlank { call.args.optString("from") }
@@ -1832,6 +1896,8 @@ object ToolAgent {
             } else null
             val cacheable = call.name in setOf("github_read_file", "github_list_tree", "github_list_dir", "file_read", "read_file", "file_read_many", "file_tree", "repo_map", "file_list", "list_dir")
             val cached = if (cacheable && !call.args.optBoolean("refresh", false)) memory.cachedRead(fingerprint) else null
+            // LION-LEDGER: هل هذه إعادة لعملية أُنجزت؟ (تُحسب مرة واحدة لكل استدعاء لا مرتين).
+            val ledgerBlockReason = ledgerRepeat(call, target)
             val result = when {
                 mutating && !toolContext.allowWrite ->
                     ToolResult(call.name, "⛔ الكتابة معطّلة من الإعدادات. فعّل «السماح للذكاء بالكتابة» ثم أعد المحاولة.", false)
@@ -1843,6 +1909,10 @@ object ToolAgent {
                     ToolResult(call.name, "⛔ اكتب خطة المهمة أولاً: استدعِ todo_write ببند لكل مطلوب من طلب المستخدم، ثم أعد هذا التعديل نفسه." +
                         WorkPlan.suggestion(userRequest).let { if (it.isBlank()) "" else "\nانسخ هذه الخطة كما هي (احذف ما لا يلزم طلبك فقط):\n$it" }, false, executed = false)
                 }
+                // LION-LEDGER: عملية أُنجزت في هذه الجلسة (استنساخ/فرع/PR/دمج) لا تُعاد —
+                // كان تكرارها يستهلك ساعات ويخلط الحالة. الرد يوجّه للخطوة التالية الحقيقية.
+                ledgerBlockReason != null ->
+                    ToolResult(call.name, "⛔ " + ledgerBlockReason.orEmpty(), false, executed = false)
                 call.name == "github_clone" && phases.alreadyCloned(cloneTarget(call)) ->
                     ToolResult(call.name, "⛔ استُنسخ هذا المجلد بالفعل في المهمة. لا تستبدل العمل الحالي ولا تستنسخ مجدداً لحل الفشل: افحص الملفات وسجل البناء. استخدم target آخر فقط إن طلبت المهمة نسختين مستقلتين.", false, executed = false)
                 phases.blockReason(call.name) != null -> {
@@ -1945,6 +2015,29 @@ object ToolAgent {
                 else "❌ $desc — " + result.output.lineSequence().map { it.trim() }.firstOrNull { it.isNotBlank() }.orEmpty().take(110)
             )
             ledger.record(call.name, path.ifBlank { target }, result.ok, result.output)
+            // LION-LEDGER: تسجيل كل خطوة فعلاً ببصمتها (يقرأه التوجيه في الخطوة التالية).
+            // ملاحظة: عملية أُنجزت سابقاً لا تُسجَّل مرتين (وإلا انقلب الدفتر على نفسه وأعاد التوجيه للخلف).
+            // العملية المنجزة أُعيد طلبها: لا تُسجَّل مرة ثانية (وإلا انقلب الدفتر على نفسه).
+            if (result.executed && ledgerBlockReason == null) {
+                workLedger.record(
+                    tool = call.name,
+                    target = path.ifBlank { target },
+                    ok = result.ok,
+                    now = System.currentTimeMillis(),
+                    summary = result.output.take(160),
+                    dryRun = call.args.optBoolean("dry_run", false)
+                )?.let { reason ->
+                    if (result.ok && WorkLedger.Op.of(call.name) !in WorkLedger.ONCE) failHint = reason
+                }
+            }
+            // العمليات التي تُنجَز مرة واحدة تُثبَّت ببصمتها الحقيقية (مستودع/فرع) بعد نجاحها،
+            // فتُمنع إعادتها حتى لو غيّر النموذج نصّ المسار في الاستدعاء التالي.
+            if (result.ok && result.executed) markOnce(call, target)
+            // بوابة التوقف الصريح: محاولتان فاشلتان بنفس المدخلات = قرار توقف مفهوم لا دوران.
+            workLedger.mustStop()?.let { reason ->
+                if (failHint.isBlank()) failHint = "⛔ $reason"
+                if (failStopKey.isBlank()) failStopKey = "ledger|" + call.name + "|" + target
+            }
             // بند الخطة المرئية (1): كتابة الخطة أو تحديثها تظهر كرسالة في الشات فوراً،
             // وكانت تُحفظ داخلياً فقط فلا يرى المستخدم خطة مهمته أبداً.
             if (call.name == "todo_write" && result.ok && onNarration != null && result.output.isNotBlank()) {

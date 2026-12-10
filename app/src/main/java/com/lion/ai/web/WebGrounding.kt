@@ -460,14 +460,18 @@ object WebGrounding {
     }
 
     private fun searchWeb(query: String, max: Int = 8): List<WebSource> {
+        // LION-SEARCH-RESILIENCE: DuckDuckGo HTML صار يعيد «anomaly/كابتشا» بلا نتائج (قياس 2026-12)،
+        // وBing Web صار يلفّ كل روابطه بـ bing.com/ck/a فيخرج محلل href الخام صفحات إحالة لا مواقع.
+        // الترتيب الجديد: Bing RSS (ثابت وسريع وروابطه حقيقية) ← Bing HTML بفك تغليف ← DDG آخراً.
+        val rss = runCatching { SearchResilience.bingRss(query, max) }.getOrDefault(emptyList())
+        if (rss.isNotEmpty()) return rss
+        val bing = runCatching { SearchResilience.bingHtml(query, max) }.getOrDefault(emptyList())
+        if (bing.isNotEmpty()) return bing
         val ddg = parseDuckDuckGoHtml(
             httpGet("https://html.duckduckgo.com/html/?q=${encode(query)}&kl=wt-wt", "text/html"), max
         )
         if (ddg.isNotEmpty()) return ddg
-        // LION-SEARCH-FALLBACK: DuckDuckGo يُحجب كثيرًا (403/مهلة/كابتشا) فكانت مصادر الويب
-        // العامة فارغة وظهر البحث «معطّلاً». البدائل: Bing ثم Mojeek بلا مفتاح.
-        return runCatching { com.lion.ai.web.GlobalSearch.searchBingWeb(query, max) }.getOrDefault(emptyList())
-            .ifEmpty { runCatching { EngineSearch.search("mojeek", query, max) }.getOrDefault(emptyList()) }
+        return runCatching { EngineSearch.search("mojeek", query, max) }.getOrDefault(emptyList())
     }
 
     private fun searchDuckDuckGo(query: String): List<WebSource> {
