@@ -35,6 +35,20 @@
 **التالي:** مراقبة أول مهمة حقيقية (عدد الخطوات المتوقع: clone+branch+قراءات+write+verify+push+PR+build)،
 وتفعيل `prove()` لمعايير القبول من نتائج `code_doctor`/`github_wait_run`.
 
+### متابعة (نفس اليوم): أخطاء بوابة الترجمة الأولى
+أول تشغيل لـ«Build Lion AI APK» على الفرع توقف عند خطوة **Fast compile gate (`:app:compileDebugKotlin`)**
+بأربعة أخطاء `e:` (لا أخطاء منطقية، بل توقيعات ونطاقات):
+1. `ToolAgent.kt` (فتح الدفتر): `hasProjectReference` يتطلب `chatMode` — أُضيف الوسيط.
+2. `ToolAgent.kt` (داخل `accountResult`): `ledgerBlockReason` متغير محلي في `runToolLoop` وليس في نطاق
+   دالة محاسبة النتيجة — حُذف الشرط، فالرفض يصل أصلاً بـ `executed = false` (لا يُسجَّل ولا يلوّث الدفتر).
+3. `WebGrounding.kt`: `searchWeb` صار `suspend` لأن `SearchResilience.bingRss/bingHtml` معلّقتان، ومستدعياه
+   (`search` و`xda`) يعملان داخل `coroutineScope` أصلاً.
+**التحقق:** أُعيدت ترجمة الملفات النقية (`WorkLedger`/`SearchResilience`/`StreamKit`/`StreamEngine`) واختباراتها
+بالعربية على مترجم Kotlin 2.0.21 محلياً: **24/24 ✓**. `import_tools.py --check` ✓ و`eval_lion` ✓ (212 مثالاً).
+`ToolAgent`/`WebGrounding` لا يُترجمان محلياً (يحتاجان Android SDK)، فالبوابة الوحيدة عليهما هي CI.
+**ملاحظة على CodeQL:** مسار CodeQL (`assembleDebug` كامل) أثقل من بوابة الترجمة، والأرجح أن سبب فشله هو نفسه
+(أخطاء ترجمة) — يُحسم بالتشغيل التالي بعد الإصلاح.
+
 آخر تحديث: 2026-12-09 · راجع `git log --oneline -5` لمعرفة أحدث commit.
 
 ## جولة 2026-12-09 (PR #253، بناء 1076): موجّه البحث + استعادة إصلاحات السرعة + تسريع CI
