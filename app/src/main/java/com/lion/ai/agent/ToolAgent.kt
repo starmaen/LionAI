@@ -681,7 +681,7 @@ object ToolAgent {
                 readOnly -> WorkLedger.Mode.READ_ONLY
                 // forceExecution يعني «دورة أدوات مفتوحة» لا «أمر تنفيذي» (قيمته الافتراضية true)،
                 // فالقرار من نص الطلب: سؤال/مراجعة ← قراءة ومقترحات، فعل صريح ← تنفيذ كامل.
-                else -> WorkLedger.inferMode(userRequest, hasProjectReference(userRequest), explicitExecute = false)
+                else -> WorkLedger.inferMode(userRequest, hasProjectReference(userRequest, chatMode), explicitExecute = false)
             }
             open(
                 request = userRequest,
@@ -2018,9 +2018,9 @@ object ToolAgent {
             )
             ledger.record(call.name, path.ifBlank { target }, result.ok, result.output)
             // LION-LEDGER: تسجيل كل خطوة فعلاً ببصمتها (يقرأه التوجيه في الخطوة التالية).
-            // ملاحظة: عملية أُنجزت سابقاً لا تُسجَّل مرتين (وإلا انقلب الدفتر على نفسه وأعاد التوجيه للخلف).
-            // العملية المنجزة أُعيد طلبها: لا تُسجَّل مرة ثانية (وإلا انقلب الدفتر على نفسه).
-            if (result.executed && ledgerBlockReason == null) {
+            // العملية المنجزة أُعيد طلبها تُرفض قبل التنفيذ (executed=false) فلا تصل إلى هنا،
+            // لذا لا حاجة لشرط إضافي كي لا يُسجَّل الرفض مرتين فيقلب الدفتر على نفسه.
+            if (result.executed) {
                 workLedger.record(
                     tool = call.name,
                     target = path.ifBlank { target },

@@ -459,7 +459,12 @@ object WebGrounding {
         return parseWikipedia(httpGet(url, "application/json"))
     }
 
-    private fun searchWeb(query: String, max: Int = 8): List<WebSource> {
+    /**
+     * بحث ويب عام. صار `suspend` لأن سلسلة الاستجابة ([SearchResilience]) تستدعي شبكة
+     * بدوال معلّقة؛ كانت الدوال متزامنة قبلها فلم ينتبه التوقيع للتغيير.
+     * مُستدعياه ([search] و[xda]) يعملان داخل coroutineScope أصلاً.
+     */
+    private suspend fun searchWeb(query: String, max: Int = 8): List<WebSource> {
         // LION-SEARCH-RESILIENCE: DuckDuckGo HTML صار يعيد «anomaly/كابتشا» بلا نتائج (قياس 2026-12)،
         // وBing Web صار يلفّ كل روابطه بـ bing.com/ck/a فيخرج محلل href الخام صفحات إحالة لا مواقع.
         // الترتيب الجديد: Bing RSS (ثابت وسريع وروابطه حقيقية) ← Bing HTML بفك تغليف ← DDG آخراً.
