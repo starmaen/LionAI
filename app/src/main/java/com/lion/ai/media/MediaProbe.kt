@@ -36,25 +36,31 @@ object MediaProbe {
         val message: String = ""
     ) {
         val ok: Boolean get() = status == Status.OK || status == Status.REDIRECT
-        val isVideo: Boolean get() = mime.startsWith("video/") || mime.contains("mpegurl") || finalUrl.endsWith(".m3u8")
-        val isAudio: Boolean get() = mime.startsWith("audio/")
-        val isImage: Boolean get() = mime.startsWith("image/")
-        val isStream: Boolean get() = supportsStreaming || mime.contains("mpegurl") || mime == "application/x-mpegURL"
+        // LION-LIVE-MIME-CASE: النوع يُقارن بأحرف صغيرة دائماً. خوادم البث تعيد
+        // application/x-mpegURL (أحرف كبيرة) فتفشل المقارنة الحرفية ويُصنَّف البث «ليس وسيطاً».
+        private val mimeLower: String get() = mime.lowercase()
+        val isVideo: Boolean
+            get() = mimeLower.startsWith("video/") || mimeLower.contains("mpegurl") ||
+                mimeLower.contains("dash") || finalUrl.substringBefore('?').endsWith(".m3u8")
+        val isAudio: Boolean get() = mimeLower.startsWith("audio/")
+        val isImage: Boolean get() = mimeLower.startsWith("image/")
+        val isStream: Boolean
+            get() = supportsStreaming || mimeLower.contains("mpegurl") || mimeLower.contains("dash")
 
         /** سطر أو سطران للمستخدم/المزود. */
         fun summary(): String = buildString {
             val kind = when {
                 isImage -> "صورة"
                 isAudio -> "صوت"
+                isStream -> "بث مباشر (HLS/DASH)"
                 isVideo -> "فيديو"
-                isStream -> "بث مباشر (HLS)"
                 mime.isNotBlank() -> mime
                 else -> "وسيط"
             }
             append("${if (ok) "✅" else "⚠️"} $kind — ${status.label}")
             if (mime.isNotBlank()) append(" · $mime")
             if (bytes > 0) append(" · ${MediaOps.humanSize(bytes)}")
-            if (ok) append(if (supportsRange) " · تقديم/تخطي متاح" else " · التقديم محدود")
+            if (ok && !isStream) append(if (supportsRange) " · تقديم/تخطي متاح" else " · التقديم محدود")
             if (message.isNotBlank()) append("\n$message")
         }
     }
@@ -130,15 +136,25 @@ object MediaProbe {
         }
         val code = connection.responseCode
         val type = connection.contentType?.substringBefore(';')?.trim().orEmpty()
+        // LION-LIVE-MIME-CASE: توحيد الحالة للمقارنة فقط (النوع الأصلي يُعرض كما هو).
+        val typeLower = type.lowercase()
         val length = connection.getHeaderField("Content-Range")?.substringAfter('/', "0")?.toLongOrNull()
             ?: connection.contentLengthLong
         val range = code == 206 || connection.getHeaderField("Accept-Ranges")?.contains("bytes", true) == true
         val finalUrl = connection.url?.toString().orEmpty()
         connection.disconnect()
 
+        // بث HLS/DASH: قد يعيد الخادم نصّياً (application/vnd.apple.mpegurl أو x-mpegURL أو octet-stream)
+        // أو حتى بلا نوع صحيح؛ فامتداد الرابط نفسه دليل كافٍ على أنه بث حيّ.
+        val streamByUrl = finalUrl.substringBefore('?').lowercase().let {
+            it.endsWith(".m3u8") || it.endsWith(".mpd")
+        }
+        val streamByType = typeLower.contains("mpegurl") || typeLower.contains("dash") ||
+            typeLower.contains("m3u8") || typeLower.contains("vnd.apple")
+
         val status = when {
-            code in 200..299 && (type.startsWith("video/") || type.startsWith("audio/") || type.startsWith("image/") ||
-                type.contains("mpegurl") || type.contains("dash")) -> Status.OK
+            code in 200..299 && (typeLower.startsWith("video/") || typeLower.startsWith("audio/") ||
+                typeLower.startsWith("image/") || streamByType || streamByUrl) -> Status.OK
             code in 200..299 -> Status.NOT_MEDIA
             code in 300..399 -> Status.REDIRECT
             code == 401 || code == 407 -> Status.AUTH
@@ -155,7 +171,11 @@ object MediaProbe {
             Status.SERVER_ERROR -> "الخادم يعاني خطأ داخلي الآن؛ أعد المحاولة لاحقاً."
             else -> ""
         }
-        Result(url, status, type, length.coerceAtLeast(0), range, type.contains("mpegurl") || type.contains("dash"), finalUrl, message)
+        Result(
+            url, status, type, length.coerceAtLeast(0), range,
+            supportsStreaming = streamByType || streamByUrl,
+            finalUrl = finalUrl, message = message
+        )
     } catch (e: java.net.SocketTimeoutException) {
         Result(url, Status.TIMEOUT, message = "لم يستجب الخادم خلال المهلة (8 ثوانٍ).")
     } catch (e: Exception) {
