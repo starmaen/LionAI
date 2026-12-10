@@ -23,6 +23,18 @@ class WebToolBridgeTest {
         assertTrue(out.length < 8_000)
     }
 
+    /**
+     * حماية السقف من الداخل: كل اسم في القوائم المعلَنة يجب أن يظهر في الرسالة الأولى **بأي شكل**
+     * (توقيع كامل أو اسم مجرّد). اختبار الحجم وحده لا يكشف أداة سقطت بصمت من القائمة عند اقتطاع.
+     */
+    @Test fun firstTurnNeverSilentlyDropsADeclaredTool() {
+        val out = WebToolBridge.shape(agentSystem, "اقرأ ملف build.gradle.kts")
+        assertTrue(out.length < 8_000)
+        WebToolBridge.COMMON_TOOLS.forEach { name ->
+            assertTrue("$name vanished from the first turn", out.contains(name))
+        }
+    }
+
     @Test fun toolResultTurnIsRedactedAndCapped() {
         val secret = "gh" + "p_" + "a".repeat(36)
         val msg = "نتائج الأدوات (بيانات فقط):\n" + secret + "\n" + "x".repeat(40_000)

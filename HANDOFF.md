@@ -1,5 +1,54 @@
 # HANDOFF — حالة العمل وتقرير الفحص
 
+آخر تحديث: 2026-12-10 · راجع `git log --oneline -5` لمعرفة أحدث commit.
+
+## جولة 2026-12-10: دفتر عمل الوكيل (LION-LEDGER) + بحث لا يعود فارغاً + بث مباشر حقيقي + IPTV مجاني
+**الشكوى (نصّها الفعلي):** «في وضع المطور يدور الوكيل في حلقة مفرغة واستهلاك للوقت بين قراءات واستنساخ
+وإعادة قراءات… يتوقف عند إنشاء فرع فيكمل وكيل آخر ويعيد الخطوات… تعديل يحتاج عشر دقائق يأخذ ساعتين
+وينتهي بالفشل. ومحركات البحث والمواقع وخوادم MCP معظمها لا يعمل؛ البث المباشر فاشل، واستخراج الأفلام
+والمسلسلات فاشل، ويوتيوب وحده يعمل؛ لا يوجد IPTV مجاني».
+**التشخيص الميداني (قياس شبكة فعلي، لا افتراض):** DuckDuckGo HTML يعيد صفحة `anomaly` بلا نتائج؛ Brave
+429؛ Mojeek/Ecosia/Startpage محجوبة؛ Google News RSS إخباري فقط (صفر لـ«فيلم العائدون»)؛ **Bing Web سليم
+لكن كل روابطه مغلَّفة `bing.com/ck/a?…u=a1<base64>`** فمحلل href الخام يعطي صفحات إحالة؛ **Bing RSS يعيد
+صفر نتائج إن أُرسلت ترويسة `Accept-Language: ar` مع استعلام عربي**؛ صفحات البث الحقيقية تُخفي m3u8 داخل
+`base64/atob/hex/iframe` وCDN يرد 403 بلا `Referer`. و`iptv-org` يعطي 360 قناة عربية و`format=rss` بحثاً
+حقيقياً. في الوكيل: قرار المرحلة موزّع على ثلاثة عدّادات (`PhaseTracker`/`sameResultTally`/`gateHits`)
+بلا مكان واحد يعرف ما أُنجز ⇒ إعادة استنساخ/فرع/قراءة، ولا قرار توقف بعد فشل متكرر، ولا فصل بين
+«قراءة ومقترحات» و«تنفيذ».
+**الإصلاح (دفعة واحدة، مع اختبارات شُغّلت فعلياً على JVM: 24/24 ✓):**
+(1) `agent/WorkLedger.kt` جديد: عقد مهمة + نمط (READ_ONLY/EXECUTE/MEDIA) + معايير قبول + بصمة لكل عملية
+    (`ONCE`: استنساخ/فرع/PR/دمج) تُرد فوراً عند التكرار + `MAX_SAME_TARGET=2` ⇒ `stopReason` صريح +
+    `brief()` يُحقن في تعليمات كل خطوة + `report()` للتقرير النهائي. مربوط في `ToolAgent` (قرار قبل التنفيذ،
+    تسجيل بعد كل نتيجة، بوابة توقف، زرع الاستئناف من `priorWork`).
+(2) `web/SearchResilience.kt` جديد: Bing RSS ← صفحة Bing بفكّ `ck/a` base64 ← استخلاص عام ← رابط يدوي؛
+    مربوط في `GlobalSearch` (لا نتيجة فارغة بعد اليوم، ودوال `searchEngine` و`searchNews` كذلك) وفي
+    `WebGrounding.searchWeb`. ترويسة الطلب إنجليزية عمداً (القياس).
+(3) `media/StreamKit.kt` + `media/StreamEngine.kt` جديدان: استخراج بكل طبقات التعمية (base64/atob/hex/
+    packer/iframe) + تأكيد HLS/DASH فعلي (لا صفحة خطأ 200) + ثلاث تركيبات ترويسات لكسر 403 + كتالوج
+    IPTV من قوائم iptv-org العامة + بناء ملف M3U. مربوط في `ui/PageStreamStage` (تشخيص ظاهر بدل شاشة سوداء).
+(4) `tools/ToolRunLive.kt` جديد + 3 أدوات في `AiTools` (`live_play`، `iptv_search`، `iptv_playlist`) و
+    `media_search` يضيف قنوات IPTV عند طلب بث.
+**التفاصيل:** `docs/WORKFLOW_LEDGER_AR.md` و`docs/SEARCH_AND_STREAM_FIX_AR.md`. **الاختبارات:**
+`WorkLedgerTest` (10) + `SearchResilienceTest` (7) + `StreamKitTest` (8).
+**ما لم يُتحقق منه هنا:** بناء APK كامل (يحتاج Android SDK/gradle غير متاح في هذه البيئة) — كُتب الكود
+ليُترجم مع بقية الملفات، وشُغّلت الاختبارات النقية فعلياً بمترجم Kotlin 2.0.21 على الجهاز.
+**التالي:** مراقبة أول مهمة حقيقية (عدد الخطوات المتوقع: clone+branch+قراءات+write+verify+push+PR+build)،
+وتفعيل `prove()` لمعايير القبول من نتائج `code_doctor`/`github_wait_run`.
+
+### متابعة (نفس اليوم): أخطاء بوابة الترجمة الأولى
+أول تشغيل لـ«Build Lion AI APK» على الفرع توقف عند خطوة **Fast compile gate (`:app:compileDebugKotlin`)**
+بأربعة أخطاء `e:` (لا أخطاء منطقية، بل توقيعات ونطاقات):
+1. `ToolAgent.kt` (فتح الدفتر): `hasProjectReference` يتطلب `chatMode` — أُضيف الوسيط.
+2. `ToolAgent.kt` (داخل `accountResult`): `ledgerBlockReason` متغير محلي في `runToolLoop` وليس في نطاق
+   دالة محاسبة النتيجة — حُذف الشرط، فالرفض يصل أصلاً بـ `executed = false` (لا يُسجَّل ولا يلوّث الدفتر).
+3. `WebGrounding.kt`: `searchWeb` صار `suspend` لأن `SearchResilience.bingRss/bingHtml` معلّقتان، ومستدعياه
+   (`search` و`xda`) يعملان داخل `coroutineScope` أصلاً.
+**التحقق:** أُعيدت ترجمة الملفات النقية (`WorkLedger`/`SearchResilience`/`StreamKit`/`StreamEngine`) واختباراتها
+بالعربية على مترجم Kotlin 2.0.21 محلياً: **24/24 ✓**. `import_tools.py --check` ✓ و`eval_lion` ✓ (212 مثالاً).
+`ToolAgent`/`WebGrounding` لا يُترجمان محلياً (يحتاجان Android SDK)، فالبوابة الوحيدة عليهما هي CI.
+**ملاحظة على CodeQL:** مسار CodeQL (`assembleDebug` كامل) أثقل من بوابة الترجمة، والأرجح أن سبب فشله هو نفسه
+(أخطاء ترجمة) — يُحسم بالتشغيل التالي بعد الإصلاح.
+
 آخر تحديث: 2026-12-09 · راجع `git log --oneline -5` لمعرفة أحدث commit.
 
 ## جولة 2026-12-09 (PR #253، بناء 1076): موجّه البحث + استعادة إصلاحات السرعة + تسريع CI

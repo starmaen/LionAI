@@ -1,5 +1,6 @@
 package com.lion.ai.tools
 
+import com.lion.ai.agent.TextNorm
 import com.lion.ai.core.TimeBox
 import com.lion.ai.data.FileDelivery
 import com.lion.ai.media.MediaBrowser
@@ -182,6 +183,29 @@ private suspend fun mediaSearch(ctx: ToolContext, args: JSONObject): String {
         if (viaTool.isNotEmpty()) {
             hits = viaTool
             source = "yt-dlp"
+        }
+    }
+    // IPTV بلا اشتراك (LION-LIVE): حين يطلب المستخدم قناة/بثاً رياضياً أو تلفزيونياً ولا توجد
+    // نتائج من مواقع المستخدم، تُجرَّب قوائم M3U العامة (iptv-org) قبل الاعتذار — «يوتيوب وحده يعمل»
+    // كان لأن لا مصدر بث حقيقي غير يوتيوب كان مربوطاً بهذا المسار.
+    val liveHint = TextNorm.forMatch(query)
+    val wantsLive = com.lion.ai.web.SearchRouter.plan(query).live ||
+        Regex("(قناه|قناة|channels?|iptv|بث مباشر|مباشر|live)").containsMatchIn(liveHint)
+    if (wantsLive) {
+        val iptv = runCatching {
+            com.lion.ai.media.StreamEngine.Iptv.search(FileTools.root(ctx.context), query, 4)
+        }.getOrDefault(emptyList())
+        if (iptv.isNotEmpty()) {
+            val block = buildString {
+                appendLine("📺 قنوات IPTV عامة مطابقة (بلا اشتراك) — روابط مباشرة جاهزة:")
+                iptv.forEach { c ->
+                    appendLine("• ${c.name}" + if (c.group.isNotBlank()) " — ${c.group}" else "")
+                    appendLine("  " + MediaLinks.marker(c.url))
+                }
+                appendLine("استخدم live_play على رابط أي قناة لتأكيده واستخراج بديل إن لزم.")
+            }
+            if (hits.isEmpty()) return siteBlock + block
+            return siteBlock + formatHits(query, hits.take(limit), source = source) + "\n\n" + block
         }
     }
     if (hits.isNotEmpty()) return siteBlock + formatHits(query, hits.take(limit), source = source)

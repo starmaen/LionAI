@@ -140,6 +140,14 @@ object GlobalSearch {
         val result = balance(merged(), limit)
         // قنوات كسولة لم تُطلق (موجة احتياط لم تلزم): تُلغى كي لا ينتظرها coroutineScope.
         channels.forEach { it.job.cancel() }
+        // LION-SEARCH-RESCUE: كل المحركات المحلَّلة قد تُحجب معاً (DDG anomaly، Brave 429…).
+        // كان الناتج قائمة فارغة تُعرَض «لا نتائج» رغم وجود الويب. سلسلة [SearchResilience]
+        // (Bing RSS ← صفحة Bing بفك تغليف ← استخلاص عام) تُعيد نتائج حقيقية في هذه الحالة وحدها،
+        // فلا تُضاعف الزمن في الحالة الطبيعية.
+        if (result.isEmpty()) {
+            val rescue = SearchResilience.find(q, limit)
+            if (rescue.sources.isNotEmpty()) return@coroutineScope rescue.sources
+        }
         result
     }
 
@@ -188,8 +196,12 @@ object GlobalSearch {
                 }
             }.getOrDefault(emptyList())
         }
-        // محرك حجب الطلب الآلي: لا نترك المزود بلا نتائج، نرجع للبحث الموحّد ونذكر ذلك في أول نتيجة.
-        return found.ifEmpty { search(query, limit) }.take(limit.coerceIn(1, 20))
+        // محرك حجب الطلب الآلي: لا نترك المزود بلا نتائج. أولاً سلسلة الاستجابة (Bing RSS…)،
+        // ثم البحث الموحّد. سابقاً كان المحرك المحجوب يعني «صفر نتائج» نهائياً.
+        if (found.isNotEmpty()) return found.take(limit.coerceIn(1, 20))
+        val rescue = runCatching { SearchResilience.find(q, limit) }.getOrDefault(SearchResilience.Found(emptyList(), "none"))
+        if (rescue.sources.isNotEmpty()) return rescue.sources
+        return search(query, limit).take(limit.coerceIn(1, 20))
     }
 
     suspend fun searchNews(query: String, limit: Int = 8, category: String = ""): List<WebSource> = coroutineScope {
@@ -208,8 +220,11 @@ object GlobalSearch {
         }
         val sitesFound = TimeBox.await(userSites, USER_SITES_BUDGET_MS, emptyList())
         // خلاصات المجال المحدد أولاً (تقنية/علوم/برمجة…) ثم الأخبار العامة.
-        dedupe(sitesFound + hub.await() + googleRss.await() + bingNewsRss.await() + webNews.await())
+        val news = dedupe(sitesFound + hub.await() + googleRss.await() + bingNewsRss.await() + webNews.await())
             .take(limit.coerceIn(1, 15))
+        // أخبار فارغة (خلاصة ساقطة/شبكة): سلسلة الاستجابة تُغطّي بدل «لا أخبار».
+        if (news.isEmpty()) return@coroutineScope SearchResilience.find(effective, limit).sources
+        news
     }
 
     private fun searchGoogleRss(query: String, lang: String): List<WebSource> {
@@ -229,16 +244,10 @@ object GlobalSearch {
     internal fun searchBingWeb(query: String, max: Int = 4): List<WebSource> {
         val enc = URLEncoder.encode(query, "UTF-8")
         val html = fetchText("https://www.bing.com/search?q=$enc&count=${(max * 2).coerceAtLeast(6)}") ?: return emptyList()
-        val itemRegex = Regex(
-            """<li class="b_algo"[^>]*>.*?<h2[^>]*><a[^>]*href="([^"]+)"[^>]*>(.*?)</a></h2>.*?(?:<p[^>]*>(.*?)</p>)?""",
-            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
-        )
-        return itemRegex.findAll(html).take(max).mapNotNull { m ->
-            val url = m.groupValues[1].trim()
-            val title = stripHtml(m.groupValues[2])
-            val snippet = stripHtml(m.groupValues[3])
-            if (url.startsWith("http") && title.isNotBlank()) WebSource(title, url, snippet.take(360)) else null
-        }.toList()
+        // LION-SEARCH-RESILIENCE: الروابط في صفحة Bing اليوم مغلَّفة بـ bing.com/ck/a?…&u=a1<base64>،
+        // وكان المحلل يأخذ href الخام فيُخرج روابط إحالة لا مواقع — «نتائج موجودة لا تُفتح».
+        // المحلل الجديد في [SearchResilience] يفكّ التغليف ويستخرج العنوان الحقيقي.
+        return SearchResilience.parseBingHtml(html, max)
     }
 
     private fun searchDuckDuckGoHtml(query: String): List<WebSource> {

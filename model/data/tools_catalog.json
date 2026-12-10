@@ -914,6 +914,45 @@
   "connector": null
  },
  {
+  "name": "live_play",
+  "group": "media",
+  "args": {
+   "url": "https://site/live/match-123",
+   "title": "اسم المباراة",
+   "budget_ms": 25000
+  },
+  "description": "بث مباشر حقيقي: يجلب صفحة البث ويستخرج رابط m3u8/mpd منها (بما في ذلك روابط JS المشفَّرة base64/atob/hex داخل iframe) ويؤكد أنه بث فعلي قبل التشغيل، ثم يعيد [[MEDIA:..]] للرابط الحقيقي. استخدمها لكل مباراة/قناة/حدث مباشر بدل تمرير الصفحة. عند الفشل تعيد التشخيص الحقيقي (403/iframe/صفحة خطأ) ورابط المتصفح كاحتياط",
+  "write": false,
+  "connector": null
+ },
+ {
+  "name": "iptv_search",
+  "group": "media",
+  "args": {
+   "query": "الجزيرة",
+   "category": "sports|arabic|news|movies|music|kids|documentary|syria",
+   "limit": 8,
+   "verify": false,
+   "fresh": false
+  },
+  "description": "قنوات IPTV مجانية بلا اشتراك ولا مفتاح من قوائم M3U العامة (iptv-org): بحث بالاسم أو فئة كاملة، كل قناة بعلامة [[MEDIA:..]] جاهزة للتشغيل. verify=true يؤكد أن القناة تبث الآن قبل عرضها (أبطأ لكنه يمنع الروابط الميتة)",
+  "write": false,
+  "connector": null
+ },
+ {
+  "name": "iptv_playlist",
+  "group": "media",
+  "args": {
+   "categories": "arabic,sports",
+   "query": "",
+   "limit": 60,
+   "name": "lion-playlist"
+  },
+  "description": "يبني ملف M3U من قنوات مختارة/فئة ويحفظه في مساحة العمل ليُفتح في أي مشغّل IPTV، ويسجل ملفاً قابلاً للمشاركة",
+  "write": true,
+  "connector": null
+ },
+ {
   "name": "image_read",
   "group": "files",
   "args": {

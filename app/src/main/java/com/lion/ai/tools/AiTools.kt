@@ -215,6 +215,10 @@ object AiTools {
         Def("media_convert", ToolGroup.MEDIA, """{"path":"media/clip.mkv","format":"mp4","max_side":720,"bitrate":"","start_ms":0,"end_ms":0,"mute":false}""", "تحويل/ضغط/تصغير/قص فيديو (mp4/webm/mkv/gif) أو تحويل صيغة صوت بـ ffmpeg (يُثبَّت تلقائياً)؛ النتيجة في media/ والأصل لا يتغيّر", true),
         Def("media_extract_audio", ToolGroup.MEDIA, """{"path":"media/clip.mp4","format":"mp3","bitrate":"192k"}""", "استخراج الأغنية/الصوت من فيديو إلى mp3/m4a/wav/flac وتشغيله فوراً في المشغّل", true),
         Def("media_do", ToolGroup.MEDIA, """{"op":"extract_audio","path":"media/clip.mp4"}""", "الموجّه الموحّد للمزودات الضعيفة (ومنه op=save_to_device مع path لنقل ملف من المكتبة إلى ذاكرة الهاتف): op من media_capabilities (present/search_youtube/fetch_youtube/download_video/download_audio/convert_video/extract_audio/trim/info/library) مع بقية الوسائط، ويوزّعه على الأداة نفسها بلا نقص قدرات", true),
+        // ===== البث المباشر والقنوات (LION-LIVE): حلّ البث قبل العرض بدل تسليم صفحة للمشغّل =====
+        Def("live_play", ToolGroup.MEDIA, """{"url":"https://site/live/match-123","title":"اسم المباراة","budget_ms":25000}""", "بث مباشر حقيقي: يجلب صفحة البث ويستخرج رابط m3u8/mpd منها (بما في ذلك روابط JS المشفَّرة base64/atob/hex داخل iframe) ويؤكد أنه بث فعلي قبل التشغيل، ثم يعيد [[MEDIA:..]] للرابط الحقيقي. استخدمها لكل مباراة/قناة/حدث مباشر بدل تمرير الصفحة. عند الفشل تعيد التشخيص الحقيقي (403/iframe/صفحة خطأ) ورابط المتصفح كاحتياط"),
+        Def("iptv_search", ToolGroup.MEDIA, """{"query":"الجزيرة","category":"sports|arabic|news|movies|music|kids|documentary|syria","limit":8,"verify":false,"fresh":false}""", "قنوات IPTV مجانية بلا اشتراك ولا مفتاح من قوائم M3U العامة (iptv-org): بحث بالاسم أو فئة كاملة، كل قناة بعلامة [[MEDIA:..]] جاهزة للتشغيل. verify=true يؤكد أن القناة تبث الآن قبل عرضها (أبطأ لكنه يمنع الروابط الميتة)"),
+        Def("iptv_playlist", ToolGroup.MEDIA, """{"categories":"arabic,sports","query":"","limit":60,"name":"lion-playlist"}""", "يبني ملف M3U من قنوات مختارة/فئة ويحفظه في مساحة العمل ليُفتح في أي مشغّل IPTV، ويسجل ملفاً قابلاً للمشاركة", true),
 
         Def("image_read", ToolGroup.FILES, """{"path":"uploads/screenshot.png","mode":"auto","question":"","more":[],"pages":"1","engine":"auto","max_chars":12000}""", "قراءة وتحليل صورة (أو صفحات PDF ممسوحة) بأي صيغة وإرجاعها كنص حتى لو كان مزودك لا يرى الصور: mode=auto|ocr|describe|ui|table|error؛ more=صور إضافية (حتى 6)؛ question لتركيز التحليل؛ engine=auto|vision|local"),
         Def("pdf_info", ToolGroup.FILES, """{"path":"uploads/a.pdf"}""", "عدد صفحات PDF وبياناته"),
@@ -479,7 +483,11 @@ object AiTools {
     internal val TOPK_ALWAYS = setOf(
         "tools_schema", "tools_groups", "todo_write", "task_complete",
         "file_read", "file_edit", "list_dir", "repo_map", "web_search", "github_repo_overview",
-                "media_present", "media_do", "media_capabilities", "mcp_find",
+                "media_present", "media_do", "media_capabilities", "mcp_find", "mcp_call",
+        // LION-LIVE-BUDGET: live_play وiptv_search ليسا هنا. TOPK_ALWAYS يمنح صاحبه Int.MAX_VALUE
+        // فلا يمكن اقتطاعهما أبداً، وكل اسم هنا يزحف بقائمة الأدوات في تعليمات كل خطوة.
+        // بقاؤهما في LEAN_TOOLS يكفي: المزود المضغوط يراهما بمخططهما، والبقية عبر tools_schema.
+        // (الميزة نفسها قائمة في media_search ← StreamEngine.Iptv و PageStreamStage.)
         // LION-SITES-BOUND: البحث في مواقع المستخدم لا يجوز أن يسقطه اقتطاع Top-K:
         // كان يخرج من القائمة عند الطلبات الطويلة فيجهل المزود وجود المواقع المضافة.
         "site_search", "site_list"
@@ -914,12 +922,29 @@ object AiTools {
             }
             return builder.toString()
         }
-        ToolGroup.values().filter { it in groups }.forEach { group ->
+        // LION-MCP-SPLIT: مجموعة MCP كبيرة التواقيع وتُطبع في تعليمات كل خطوة، وكانت تكرّر أسماءها
+        // مرتين (قائمة المجالات + قائمة التوقيعات). الآن: mcp_call وmcp_find بمخططهما الكامل (بهما
+        // تُنفَّذ أدوات الخادم فعلاً)، وبقية أدوات إدارة الخوادم بالاسم فقط وتفاصيلها عبر tools_schema.
+        val mcpNames = setOf("mcp_call", "mcp_find")
+        // الترتيب المعروض هو ترتيب سجل الأدوات الفعلي (كما كانت الدالة تفعل ضمناً بحذف
+        // ToolAudit.recentNames): الأدوات التي تطلبها تعليمات الحلقة (دمج/تشغيل/حذف/فحص)
+        // بقيت في نهايات المجموعات، فلا يجوز إعادة ترتيبها بالمجموعة وتغيير مواضعها المرئية.
+        val order = shown.map { it.group }.distinct()
+        order.filter { it in groups }.forEach { group ->
+            val tools = shown.filter { def -> def.group == group || (group == ToolGroup.MCP && def.name in mcpNames) }
+            if (tools.isEmpty()) return@forEach
             builder.append("\n[").append(group.icon).append(' ').append(group.label).append("]\n")
-            shown.filter { it.group == group }.forEach { def ->
-                builder.append("- ").append(def.name).append(' ').append(def.signature)
-                if (def.write) builder.append(" [كتابة]")
-                builder.append(" — ").append(def.description).append('\n')
+            tools.forEach { def ->
+                val full = group != ToolGroup.MCP || def.name in mcpNames
+                builder.append("- ").append(def.name)
+                if (full) {
+                    builder.append(' ').append(def.signature)
+                    if (def.write) builder.append(" [كتابة]")
+                    builder.append(" — ").append(def.description)
+                } else if (def.write) {
+                    builder.append(" [كتابة]")
+                }
+                builder.append('\n')
             }
         }
         return builder.toString()
@@ -1367,6 +1392,7 @@ object AiTools {
         "media_convert" to listOf("path"),
         "media_extract_audio" to listOf("path"),
         "media_do" to listOf("op"),
+        "live_play" to listOf("url"),
         "shell_exec" to listOf("command"),
         "termux_run" to listOf("command"),
         "shell_which" to listOf("name"),
@@ -1759,6 +1785,7 @@ object AiTools {
         aiRunData(ctx, name, args)?.let { return it }
         aiRunFiles(ctx, name, args)?.let { return it }
         aiRunMedia(ctx, name, args)?.let { return it }
+        aiRunLive(ctx, name, args)?.let { return it }
         aiRunGithub(ctx, name, args)?.let { return it }
         aiRunWebDocs(ctx, name, args)?.let { return it }
         return when (name) {
