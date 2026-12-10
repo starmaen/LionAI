@@ -483,7 +483,7 @@ object AiTools {
     internal val TOPK_ALWAYS = setOf(
         "tools_schema", "tools_groups", "todo_write", "task_complete",
         "file_read", "file_edit", "list_dir", "repo_map", "web_search", "github_repo_overview",
-                "media_present", "media_do", "media_capabilities", "mcp_find",
+                "media_present", "media_do", "live_play", "iptv_search", "media_capabilities", "mcp_find",
         // LION-SITES-BOUND: البحث في مواقع المستخدم لا يجوز أن يسقطه اقتطاع Top-K:
         // كان يخرج من القائمة عند الطلبات الطويلة فيجهل المزود وجود المواقع المضافة.
         "site_search", "site_list"
@@ -1372,7 +1372,6 @@ object AiTools {
         "media_extract_audio" to listOf("path"),
         "media_do" to listOf("op"),
         "live_play" to listOf("url"),
-        "iptv_search" to listOf(),
         "shell_exec" to listOf("command"),
         "termux_run" to listOf("command"),
         "shell_which" to listOf("name"),

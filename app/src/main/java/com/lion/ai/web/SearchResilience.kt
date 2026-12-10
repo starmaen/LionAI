@@ -1,9 +1,5 @@
 package com.lion.ai.web
 
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import java.net.HttpURLConnection
 import java.net.URL

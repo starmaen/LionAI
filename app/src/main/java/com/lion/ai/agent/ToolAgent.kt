@@ -279,7 +279,9 @@ object ToolAgent {
         "mcp_call", "mcp_find", "mcp_list_tools", "mcp_servers",
         "web_search", "news_search", "web_fetch", "web_images", "image_generate", "image_read",
                 "site_add", "site_list", "site_remove", "site_toggle", "site_search",
-        "media_present", "media_search", "media_fetch", "media_download", "media_library", "media_do"
+        "media_present", "media_search", "media_fetch", "media_download", "media_library", "media_do",
+        // LION-LIVE: حلّ البث المباشر والقنوات يجب أن يبقى متاحاً للمزود المقيّد أيضاً.
+        "live_play", "iptv_search"
     )
 
     /** مع المستوى المرحلي: أدوات المرحلة الحالية وحدها + هذه الأساسيات (الخطة والإنهاء والقراءة والتعديل). */
