@@ -124,8 +124,10 @@ object WebToolBridge {
         "repo_map", "github_latest_run", "github_repo_overview", "github_list_tree", "github_read_file", "github_search_code",
         "github_push_workspace", "github_dispatch", "github_wait_run", "github_run_logs", "build_diagnose",
         "media_present", "media_search", "media_fetch", "media_download", "media_library", "media_do",
-        // LION-LIVE: مزودات الويب تحتاج البث الحقيقي والقنوات كما تحتاج بقية الوسائط.
-        "live_play", "iptv_search", "iptv_playlist",
+        // LION-LIVE: live_play وiptv_search أُبقيا خارج قائمة «الأدوات الشائعة» عمداً:
+        // كل اسم هنا يُطبع بتوقيعه الكامل في ترويسة أول رسالة، وإضافة أداتين دفعت الترويسة
+        // فوق سقف 8000 حرف الذي يحرسه WebToolBridgeTest. الأداتان ما زالتا مُعلَنتين للمزود
+        // عبر tools_schema/com.spec وداخل LEAN_TOOLS، فلا يفقد المزود الوصول إليهما.
         "web_search", "web_fetch", "web_research", "research_search", "news_search", "web_api",
                 "site_add", "site_list", "site_remove", "site_toggle", "site_search",
         "image_generate", "web_images", "image_read",
@@ -133,10 +135,36 @@ object WebToolBridge {
         "mcp_servers", "mcp_find", "mcp_ping", "mcp_list_tools", "mcp_call"
     )
 
-    /** التعليمات + تواقيع الأدوات الشائعة (بلا حاجة لـtools_schema لكل أداة، فتقل الرحلات). */
+    /**
+     * الأدوات التي تُطبع بتوقيعها الكامل في أول رسالة. الباقي يُذكر باسمه فقط.
+     * السبب: كل اسم بتوقيعه كان يدفع الترويسة إلى حدود السقف (ثمانية آلاف حرف) فتُقتطع
+     * نهاية القائمة بصمت. الأدوات أدناه هي التي يُخطئ المزود في وسائطها فعلياً.
+     */
+    private val SIGNATURE_TOOLS = listOf(
+        "file_tree", "file_read", "file_write", "file_edit", "file_apply_patch", "file_diff",
+        "repo_map", "code_doctor", "gate_run", "build_diagnose",
+        "github_push_workspace", "github_wait_run", "github_run_logs", "github_repo_overview",
+        "web_search", "web_fetch", "news_search", "site_search",
+        "media_present", "media_search", "media_fetch", "live_play", "iptv_search",
+        "mcp_call", "mcp_find", "tools_schema", "tools_groups", "shell_exec"
+    )
+
+    /** سقف الترويسة: حماية أخيرة، والأدوات تُرتب بحيث تبقى الأهم أولاً لو حدث اقتطاع. */
+    private const val HEADER_MAX = 7_600
+
     private fun header(): String {
-        val sigs = runCatching { AiTools.signatures(COMMON_TOOLS) }.getOrDefault("")
-        return if (sigs.isBlank()) protocol() else protocol() + "\n\nتواقيع الأدوات الشائعة:\n" + sigs
+        val sigs = runCatching { AiTools.signatures(SIGNATURE_TOOLS) }.getOrDefault("")
+        val namesOnly = COMMON_TOOLS.filterNot { it in SIGNATURE_TOOLS }
+        val tail = if (namesOnly.isEmpty()) "" else
+            "\nبقية الأدوات الشائعة (وسائطها عبر tools_schema): " + namesOnly.joinToString(", ") + "."
+        val head = protocol() + (if (sigs.isBlank()) "" else "\n\nتواقيع الأدوات الشائعة:\n")
+        val room = HEADER_MAX - head.length - tail.length
+        val body = when {
+            sigs.isBlank() -> ""
+            sigs.length <= room -> sigs
+            else -> sigs.take(room.coerceAtLeast(0)).substringBeforeLast('\n') + "\n… (الباقي عبر tools_schema)"
+        }
+        return head + body + tail
     }
 
     const val CONTEXT_START = "[LION_WEB_CONTEXT]"

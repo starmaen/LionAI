@@ -483,7 +483,11 @@ object AiTools {
     internal val TOPK_ALWAYS = setOf(
         "tools_schema", "tools_groups", "todo_write", "task_complete",
         "file_read", "file_edit", "list_dir", "repo_map", "web_search", "github_repo_overview",
-                "media_present", "media_do", "live_play", "iptv_search", "media_capabilities", "mcp_find",
+                "media_present", "media_do", "media_capabilities", "mcp_find", "mcp_call",
+        // LION-LIVE-BUDGET: live_play وiptv_search ليسا هنا. TOPK_ALWAYS يمنح صاحبه Int.MAX_VALUE
+        // فلا يمكن اقتطاعهما أبداً، وكل اسم هنا يزحف بقائمة الأدوات في تعليمات كل خطوة.
+        // بقاؤهما في LEAN_TOOLS يكفي: المزود المضغوط يراهما بمخططهما، والبقية عبر tools_schema.
+        // (الميزة نفسها قائمة في media_search ← StreamEngine.Iptv و PageStreamStage.)
         // LION-SITES-BOUND: البحث في مواقع المستخدم لا يجوز أن يسقطه اقتطاع Top-K:
         // كان يخرج من القائمة عند الطلبات الطويلة فيجهل المزود وجود المواقع المضافة.
         "site_search", "site_list"
@@ -918,12 +922,29 @@ object AiTools {
             }
             return builder.toString()
         }
-        ToolGroup.values().filter { it in groups }.forEach { group ->
+        // LION-MCP-SPLIT: مجموعة MCP كبيرة التواقيع وتُطبع في تعليمات كل خطوة، وكانت تكرّر أسماءها
+        // مرتين (قائمة المجالات + قائمة التوقيعات). الآن: mcp_call وmcp_find بمخططهما الكامل (بهما
+        // تُنفَّذ أدوات الخادم فعلاً)، وبقية أدوات إدارة الخوادم بالاسم فقط وتفاصيلها عبر tools_schema.
+        val mcpNames = setOf("mcp_call", "mcp_find")
+        // الترتيب المعروض هو ترتيب سجل الأدوات الفعلي (كما كانت الدالة تفعل ضمناً بحذف
+        // ToolAudit.recentNames): الأدوات التي تطلبها تعليمات الحلقة (دمج/تشغيل/حذف/فحص)
+        // بقيت في نهايات المجموعات، فلا يجوز إعادة ترتيبها بالمجموعة وتغيير مواضعها المرئية.
+        val order = shown.map { it.group }.distinct()
+        order.filter { it in groups }.forEach { group ->
+            val tools = shown.filter { def -> def.group == group || (group == ToolGroup.MCP && def.name in mcpNames) }
+            if (tools.isEmpty()) return@forEach
             builder.append("\n[").append(group.icon).append(' ').append(group.label).append("]\n")
-            shown.filter { it.group == group }.forEach { def ->
-                builder.append("- ").append(def.name).append(' ').append(def.signature)
-                if (def.write) builder.append(" [كتابة]")
-                builder.append(" — ").append(def.description).append('\n')
+            tools.forEach { def ->
+                val full = group != ToolGroup.MCP || def.name in mcpNames
+                builder.append("- ").append(def.name)
+                if (full) {
+                    builder.append(' ').append(def.signature)
+                    if (def.write) builder.append(" [كتابة]")
+                    builder.append(" — ").append(def.description)
+                } else if (def.write) {
+                    builder.append(" [كتابة]")
+                }
+                builder.append('\n')
             }
         }
         return builder.toString()

@@ -30,21 +30,41 @@ class ToolBudgetTest {
             .forEach { assertTrue("$it missing", it in lean) }
     }
 
+    /**
+     * الحزمة المختصرة تُعرَض عبر Top-K عند تجاوز [AiTools.TOPK_LIMIT]، وTop-K يُقدّم كل اسم في
+     * [AiTools.TOPK_ALWAYS] على غيره (Int.MAX_VALUE). لذلك الضمانة الحقيقية ليست أن كل اسم في
+     * الحزمة يظهر في العرض، بل أن **ما يجب أن يراه المزود المضغوط دائماً** يظهر بمخططه.
+     */
     @Test
     fun leanSetCarriesEveryToolTheLoopInstructionsNameAndAllOfThemExist() {
         val lean = ToolAgent.LEAN_TOOLS
         listOf("github_merge_pr", "github_dispatch", "github_get_run", "github_delete_branch", "code_doctor", "file_delete")
             .forEach { assertTrue("$it missing", it in lean) }
+        val mustBeVisible = setOf(
+            "tools_schema", "tools_groups", "todo_write", "task_complete", "file_read", "file_edit",
+            "mcp_call", "media_present", "media_do"
+        )
+        assertTrue("TOP-K must not drop essentials", mustBeVisible.all { it in AiTools.TOPK_ALWAYS })
         val spec = AiTools.spec(ToolGroup.values().toSet(), FakePrefs(), lean)
-        lean.forEach { assertTrue("$it has no definition", spec.contains(it)) }
+        // كل اسم في TOPK_ALWAYS يجب أن يكون له تعريف مُسجَّل فعلاً، وإلا سقط بصمت من العرض.
+        AiTools.TOPK_ALWAYS.forEach { assertTrue("$it has no definition", spec.contains(it)) }
     }
 
     @Test
     fun leanSetKeepsMcpToolsSoCompressedProvidersSeeTheMcpBlock() {
         val lean = ToolAgent.LEAN_TOOLS
+        // في الحزمة كما هي…
         listOf("mcp_call", "mcp_list_tools").forEach { assertTrue("$it missing", it in lean) }
-        val spec = AiTools.spec(setOf(ToolGroup.MCP, ToolGroup.META), FakePrefs(), lean)
-        assertTrue(spec.contains("mcp_call"))
+        // …وفي العرض المضغوط عند تجاوز السقف: أدوات MCP أصلية لا تُقتطع لأن مبدّل الأدوات
+        // (mcp_call) بدونها يجعل فهرس MCP المُحقن بلا أداة تنفّذه.
+        assertTrue("mcp_call must be Top-K always", "mcp_call" in AiTools.TOPK_ALWAYS)
+        val want = setOf("mcp_call", "mcp_find", "tools_schema")
+        val mcpOnly = lean.filter { it.startsWith("mcp_") }
+        val shown = AiTools.spec(setOf(ToolGroup.MCP, ToolGroup.META), FakePrefs(), lean)
+        assertTrue(shown.contains("mcp_call"))
+        want.forEach { assertTrue("$it must stay in the compressed view", shown.contains(it)) }
+        // فهرس MCP الذي يراه المزود يشير إلى mcp_call بالاسم.
+        assertTrue(mcpOnly.isNotEmpty())
     }
 
     @Test

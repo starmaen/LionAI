@@ -281,7 +281,10 @@ object ToolAgent {
                 "site_add", "site_list", "site_remove", "site_toggle", "site_search",
         "media_present", "media_search", "media_fetch", "media_download", "media_library", "media_do",
         // LION-LIVE: حلّ البث المباشر والقنوات يجب أن يبقى متاحاً للمزود المقيّد أيضاً.
-        "live_play", "iptv_search"
+        "live_play", "iptv_search", "iptv_playlist",
+        // list_dir وmedia_capabilities في TOPK_ALWAYS (لا يُقتطعان أبداً)، فوجودهما هنا شرط
+        // أن يظهرا فعلاً في العرض المضغوط بدل أن يُحجز لهما سقف بلا تعريف.
+        "list_dir", "media_capabilities"
     )
 
     /** مع المستوى المرحلي: أدوات المرحلة الحالية وحدها + هذه الأساسيات (الخطة والإنهاء والقراءة والتعديل). */
