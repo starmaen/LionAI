@@ -37,10 +37,17 @@ private suspend fun livePlay(ctx: ToolContext, args: JSONObject): String {
 
     val resolved = StreamEngine.resolve(raw, budget.toLong())
     if (!resolved.ok) {
+        val altQuery = title.ifBlank { runCatching { java.net.URI(raw).host.orEmpty().removePrefix("www.") }.getOrDefault("") }
+        val alt: List<StreamKit.Channel> = if (altQuery.isBlank()) emptyList() else
+            runCatching { StreamEngine.Iptv.search(FileTools.root(ctx.context), altQuery, 5) }.getOrDefault(emptyList())
         // فشل صريح: لا نعرض صفحة عشوائية ولا ندّعي نجاحاً. نعيد الرابط للمتصفح مع السبب.
         return buildString {
             appendLine("⚠️ لم أجد رابط بث مؤكداً في هذه الصفحة.")
             appendLine(resolved.diag.ifBlank { "الصفحة لم تُجلب (شبكة/حجب) أو لا تحتوي مشغّلاً." })
+            if (alt.isNotEmpty()) {
+                appendLine("بدائل قانونية من قوائم IPTV العامة:")
+                alt.take(5).forEach { c -> appendLine("• ${c.name}: " + MediaLinks.marker(c.url)) }
+            }
             appendLine("يمكن فتح الصفحة كما هي في المتصفح الداخلي (احتياط):")
             append(MediaLinks.marker(raw))
         }
