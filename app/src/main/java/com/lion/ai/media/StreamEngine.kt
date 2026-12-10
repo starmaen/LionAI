@@ -73,6 +73,12 @@ object StreamEngine {
                 }
             }
 
+            // سياسة المصادر: الصفحات غير المعتمدة لا يُستخرج منها بث (الروابط المباشرة فُحصت أعلاه).
+            if (!StreamPolicy.isOfficialHost(target)) {
+                val d = if (triedNotes.isNotEmpty()) StreamKit.diagnose(triedNotes) else StreamPolicy.refusal(target)
+                return@withContext Resolved.FAIL.copy(diag = d, tried = attempts)
+            }
+
             // 2) الصفحة نفسها
             val referer = originOf(target) + "/"
             val page = fetchText(target, referer, PAGE_MAX_BYTES) ?: ""
@@ -121,13 +127,9 @@ object StreamEngine {
 
     /** تأكيد رابط بث: يجرّب ثلاث تركيبات ترويسات قبل الحكم بالفشل. */
     private fun directCheck(streamUrl: String, referer: String): StreamKit.Verdict? {
-        for (h in Headers.values()) {
-            val (head, ct) = headOf(streamUrl, referer, h) ?: continue
-            val v = StreamKit.verdict(head, ct)
-            if (v.playable) return v
-            if (h == Headers.FULL) return v   // استجابة واضحة (صفحة/JSON): لا فائدة من إعادة المحاولة
-        }
-        return null
+        // تركيبة واحدة: رفض الخادم (401/403) يُحترم ولا يُلتفّ عليه.
+        val (head, ct) = headOf(streamUrl, referer, Headers.FULL) ?: return null
+        return StreamKit.verdict(head, ct)
     }
 
     fun looksLikeStream(url: String): Boolean {
@@ -164,14 +166,7 @@ object StreamEngine {
                 }
             }
             val code = conn.responseCode
-            if (code == 403 || code == 401) {
-                // تراجع تدريجي: بعض الخوادم ترفض Referer خارجي وتقبل طلباً عارياً.
-                return when (variant) {
-                    Headers.FULL -> headOf(url, referer, Headers.REFERER_ONLY)
-                    Headers.REFERER_ONLY -> headOf(url, referer, Headers.BARE)
-                    Headers.BARE -> null
-                }
-            }
+            if (code == 403 || code == 401) return null   // احترام رفض الوصول
             if (code !in 200..299) return null
             val ct = conn.contentType.orEmpty()
             val head = conn.inputStream.use { readSome(it, 4096) }
