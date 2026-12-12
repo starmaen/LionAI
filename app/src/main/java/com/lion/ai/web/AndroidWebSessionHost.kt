@@ -13,6 +13,8 @@ import android.webkit.SslErrorHandler
 import android.webkit.WebResourceError
 import android.webkit.WebResourceResponse
 import android.os.Handler
+import android.os.Message
+import android.view.KeyEvent
 import android.os.Looper
 import android.os.SystemClock
 import android.view.InputDevice
@@ -340,6 +342,76 @@ internal class AndroidWebSessionHost(
         up.recycle()
     }
 
+    private var loginPopup: WebView? = null
+    private var loginPopupDialog: android.app.Dialog? = null
+
+    private fun closeLoginPopup() {
+        val dialog = loginPopupDialog
+        val child = loginPopup
+        loginPopupDialog = null
+        loginPopup = null
+        runCatching { dialog?.dismiss() }
+        if (child != null) runCatching {
+            (child.parent as? ViewGroup)?.removeView(child)
+            child.stopLoading()
+            child.destroy()
+        }
+    }
+
+    /** نافذة تسجيل دخول منبثقة (Google/Microsoft) تشارك كوكيز الجلسة؛ تُغلق بـ window.close() أو زر الرجوع. */
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun openLoginPopup(resultMsg: Message): Boolean {
+        val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
+        closeLoginPopup()
+        val child = WebView(activity)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(child, true)
+        child.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            loadsImagesAutomatically = true
+            allowFileAccess = false
+            javaScriptCanOpenWindowsAutomatically = true
+            setSupportMultipleWindows(false)
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            userAgentString = mobileUserAgent(WebSettings.getDefaultUserAgent(activity))
+        }
+        try {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+                WebSettingsCompat.setRequestedWithHeaderOriginAllowList(child.settings, emptySet())
+            }
+        } catch (_: Throwable) { }
+        child.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
+                val url = request.url.toString()
+                if (isAppStoreUrl(url)) return true
+                if (isWebUrl(url) || isInternalScheme(url)) return false
+                intentFallbackUrl(url)?.let { v.loadUrl(it) }
+                return true
+            }
+            override fun onPageFinished(v: WebView, url: String) { CookieManager.getInstance().flush() }
+        }
+        child.webChromeClient = object : WebChromeClient() {
+            override fun onCloseWindow(window: WebView) { closeLoginPopup() }
+        }
+        val dialog = android.app.Dialog(activity, android.R.style.Theme_Black_NoTitleBar)
+        dialog.setContentView(child, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        dialog.setOnKeyListener { _, keyCode, event ->
+            if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
+                if (child.canGoBack()) child.goBack() else closeLoginPopup()
+                true
+            } else false
+        }
+        loginPopup = child
+        loginPopupDialog = dialog
+        runCatching { dialog.show() }.onFailure { closeLoginPopup(); return false }
+        transport.webView = child
+        resultMsg.sendToTarget()
+        return true
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun viewFor(adapter: WebSiteAdapter): WebView {
         displayedProvider = adapter.id
@@ -380,7 +452,8 @@ internal class AndroidWebSessionHost(
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             useWideViewPort = true
             loadWithOverviewMode = true
-            setSupportMultipleWindows(false)
+            // نوافذ منبثقة بطلب المستخدم فقط (تسجيل الدخول بـ Google/Microsoft)؛ onCreateWindow يرفضها أثناء قيادة التطبيق للصفحة.
+            setSupportMultipleWindows(true)
             javaScriptCanOpenWindowsAutomatically = false
             // بعض الصفحات ترفض الحاويات المحمولة (تحوّلها إلى متجر التطبيقات): وكيل سطح المكتب
             // قرار لكل موقع يقرّره المستخدم من «صفحاتي الخاصة (ويب)»، لا قائمة معرّفات مضمّنة.
@@ -399,6 +472,13 @@ internal class AndroidWebSessionHost(
         val load = WebPageLoad()
         loads[view] = load
         view.webChromeClient = object : WebChromeClient() {
+            override fun onCreateWindow(w: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean =
+                interactive && openLoginPopup(resultMsg)
+
+            override fun onCloseWindow(window: WebView) {
+                if (window === loginPopup) closeLoginPopup()
+            }
+
             override fun onShowFileChooser(
                 w: WebView, cb: ValueCallback<Array<Uri>>, params: FileChooserParams
             ): Boolean {
@@ -1365,6 +1445,7 @@ internal class AndroidWebSessionHost(
     fun cancelCurrent() { pending?.let { fail(it, "أُلغي الانتظار. يمكنك إيقاف التوليد من الصفحة.") } }
     fun destroy() {
         destroyed = true
+        closeLoginPopup()
         keepAlive(false)
         chooserCallback?.onReceiveValue(null)
         chooserCallback = null

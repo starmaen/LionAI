@@ -6,6 +6,8 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
+import android.os.Message
+import android.view.KeyEvent
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
@@ -190,7 +192,9 @@ internal class LionWebController(
             allowFileAccess = false
             allowContentAccess = true
             javaScriptCanOpenWindowsAutomatically = true
-            setSupportMultipleWindows(false)
+            // تسجيل الدخول بـ Google/Microsoft يفتح نافذة منبثقة (window.open) تعيد النتيجة للصفحة الأم؛
+            // بدون دعم النوافذ المتعددة كانت تُحمَّل في نفس الصفحة فتظهر صفحة بيضاء ويفشل الربط.
+            setSupportMultipleWindows(true)
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             cacheMode = WebSettings.LOAD_DEFAULT
             useWideViewPort = true
@@ -201,8 +205,7 @@ internal class LionWebController(
             mediaPlaybackRequiresUserGesture = false
             textZoom = 100
             // صفحات تريد نسخة سطح المكتب (GitHub Copilot مثلاً)؛ بقيتها على الوكيل المحمول.
-            userAgentString = if (startUrl.contains("copilot")) desktopUserAgent(baseUserAgent) else mobileUserAgent(baseUserAgent)
-            if (startUrl.contains("copilot")) applyDesktopClientHints(this, desktopMajor(baseUserAgent))
+            applyUserAgent(this)
         }
         hideRequestedWithHeader(webView.settings)
         webView.webViewClient = lionClient
@@ -222,6 +225,74 @@ internal class LionWebController(
         }
     }
 
+    /** وكيل الصفحة: سطح مكتب لـ GitHub Copilot، وإلا محمول بلا علامة WebView (تمنع Google الدخول معها). */
+    private fun applyUserAgent(settings: WebSettings) {
+        val desktop = startUrl.contains("copilot")
+        settings.userAgentString = if (desktop) desktopUserAgent(baseUserAgent) else mobileUserAgent(baseUserAgent)
+        if (desktop) applyDesktopClientHints(settings, desktopMajor(baseUserAgent))
+    }
+
+    private var popup: WebView? = null
+    private var popupDialog: android.app.Dialog? = null
+
+    /** إغلاق نافذة الدخول المنبثقة وتحرير WebView الخاص بها. */
+    private fun closePopup() {
+        val dialog = popupDialog
+        val child = popup
+        popupDialog = null
+        popup = null
+        runCatching { dialog?.dismiss() }
+        if (child != null) runCatching {
+            (child.parent as? ViewGroup)?.removeView(child)
+            child.stopLoading()
+            child.destroy()
+        }
+    }
+
+    /** نافذة منبثقة بملء الشاشة تشارك الكوكيز مع الصفحة الأم؛ تُغلق بـ window.close() أو زر الرجوع. */
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun openPopup(resultMsg: Message): Boolean {
+        val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
+        closePopup()
+        val child = WebView(activity)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(child, true)
+        child.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            loadsImagesAutomatically = true
+            allowFileAccess = false
+            javaScriptCanOpenWindowsAutomatically = true
+            setSupportMultipleWindows(false)
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            applyUserAgent(this)
+        }
+        hideRequestedWithHeader(child.settings)
+        child.webViewClient = popupClient
+        child.webChromeClient = object : WebChromeClient() {
+            override fun onCloseWindow(window: WebView) { closePopup() }
+        }
+        val dialog = android.app.Dialog(activity, android.R.style.Theme_Black_NoTitleBar)
+        dialog.setContentView(
+            child,
+            ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+        dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        dialog.setOnKeyListener { _, keyCode, event ->
+            if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
+                if (child.canGoBack()) child.goBack() else closePopup()
+                true
+            } else false
+        }
+        popup = child
+        popupDialog = dialog
+        runCatching { dialog.show() }.onFailure { closePopup(); return false }
+        transport.webView = child
+        resultMsg.sendToTarget()
+        return true
+    }
+
     private fun hideRequestedWithHeader(settings: WebSettings) {
         try {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
@@ -232,7 +303,7 @@ internal class LionWebController(
 
     fun detach() { view = null }
     fun saveState(outState: Bundle) { runCatching { view?.saveState(outState) } }
-    fun destroy() { runCatching { view?.destroy() }; view = null }
+    fun destroy() { closePopup(); runCatching { view?.destroy() }; view = null }
 
     fun navigateBack(): Boolean {
         val v = view ?: return false
@@ -303,6 +374,21 @@ internal class LionWebController(
         }
     }
 
+    private val popupClient = object : WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val url = request.url?.toString().orEmpty()
+            if (isAppStoreUrl(url)) return true
+            if (isWebUrl(url) || isInternalScheme(url)) return false
+            intentFallbackUrl(url)?.let { view.loadUrl(it) }
+            return true
+        }
+        override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) { injectCompatibilityFixes(view) }
+        override fun onPageFinished(view: WebView, url: String) {
+            CookieManager.getInstance().flush()
+            injectCompatibilityFixes(view)
+        }
+    }
+
     private val lionChrome = object : WebChromeClient() {
         override fun onProgressChanged(view: WebView, newProgress: Int) {
             progress = newProgress
@@ -310,6 +396,13 @@ internal class LionWebController(
 
         override fun onReceivedTitle(view: WebView, title: String?) {
             pageTitle = title.orEmpty()
+        }
+
+        override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean =
+            openPopup(resultMsg)
+
+        override fun onCloseWindow(window: WebView) {
+            if (window === popup) closePopup()
         }
 
         override fun onShowFileChooser(webView: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {

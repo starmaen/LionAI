@@ -1,19 +1,34 @@
 package com.lion.ai.ui
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.SharedPreferences
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -21,6 +36,8 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.ensureActive
 import com.lion.ai.ArenaActivity
 import com.lion.ai.agent.ToolSelfTest
+import com.lion.ai.data.UserWebSites
+import com.lion.ai.data.editPage
 import com.lion.ai.providers.LlmClient
 import com.lion.ai.providers.PROVIDERS
 import com.lion.ai.providers.ProviderGroup
@@ -30,27 +47,123 @@ import com.lion.ai.web.WebSessionTransport
 import com.lion.ai.web.WebSiteAdapters
 import com.lion.ai.web.WebToolBridge
 
+private val PANEL = Color(0xFF111111)
+private val ITEM = Color(0xFF181818)
+private val BORDER = Color(0xFF2A2A2A)
+private val MUTED = Color(0xFF9A9A9A)
+private val OK = Color(0xFF3FB950)
+private val BAD = Color(0xFFF85149)
+private val WARN = Color(0xFFD29922)
+private val IDLE = Color(0xFF6E7681)
+
+private data class PAction(val label: String, val enabled: Boolean = true, val danger: Boolean = false, val onClick: () -> Unit)
+
+/** شبكة أزرار من عمودين: لا نص عمودي ولا تزاحم، وكل زر يملك عرضاً متساوياً. */
+@Composable
+private fun ActionGroup(title: String, actions: List<PAction>) {
+    Text(title, color = MUTED, fontSize = 11.sp, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+    actions.chunked(2).forEach { pair ->
+        Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            pair.forEach { a ->
+                OutlinedButton(
+                    onClick = a.onClick,
+                    enabled = a.enabled,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                    border = BorderStroke(1.dp, if (a.danger) BAD.copy(alpha = 0.6f) else BORDER),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = if (a.danger) BAD else Color.White)
+                ) { Text(a.label, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
+            if (pair.size == 1) Spacer(Modifier.weight(1f))
+        }
+    }
+}
+
+/** بطاقة مزود: الاسم فقط ظاهر، والإجراءات كلها داخل قائمة منسدلة لا تظهر إلا بالضغط على الاسم. */
+@Composable
+private fun ProviderCard(
+    name: String,
+    summary: String,
+    dot: Color,
+    selected: Boolean,
+    expanded: Boolean,
+    switchOn: Boolean,
+    switchEnabled: Boolean,
+    onToggle: () -> Unit,
+    onSwitch: (Boolean) -> Unit,
+    body: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(14.dp))
+            .background(ITEM).border(1.dp, if (expanded) Color(0xFF3A3A3A) else BORDER, RoundedCornerShape(14.dp))
+    ) {
+        Row(
+            Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(10.dp).clip(CircleShape).background(dot))
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(summary, color = MUTED, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (selected) {
+                Text(
+                    "للشات", color = Color.Black, fontSize = 10.sp,
+                    modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xFFEDEDED)).padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+            }
+            Switch(switchOn, onSwitch, enabled = switchEnabled)
+            Spacer(Modifier.width(6.dp))
+            Text(if (expanded) "▴" else "▾", color = MUTED, fontSize = 16.sp)
+        }
+        if (expanded) {
+            HorizontalDivider(color = BORDER)
+            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), content = body)
+        }
+    }
+}
+
 @Composable
 fun LionChatSettingsCard(prefs: SharedPreferences, onActivate: (String) -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val orange = Color(0xFFEDEDED)
     var expanded by remember { mutableStateOf(false) }
+    var openId by remember { mutableStateOf<String?>(null) }
     var revision by remember { mutableIntStateOf(0) }
-    var report by remember { mutableStateOf("") }
+    val results = remember { mutableStateMapOf<String, String>() }
     var testingId by remember { mutableStateOf<String?>(null) }
     var testJob by remember { mutableStateOf<Job?>(null) }
     val busy = testingId != null
     var consent by remember { mutableStateOf(false) }
+    var showHelp by remember { mutableStateOf(false) }
+    var showHidden by remember { mutableStateOf(false) }
     var configure by remember { mutableStateOf<String?>(null) }
     var timeoutEditor by remember { mutableStateOf<String?>(null) }
+    var editTarget by remember { mutableStateOf<String?>(null) }
+    var deleteTarget by remember { mutableStateOf<String?>(null) }
+    var pendingLink by remember { mutableStateOf<String?>(null) }
     DisposableEffect(prefs) {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> revision++ }
         prefs.registerOnSharedPreferenceChangeListener(listener)
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener); testJob?.cancel() }
     }
-    val enabled = remember(revision) { prefs.getBoolean(WebChatRuntime.ENABLED, false) }
-    val providers = PROVIDERS.filter { it.group == ProviderGroup.WEB }
+    val rev = revision
+    val enabled = remember(rev) { prefs.getBoolean(WebChatRuntime.ENABLED, false) }
+    val userIds = remember(rev) { runCatching { UserWebSites.list(prefs).map { it.id }.toSet() }.getOrDefault(emptySet()) }
+    val all = PROVIDERS.filter { it.group == ProviderGroup.WEB }
+    val hidden = all.filter { prefs.getBoolean("web_card_hidden_${it.id}", false) }
+    val providers = all.filterNot { prefs.getBoolean("web_card_hidden_${it.id}", false) }
+    val selectedId = prefs.getString("provider", "gemini") ?: "gemini"
+
+    fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+    fun copy(label: String, text: String) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+        toast("تم النسخ")
+    }
     fun activate(id: String) {
         prefs.edit().putString("provider", id).putBoolean("auto_route", false).apply()
         LlmClient.reloadOverrides(prefs)
@@ -62,7 +175,7 @@ fun LionChatSettingsCard(prefs: SharedPreferences, onActivate: (String) -> Unit 
         testJob = scope.launch {
             testingId = id
             val name = providerInfo(id).shortName
-            report = "أختبر دورة الأدوات الكاملة على جلسة $name (4 مراحل آمنة)…"
+            results[id] = "أختبر دورة الأدوات الكاملة على جلسة $name (4 مراحل آمنة)…"
             try {
                 ensureActive()
                 val res = kotlinx.coroutines.withContext(Dispatchers.IO) {
@@ -70,14 +183,14 @@ fun LionChatSettingsCard(prefs: SharedPreferences, onActivate: (String) -> Unit 
                         context = context,
                         prefs = prefs,
                         provider = id,
-                        onStage = { stage -> scope.launch { report = stage } }
+                        onStage = { stage -> scope.launch { results[id] = stage } }
                     )
                 }
-                report = res.detailedText()
+                results[id] = res.detailedText()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                report = "❌ تعذّر اختبار أدوات $name: ${e.message ?: e.javaClass.simpleName}"
+                results[id] = "❌ تعذّر اختبار أدوات $name: ${e.message ?: e.javaClass.simpleName}"
             } finally {
                 testingId = null
             }
@@ -88,38 +201,67 @@ fun LionChatSettingsCard(prefs: SharedPreferences, onActivate: (String) -> Unit 
         prefs.edit().putBoolean("web_chat_enabled_$id", true).apply()
         testJob = scope.launch {
             testingId = id
-            val name = providerInfo(id).shortName
-            report = "فحص $name فقط — لن تُفحص مواقع أخرى."
+            results[id] = "فحص ${providerInfo(id).shortName} فقط — لن تُفحص مواقع أخرى."
             try {
                 ensureActive()
-                val line = runInterruptible(Dispatchers.IO) { WebChatRuntime.test(prefs, id) }
-                report = line
+                results[id] = runInterruptible(Dispatchers.IO) { WebChatRuntime.test(prefs, id) }
             } finally { testingId = null }
         }
     }
+    /** فتح صفحة الموقع في متصفح كامل (يدعم نوافذ الدخول المنبثقة)؛ عند العودة يُفحص الربط تلقائياً. */
+    fun link(id: String, info: com.lion.ai.providers.ProviderInfo) {
+        val url = WebSiteAdapters.get(id, prefs)?.url ?: info.webviewUrl ?: return
+        pendingLink = id
+        context.startActivity(Intent(context, ArenaActivity::class.java).putExtra(ArenaActivity.EXTRA_URL, url))
+    }
+    val lifecycleOwner = remember(context) {
+        var c: Context? = context
+        var found: LifecycleOwner? = null
+        while (c != null && found == null) {
+            found = c as? LifecycleOwner
+            c = (c as? ContextWrapper)?.baseContext
+        }
+        found
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val id = pendingLink
+                if (id != null) { pendingLink = null; testOne(id) }
+            }
+        }
+        lifecycleOwner?.lifecycle?.addObserver(observer)
+        onDispose { lifecycleOwner?.lifecycle?.removeObserver(observer) }
+    }
+
     Card(Modifier.fillMaxWidth().padding(vertical = 8.dp), shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF111111))) {
+        colors = CardDefaults.cardColors(containerColor = PANEL)) {
         Column(Modifier.padding(16.dp)) {
             Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }, verticalAlignment = Alignment.CenterVertically) {
-                Text("Lion Chat  ${if (expanded) "▴" else "▾"}", color = orange, fontSize = 20.sp, modifier = Modifier.weight(1f))
+                Text("Lion Chat  ${if (expanded) "▴" else "▾"}", color = Color(0xFFEDEDED), fontSize = 20.sp, modifier = Modifier.weight(1f))
                 Switch(enabled, { value ->
                     if (value) consent = true
                     else prefs.edit().putBoolean(WebChatRuntime.ENABLED, false).apply()
-                }, colors = SwitchDefaults.colors())
+                })
             }
-            Text("جلسات المواقع نفسها • دون API أو Cloudflare", color = orange, fontSize = 12.sp)
+            Text("جلسات المواقع نفسها • دون API أو Cloudflare", color = MUTED, fontSize = 12.sp)
             if (expanded) {
-                Text("المختار للشات: ${providerInfo(prefs.getString("provider", "gemini") ?: "gemini").shortName}", color = orange, fontSize = 13.sp)
-                Text("التفعيل يتيح الموقع فقط؛ اضغط «اختيار للشات» لتوجيه الرسائل إليه. اختيار موقع يمنع الرجوع إلى مزود API.", color = Color.LightGray, fontSize = 12.sp)
-                Text("يكتب التطبيق في صفحة الموقع ويقرأ جوابه الجديد. سجّل الدخول من «الجلسة». المحددات مبدئية وقابلة للتعديل؛ فتح الصفحة لا يعني نجاح الربط. العلامة الخضراء لا تظهر إلا بعد استلام جواب مكتمل.", color = Color.LightGray, fontSize = 12.sp)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("إتاحة المواقع المختبَرة للعقل المركزي", color = Color.White, modifier = Modifier.weight(1f))
+                Text("المختار للشات: ${providerInfo(selectedId).shortName}", color = Color(0xFFEDEDED), fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+                TextButton(onClick = { showHelp = !showHelp }, contentPadding = PaddingValues(0.dp)) {
+                    Text(if (showHelp) "إخفاء الشرح" else "كيف تعمل الصفحات؟", fontSize = 12.sp, color = MUTED)
+                }
+                if (showHelp) {
+                    Text("التفعيل يتيح الموقع فقط؛ اضغط اسمه ثم «اختيار للشات» لتوجيه الرسائل إليه. اختيار موقع يمنع الرجوع إلى مزود API.", color = Color.LightGray, fontSize = 12.sp)
+                    Text("يكتب التطبيق في صفحة الموقع ويقرأ جوابه الجديد. إن طلب الموقع تسجيل دخول فاضغط «ربط / تسجيل الدخول» وأكمل الدخول، وعند الرجوع يُفحص الربط تلقائياً. فتح الصفحة لا يعني نجاح الربط؛ العلامة الخضراء لا تظهر إلا بعد استلام جواب مكتمل.", color = Color.LightGray, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+                    Text("إتاحة المواقع المختبَرة للعقل المركزي", color = Color.White, modifier = Modifier.weight(1f), fontSize = 14.sp)
                     Switch(prefs.getBoolean(WebChatRuntime.CENTRAL, true), {
                         prefs.edit().putBoolean(WebChatRuntime.CENTRAL, it).apply()
                     })
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("أدوات المطور عبر الجسر (تنفيذ المهام من داخل التطبيق)", color = Color.White, modifier = Modifier.weight(1f))
+                    Text("أدوات المطور عبر الجسر (تنفيذ المهام من داخل التطبيق)", color = Color.White, modifier = Modifier.weight(1f), fontSize = 14.sp)
                     Switch(WebToolBridge.enabled(prefs), {
                         prefs.edit().putBoolean(WebToolBridge.PREF_ENABLED, it).apply()
                     })
@@ -127,63 +269,101 @@ fun LionChatSettingsCard(prefs: SharedPreferences, onActivate: (String) -> Unit 
                 Text(
                     "مفعّل: صفحة الموقع تنفّذ المهام بأدوات التطبيق (ملفات/GitHub/أوامر) عبر الجسر مثل أي مزود فردي. " +
                         "معطّل: الصفحة للدردشة فقط بلا دورة أدوات.",
-                    color = Color.LightGray, fontSize = 12.sp
+                    color = MUTED, fontSize = 11.sp
                 )
-                Row {
-                    TextButton(enabled = !busy, onClick = {
+                Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(enabled = !busy, modifier = Modifier.weight(1f), shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, BORDER), onClick = {
                         val edit = prefs.edit()
                         providers.forEach { edit.putBoolean("web_chat_enabled_${it.id}", true) }
                         edit.apply()
-                    }) { Text("تفعيل الكل") }
-                    TextButton(enabled = !busy, onClick = {
+                    }) { Text("تفعيل الكل", fontSize = 12.sp, color = Color.White) }
+                    OutlinedButton(enabled = !busy, modifier = Modifier.weight(1f), shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, BORDER), onClick = {
                         val edit = prefs.edit()
                         providers.forEach { edit.putBoolean("web_chat_enabled_${it.id}", false) }
                         edit.apply()
-                    }) { Text("تعطيل الكل") }
+                    }) { Text("تعطيل الكل", fontSize = 12.sp, color = Color.White) }
+                    if (busy) OutlinedButton(modifier = Modifier.weight(1f), shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, BAD.copy(alpha = 0.6f)),
+                        onClick = { testJob?.cancel(); testingId = null }) { Text("إيقاف الفحص", fontSize = 12.sp, color = BAD) }
                 }
-                if (busy) TextButton(onClick = { testJob?.cancel(); testingId = null }) { Text("إيقاف الفحص") }
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
+                Spacer(Modifier.height(8.dp))
+
                 providers.forEach { info ->
-                    HorizontalDivider()
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(info.shortName, color = orange, modifier = Modifier.weight(1f))
-                        Switch(prefs.getBoolean("web_chat_enabled_${info.id}", false), {
-                            prefs.edit().putBoolean("web_chat_enabled_${info.id}", it).apply()
-                        }, enabled = testingId == null, colors = SwitchDefaults.colors())
+                    val id = info.id
+                    val isOpen = openId == id
+                    val isUser = id in userIds
+                    val verified = prefs.getBoolean("web_session_verified_$id", false)
+                    val statusRaw = prefs.getString("web_session_status_$id", "").orEmpty()
+                    val testing = testingId == id
+                    val statusText = when {
+                        testing -> "جارٍ الفحص…"
+                        statusRaw.isBlank() -> "لم يُختبر الاتصال بالصفحة بعد"
+                        else -> statusRaw
                     }
-                    Text(
-                        when {
-                            testingId == info.id -> "⏳ جارٍ فحص ${info.shortName} فقط…"
-                            else -> prefs.getString("web_session_status_${info.id}", "⚪ لم يُختبر الاتصال بالصفحة بعد").orEmpty()
-                        },
-                        color = Color.LightGray, fontSize = 12.sp
-                    )
-                    Row {
-                        TextButton(enabled = testingId == null && WebChatRuntime.available(prefs, info.id), onClick = { activate(info.id) }) { Text("اختيار للشات") }
-                        TextButton(enabled = enabled && testingId == null, onClick = { testOne(info.id) }) { Text("فحص ${info.shortName} فقط") }
-                        TextButton(enabled = enabled && testingId == null, onClick = { testOneTools(info.id) }) { Text("اختبار الأدوات") }
-                        TextButton(enabled = !busy, onClick = { WebSessionTransport.open(info.id) }) { Text("الجلسة") }
+                    val dot = when {
+                        testing -> WARN
+                        verified -> OK
+                        statusRaw.startsWith("⚠") || statusRaw.startsWith("❌") || statusRaw.contains("فشل") ||
+                            statusRaw.contains("تعذّر") || statusRaw.contains("تحتاج") -> BAD
+                        else -> IDLE
                     }
-                    Row {
-                        TextButton(enabled = !busy, onClick = { WebSessionTransport.inspect(info.id) }) { Text("تشخيص الصفحة") }
-                        TextButton(enabled = prefs.contains("web_session_dom_${info.id}"), onClick = {
-                            val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("LionAI DOM", prefs.getString("web_session_dom_${info.id}", "")))
-                            report = "نُسخ تقرير محددات الصفحة دون نص المحادثة أو الكوكيز. راجعه قبل مشاركته."
-                        }) { Text("نسخ التشخيص") }
-                    }
-                    Row {
-                        TextButton(enabled = !busy, onClick = { configure = info.id }) { Text("محددات المطور") }
-                        TextButton(enabled = !busy, onClick = { timeoutEditor = info.id }) {
-                            Text("⏱️ ${WebChatRuntime.timeoutSeconds(prefs, info.id)}ث")
+                    val isEnabled = prefs.getBoolean("web_chat_enabled_$id", false)
+                    ProviderCard(
+                        name = info.shortName,
+                        summary = (if (verified) "متصل • " else "") + statusText.lineSequence().first().take(70),
+                        dot = dot,
+                        selected = selectedId == id,
+                        expanded = isOpen,
+                        switchOn = isEnabled,
+                        switchEnabled = !busy,
+                        onToggle = { openId = if (isOpen) null else id },
+                        onSwitch = { prefs.edit().putBoolean("web_chat_enabled_$id", it).apply() }
+                    ) {
+                        val pageHost = com.lion.ai.web.hostOf(WebSiteAdapters.get(id, prefs)?.url ?: info.webviewUrl.orEmpty())
+                        if (pageHost.isNotBlank()) Text(pageHost, color = MUTED, fontSize = 11.sp)
+                        Text(statusText, color = Color.LightGray, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+                        results[id]?.takeIf { it.isNotBlank() && it != statusText }?.let { r ->
+                            Text(
+                                r, color = Color.White, fontSize = 12.sp,
+                                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF0D0D0D)).padding(8.dp)
+                            )
                         }
-                        TextButton(onClick = {
-                            val sessionUrl = WebSiteAdapters.get(info.id, prefs)?.url ?: info.webviewUrl
-                            context.startActivity(Intent(context, ArenaActivity::class.java).putExtra("ARENA_URL", sessionUrl))
-                        }) { Text("الصفحة الجانبية") }
+                        val idle = !busy
+                        ActionGroup("الاتصال", listOf(
+                            PAction("اختيار للشات", enabled = idle && WebChatRuntime.available(prefs, id)) { activate(id) },
+                            PAction("فحص الاتصال", enabled = enabled && idle) { testOne(id) },
+                            PAction("ربط / تسجيل الدخول", enabled = idle) { link(id, info) },
+                            PAction("اختبار الأدوات", enabled = enabled && idle) { testOneTools(id) },
+                            PAction("فتح الجلسة", enabled = idle) { WebSessionTransport.open(id) },
+                            PAction("نسخ نتيجة الفحص") { copy("LionAI check", (results[id] ?: statusText)) }
+                        ))
+                        ActionGroup("المطور", listOf(
+                            PAction("تشخيص الصفحة", enabled = idle) { WebSessionTransport.inspect(id) },
+                            PAction("نسخ التشخيص", enabled = prefs.contains("web_session_dom_$id")) {
+                                copy("LionAI DOM", prefs.getString("web_session_dom_$id", "").orEmpty())
+                                results[id] = "نُسخ تقرير محددات الصفحة دون نص المحادثة أو الكوكيز. راجعه قبل مشاركته."
+                            },
+                            PAction("محددات المطور", enabled = idle) { configure = id },
+                            PAction("مهلة الرد ${WebChatRuntime.timeoutSeconds(prefs, id)}ث", enabled = idle) { timeoutEditor = id }
+                        ))
+                        ActionGroup("الإدارة", buildList {
+                            if (isUser) add(PAction("تعديل", enabled = idle) { editTarget = id })
+                            add(PAction(if (isUser) "حذف" else "إخفاء", enabled = idle, danger = true) { deleteTarget = id })
+                        })
+                        Spacer(Modifier.height(4.dp))
                     }
                 }
-                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                if (report.isNotBlank()) Text(report, color = Color.White, fontSize = 12.sp)
+                if (hidden.isNotEmpty()) {
+                    TextButton(onClick = { showHidden = !showHidden }) {
+                        Text("صفحات مخفية (${hidden.size}) ${if (showHidden) "▴" else "▾"}", color = MUTED, fontSize = 12.sp)
+                    }
+                    if (showHidden) hidden.forEach { info ->
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(info.shortName, color = Color.LightGray, modifier = Modifier.weight(1f), fontSize = 13.sp)
+                            TextButton(onClick = { prefs.edit().remove("web_card_hidden_${info.id}").apply() }) { Text("إظهار", fontSize = 12.sp) }
+                        }
+                    }
+                }
             }
         }
     }
@@ -197,6 +377,65 @@ fun LionChatSettingsCard(prefs: SharedPreferences, onActivate: (String) -> Unit 
     timeoutEditor?.let { id ->
         TimeoutDialog(id, prefs, onClose = { timeoutEditor = null })
     }
+    editTarget?.let { id ->
+        val entry = remember(id) { UserWebSites.list(prefs).firstOrNull { it.id == id } }
+        if (entry != null) EditPageDialog(entry, onClose = { editTarget = null }) { name, url ->
+            runCatching { UserWebSites.editPage(prefs, id, name, url) }.exceptionOrNull()?.let { it.message ?: "تعذّر الحفظ" }
+        }
+    }
+    deleteTarget?.let { id ->
+        val isUser = id in userIds
+        val name = providerInfo(id).shortName
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text(if (isUser) "حذف $name؟" else "إخفاء $name؟") },
+            text = {
+                Text(
+                    if (isUser) "تُحذف الصفحة وإعداداتها ومحدداتها نهائياً من التطبيق."
+                    else "تُعطَّل الصفحة وتختفي من هذه القائمة، ويمكنك إظهارها لاحقاً من «صفحات مخفية»."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (isUser) UserWebSites.remove(prefs, id)
+                    else prefs.edit().putBoolean("web_card_hidden_$id", true)
+                        .putBoolean("web_chat_enabled_$id", false).putBoolean("enabled_$id", false).apply()
+                    if (openId == id) openId = null
+                    results.remove(id)
+                    deleteTarget = null
+                }) { Text(if (isUser) "حذف" else "إخفاء", color = BAD) }
+            },
+            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("إلغاء") } }
+        )
+    }
+}
+
+/** تعديل اسم صفحة أضافها المستخدم ورابطها؛ [onSave] يعيد رسالة الخطأ أو null عند النجاح. */
+@Composable
+private fun EditPageDialog(entry: UserWebSites.Entry, onClose: () -> Unit, onSave: (String, String) -> String?) {
+    var name by remember(entry.id) { mutableStateOf(entry.label) }
+    var url by remember(entry.id) { mutableStateOf(entry.url) }
+    var error by remember(entry.id) { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("تعديل الصفحة") },
+        text = {
+            Column {
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("الاسم") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(value = url, onValueChange = { url = it }, label = { Text("رابط الصفحة") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Text("تغيير الرابط يعيد كشف محددات الصفحة وفحصها تلقائياً.", fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+                error?.let { Text(it, color = BAD, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val problem = onSave(name, url)
+                if (problem == null) onClose() else error = problem
+            }) { Text("حفظ") }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("إلغاء") } }
+    )
 }
 
 @Composable
