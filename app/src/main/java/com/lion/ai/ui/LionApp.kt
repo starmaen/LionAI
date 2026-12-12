@@ -362,6 +362,8 @@ fun LionApp() {
     var showGitHub by remember { mutableStateOf(false) }
     var showDevTools by remember { mutableStateOf(false) }
     var showConnectors by remember { mutableStateOf(false) }
+    // الموصل الذي فُتح من القائمة المنسدلة: تفتح صفحة الربط الخاصة به مباشرة.
+    var connectorFocus by remember { mutableStateOf<String?>(null) }
     var showContacts by remember { mutableStateOf(false) }
     var showScheduled by remember { mutableStateOf(false) }
     var showArchive by remember { mutableStateOf(false) }
@@ -2693,9 +2695,14 @@ fun LionApp() {
     if (showConnectors) {
         ConnectorsScreen(
             prefs = prefs,
-            onBack = { showConnectors = false },
+            initialConnectorId = connectorFocus,
+            onBack = {
+                showConnectors = false
+                connectorFocus = null
+            },
             onOpenSettings = {
                 showConnectors = false
+                connectorFocus = null
                 showSettings = true
             }
         )
@@ -2777,6 +2784,7 @@ fun LionApp() {
             },
             onOpenConnectors = {
                 showSettings = false
+                connectorFocus = null
                 showConnectors = true
             }
         )
@@ -3149,6 +3157,7 @@ fun LionApp() {
                 modifier = Modifier.width(300.dp)
             ) {
                 LionDrawerContent(
+                    prefs = prefs,
                     activeChats = activeChats,
                     archivedChats = archivedChats,
                     currentChat = currentChat,
@@ -3189,6 +3198,12 @@ fun LionApp() {
                         scope.launch { drawerState.close() }
                     },
                     onConnectors = {
+                        connectorFocus = null
+                        showConnectors = true
+                        scope.launch { drawerState.close() }
+                    },
+                    onOpenConnector = { id ->
+                        connectorFocus = id
                         showConnectors = true
                         scope.launch { drawerState.close() }
                     },

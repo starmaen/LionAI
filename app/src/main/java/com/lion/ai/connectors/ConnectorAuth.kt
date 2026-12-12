@@ -103,6 +103,84 @@ object ConnectorAuth {
             tokenHint = "الصق بالصيغة PHONE_NUMBER_ID:ACCESS_TOKEN من Meta for Developers. هذا لرقم أعمال رسمي، وليس حساب واتساب الشخصي."
         ),
         ConnectorDef(
+            "youtube", "يوتيوب", "▶️", AuthType.GOOGLE,
+            "قراءة بيانات القناة والفيديوهات",
+            listOf(
+                "openid", "email", "profile",
+                "https://www.googleapis.com/auth/youtube.readonly"
+            )
+        ),
+        ConnectorDef(
+            "discord", "ديسكورد", "🎮", AuthType.TOKEN,
+            "إرسال رسائل إلى قنوات السيرفر",
+            tokenHint = "Bot Token من discord.com/developers ← Bot. أضف البوت للسيرفر بصلاحية Send Messages."
+        ),
+        ConnectorDef(
+            "x", "إكس (تويتر)", "𝕏", AuthType.TOKEN,
+            "قراءة الحساب والنشر",
+            tokenHint = "Bearer Token أو OAuth 2.0 User Token من developer.x.com"
+        ),
+        ConnectorDef(
+            "linkedin", "لينكدإن", "in", AuthType.TOKEN,
+            "النشر على صفحتك الشخصية",
+            tokenHint = "Access Token بصلاحية w_member_social (صلاحيته ساعتان)"
+        ),
+        ConnectorDef(
+            "dropbox", "دروبوكس", "📦", AuthType.TOKEN,
+            "عرض ورفع الملفات",
+            tokenHint = "Generated access token من dropbox.com/developers/apps"
+        ),
+        ConnectorDef(
+            "onedrive", "ون درايف", "☁️", AuthType.TOKEN,
+            "عرض ورفع ملفات OneDrive",
+            tokenHint = "Microsoft Graph Access Token بصلاحية Files.ReadWrite"
+        ),
+        ConnectorDef(
+            "jira", "جيرا", "🧩", AuthType.TOKEN,
+            "الاطلاع على المشاريع والمهام",
+            tokenHint = "الصيغة: https://site.atlassian.net|email|API_TOKEN"
+        ),
+        ConnectorDef(
+            "linear", "لينيار", "📐", AuthType.TOKEN,
+            "الاطلاع على الفرق والمهام",
+            tokenHint = "Personal API key من linear.app/settings/api"
+        ),
+        ConnectorDef(
+            "airtable", "إيرتيبل", "🗃️", AuthType.TOKEN,
+            "قراءة السجلات من القواعد",
+            tokenHint = "Personal access token يبدأ بـ pat من airtable.com/create/tokens"
+        ),
+        ConnectorDef(
+            "trello", "تريلو", "📋", AuthType.TOKEN,
+            "قراءة الألواح والبطاقات",
+            tokenHint = "الصيغة: API_KEY:TOKEN من trello.com/power-ups/admin"
+        ),
+        ConnectorDef(
+            "asana", "أسانا", "✅", AuthType.TOKEN,
+            "قراءة المشاريع والمهام",
+            tokenHint = "Personal access token من app.asana.com/0/my-apps"
+        ),
+        ConnectorDef(
+            "figma", "فيجما", "🎨", AuthType.TOKEN,
+            "قراءة الملفات والتعليقات",
+            tokenHint = "Personal access token من figma.com/developers/api"
+        ),
+        ConnectorDef(
+            "spotify", "سبوتيفاي", "🎧", AuthType.TOKEN,
+            "قراءة حسابك وقوائم التشغيل",
+            tokenHint = "Access Token من developer.spotify.com/dashboard (ينتهي بعد ساعة)"
+        ),
+        ConnectorDef(
+            "stripe", "سترايب", "💳", AuthType.TOKEN,
+            "قراءة بيانات الحساب والمدفوعات",
+            tokenHint = "Restricted key أو Secret key من dashboard.stripe.com/apikeys"
+        ),
+        ConnectorDef(
+            "hubspot", "هاب سبوت", "🧲", AuthType.TOKEN,
+            "قراءة جهات الاتصال",
+            tokenHint = "Private app access token من developers.hubspot.com"
+        ),
+        ConnectorDef(
             "generic", "خدمة REST مخصّصة", "🔗", AuthType.CUSTOM,
             "اربط أي API بمفتاح أو رأس مصادقة خاص بك"
         )
@@ -122,14 +200,15 @@ object ConnectorAuth {
     fun headerKey(id: String) = "connector_${id}_header"
     fun valueKey(id: String) = "connector_${id}_value"
 
-    fun isConnected(prefs: SharedPreferences, id: String): Boolean = when (id) {
-        "google_drive", "gmail", "google_calendar" ->
-            !prefs.getString(accessKey(id), "").isNullOrBlank() ||
-                !prefs.getString(refreshKey(id), "").isNullOrBlank()
-        "notion", "slack", "telegram", "whatsapp" ->
-            !prefs.getString(tokenKey(id), "").isNullOrBlank()
-        "generic" -> !prefs.getString(baseKey(id), "").isNullOrBlank()
-        else -> false
+    fun isConnected(prefs: SharedPreferences, id: String): Boolean {
+        val def = find(id) ?: return false
+        return when (def.auth) {
+            AuthType.GOOGLE ->
+                !prefs.getString(accessKey(id), "").isNullOrBlank() ||
+                    !prefs.getString(refreshKey(id), "").isNullOrBlank()
+            AuthType.TOKEN -> !prefs.getString(tokenKey(id), "").isNullOrBlank()
+            AuthType.CUSTOM -> !prefs.getString(baseKey(id), "").isNullOrBlank()
+        }
     }
 
     fun account(prefs: SharedPreferences, id: String): String =
@@ -206,7 +285,8 @@ object ConnectorAuth {
                 .ifBlank { prefs.getString(accessKey(id), "").orEmpty() }
             else -> prefs.getString(tokenKey(id), "").orEmpty()
         }
-        if (token.isNotBlank()) {
+        // الإلغاء لدى Google فقط؛ توكنات الخدمات الأخرى لا تُرسل إلى أي خادم عند الفصل.
+        if (token.isNotBlank() && def.auth == AuthType.GOOGLE) {
             withContext(Dispatchers.IO) {
                 runCatching {
                     postForm(GOOGLE_REVOKE, form("token" to token))
@@ -259,6 +339,7 @@ object ConnectorAuth {
     }
 
     private fun validateToken(def: ConnectorDef, token: String): String {
+        if (def.id in EXTENDED_TOKEN_IDS) return validateExtendedToken(def.id, token)
         val (url, extra) = when (def.id) {
             "notion" -> "https://api.notion.com/v1/users/me" to mapOf("Notion-Version" to "2022-06-28")
             "slack" -> "https://slack.com/api/auth.test" to mapOf("Content-Type" to "application/json")
@@ -307,6 +388,155 @@ object ConnectorAuth {
             return listOf(team, user).filter { it.isNotBlank() }.joinToString(" — ").ifBlank { "Slack" }
         }
         return json.optString("name").ifBlank { json.optString("type") }.ifBlank { "Notion" }
+    }
+
+    private val EXTENDED_TOKEN_IDS = setOf(
+        "discord", "x", "linkedin", "dropbox", "onedrive", "airtable", "trello",
+        "asana", "linear", "figma", "jira", "spotify", "stripe", "hubspot"
+    )
+
+    private data class Probe(
+        val url: String,
+        val method: String = "GET",
+        val body: String? = null,
+        val headers: Map<String, String> = emptyMap()
+    )
+
+    /** تحقق فعلي من التوكن لدى الخدمة، وإرجاع اسم الحساب للعرض. */
+    private fun validateExtendedToken(id: String, raw: String): String {
+        val token = raw.trim()
+        if (token.isBlank()) throw IllegalStateException("التوكن فارغ")
+        val probe = when (id) {
+            "discord" -> Probe(
+                "https://discord.com/api/v10/users/@me",
+                headers = mapOf("Authorization" to "Bot $token")
+            )
+            "x" -> Probe(
+                "https://api.twitter.com/2/users/me",
+                headers = mapOf("Authorization" to "Bearer $token")
+            )
+            "linkedin" -> Probe(
+                "https://api.linkedin.com/v2/userinfo",
+                headers = mapOf("Authorization" to "Bearer $token")
+            )
+            "dropbox" -> Probe(
+                "https://api.dropboxapi.com/2/users/get_current_account",
+                method = "POST", body = "null",
+                headers = mapOf("Authorization" to "Bearer $token")
+            )
+            "onedrive" -> Probe(
+                "https://graph.microsoft.com/v1.0/me",
+                headers = mapOf("Authorization" to "Bearer $token")
+            )
+            "airtable" -> Probe(
+                "https://api.airtable.com/v0/meta/whoami",
+                headers = mapOf("Authorization" to "Bearer $token")
+            )
+            "asana" -> Probe(
+                "https://app.asana.com/api/1.0/users/me?opt_fields=name,email",
+                headers = mapOf("Authorization" to "Bearer $token")
+            )
+            "spotify" -> Probe(
+                "https://api.spotify.com/v1/me",
+                headers = mapOf("Authorization" to "Bearer $token")
+            )
+            "stripe" -> Probe(
+                "https://api.stripe.com/v1/account",
+                headers = mapOf("Authorization" to "Bearer $token")
+            )
+            "hubspot" -> Probe(
+                "https://api.hubapi.com/crm/v3/objects/contacts?limit=1",
+                headers = mapOf("Authorization" to "Bearer $token")
+            )
+            "figma" -> Probe(
+                "https://api.figma.com/v1/me",
+                headers = mapOf("X-Figma-Token" to token)
+            )
+            "linear" -> Probe(
+                "https://api.linear.app/graphql",
+                method = "POST",
+                body = "{\"query\":\"{ viewer { name email } }\"}",
+                headers = mapOf("Authorization" to token, "Content-Type" to "application/json")
+            )
+            "trello" -> {
+                val key = token.substringBefore(':', "").trim()
+                val secret = token.substringAfter(':', "").trim()
+                if (key.isBlank() || secret.isBlank()) throw IllegalStateException("الصيغة الصحيحة: API_KEY:TOKEN")
+                Probe("https://api.trello.com/1/members/me?key=${enc(key)}&token=${enc(secret)}")
+            }
+            "jira" -> {
+                val parts = token.split('|')
+                if (parts.size < 3) {
+                    throw IllegalStateException("الصيغة الصحيحة: https://موقعك.atlassian.net|بريدك|التوكن")
+                }
+                val site = parts[0].trim().trimEnd('/').let { if (it.startsWith("http")) it else "https://$it" }
+                val email = parts[1].trim()
+                val secret = parts.drop(2).joinToString("|").trim()
+                if (site.isBlank() || email.isBlank() || secret.isBlank()) {
+                    throw IllegalStateException("أكمل الموقع والبريد والتوكن")
+                }
+                val basic = Base64.getEncoder().encodeToString("$email:$secret".toByteArray(Charsets.UTF_8))
+                Probe("$site/rest/api/3/myself", headers = mapOf("Authorization" to "Basic $basic"))
+            }
+            else -> return "متصل"
+        }
+        val conn = URL(probe.url).openConnection() as HttpURLConnection
+        conn.requestMethod = probe.method
+        conn.connectTimeout = 20_000
+        conn.readTimeout = 25_000
+        conn.setRequestProperty("Accept", "application/json")
+        probe.headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+        if (probe.body != null) {
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json")
+            conn.outputStream.use { it.write(probe.body.toByteArray(Charsets.UTF_8)) }
+        }
+        val body = conn.inputStreamOrError()
+        if (conn.responseCode !in 200..299) {
+            val detail = runCatching {
+                val json = JSONObject(body)
+                json.optString("error_description")
+                    .ifBlank { json.optJSONObject("error")?.optString("message").orEmpty() }
+                    .ifBlank { json.optString("message") }
+                    .ifBlank { json.optString("error") }
+            }.getOrDefault("")
+            throw IllegalStateException(
+                "رفضت الخدمة التوكن (${conn.responseCode})" + if (detail.isBlank()) "" else ": $detail"
+            )
+        }
+        val json = runCatching { JSONObject(body) }.getOrDefault(JSONObject())
+        if (id == "linear") {
+            val viewer = json.optJSONObject("data")?.optJSONObject("viewer")
+            return viewer?.optString("name").orEmpty().ifBlank { viewer?.optString("email").orEmpty() }
+                .ifBlank { "Linear" }
+        }
+        if (id == "stripe") return "Stripe"
+        if (id == "hubspot") return "HubSpot"
+        val nested = json.optJSONObject("data") ?: json.optJSONObject("result")
+        fun field(vararg keys: String): String {
+            for (source in listOf(json, nested)) {
+                if (source == null) continue
+                for (key in keys) {
+                    val value = source.optString(key, "").trim()
+                    if (value.isNotBlank() && value != "null") return value
+                }
+            }
+            return ""
+        }
+        return when (id) {
+            "discord" -> field("global_name", "username").ifBlank { "Discord" }
+            "x" -> field("name", "username").ifBlank { "X" }
+            "linkedin" -> field("name", "email").ifBlank { "LinkedIn" }
+            "dropbox" -> field("display_name", "email").ifBlank { "Dropbox" }
+            "onedrive" -> field("displayName", "mail", "userPrincipalName").ifBlank { "OneDrive" }
+            "airtable" -> field("email").ifBlank { "Airtable" }
+            "asana" -> field("name", "email").ifBlank { "Asana" }
+            "spotify" -> field("display_name", "email").ifBlank { "Spotify" }
+            "figma" -> field("handle", "email").ifBlank { "Figma" }
+            "trello" -> field("username", "fullName").ifBlank { "Trello" }
+            "jira" -> field("displayName", "emailAddress").ifBlank { "Jira" }
+            else -> "متصل"
+        }
     }
 
     private fun saveTokens(prefs: SharedPreferences, id: String, json: JSONObject) {
