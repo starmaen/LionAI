@@ -1,5 +1,6 @@
 package com.lion.ai.tools
 import com.lion.ai.connectors.ConnectorAuth
+import com.lion.ai.connectors.ConnectorBridge
 import com.lion.ai.connectors.Connectors
 import com.lion.ai.web.GlobalSearch
 import com.lion.ai.web.WebGrounding
@@ -138,6 +139,123 @@ internal suspend fun AiTools.aiRunConnectors(
             "connector_request" -> Connectors.genericRequest(
                 ctx, args.optString("method", "POST"), req(args, "path"), args.optString("body")
             )
+
+            // ---- جسر الموصلات الجديدة ----
+            "youtube_channel" -> ConnectorBridge.youtubeChannel(ctx, req(args, "handle"))
+            "youtube_search" -> ConnectorBridge.youtubeSearch(ctx, req(args, "query"), int(args, "max", 10))
+            "youtube_video" -> ConnectorBridge.youtubeVideo(ctx, req(args, "video_id"))
+            "discord_guilds" -> ConnectorBridge.discordGuilds(ctx)
+            "discord_channels" -> ConnectorBridge.discordChannels(ctx, req(args, "guild_id"))
+            "discord_messages" -> ConnectorBridge.discordMessages(ctx, req(args, "channel_id"), int(args, "limit", 50))
+            "discord_send" -> ConnectorBridge.discordSend(
+                ctx, req(args, "channel_id"), req(args, "text"), args.optString("reply_to")
+            )
+            "x_me" -> ConnectorBridge.xMe(ctx)
+            "x_user" -> ConnectorBridge.xUser(ctx, req(args, "username"))
+            "x_search" -> ConnectorBridge.xSearch(ctx, req(args, "query"), int(args, "max", 20))
+            "x_post" -> ConnectorBridge.xPost(ctx, req(args, "text"))
+            "linkedin_me" -> ConnectorBridge.linkedinMe(ctx)
+            "linkedin_post" -> ConnectorBridge.linkedinPost(
+                ctx, req(args, "text"), args.optString("visibility", "PUBLIC")
+            )
+            "dropbox_list" -> ConnectorBridge.dropboxList(ctx, args.optString("path"))
+            "dropbox_search" -> ConnectorBridge.dropboxSearch(ctx, req(args, "query"))
+            "dropbox_download" -> ConnectorBridge.dropboxDownload(
+                ctx, req(args, "path"), args.optString("name")
+            )
+            "dropbox_upload" -> ConnectorBridge.dropboxUpload(
+                ctx, req(args, "path"), req(args, "content")
+            )
+            "onedrive_list" -> ConnectorBridge.onedriveList(ctx, args.optString("path"))
+            "onedrive_search" -> ConnectorBridge.onedriveSearch(ctx, req(args, "query"))
+            "onedrive_download" -> ConnectorBridge.onedriveDownload(
+                ctx, req(args, "path"), args.optString("name")
+            )
+            "onedrive_upload" -> ConnectorBridge.onedriveUpload(
+                ctx, req(args, "path"), req(args, "content")
+            )
+            "jira_me" -> ConnectorBridge.jiraMe(ctx)
+            "jira_projects" -> ConnectorBridge.jiraProjects(ctx)
+            "jira_search" -> ConnectorBridge.jiraSearch(ctx, req(args, "jql"), int(args, "max", 20))
+            "jira_create_issue" -> ConnectorBridge.jiraCreateIssue(
+                ctx, req(args, "project_key"), req(args, "summary"),
+                args.optString("description"), args.optString("issue_type", "Task")
+            )
+            "jira_comment" -> ConnectorBridge.jiraComment(
+                ctx, req(args, "issue_key"), req(args, "text")
+            )
+            "linear_viewer" -> ConnectorBridge.linearViewer(ctx)
+            "linear_teams" -> ConnectorBridge.linearTeams(ctx)
+            "linear_issues" -> ConnectorBridge.linearIssues(
+                ctx, args.optString("team_id"), int(args, "first", 20)
+            )
+            "linear_create_issue" -> ConnectorBridge.linearCreateIssue(
+                ctx, req(args, "team_id"), req(args, "title"), args.optString("description")
+            )
+            "linear_comment" -> ConnectorBridge.linearComment(
+                ctx, req(args, "issue_id"), req(args, "body")
+            )
+            "airtable_bases" -> ConnectorBridge.airtableBases(ctx)
+            "airtable_list" -> ConnectorBridge.airtableList(
+                ctx, req(args, "base_id"), req(args, "table"), int(args, "max", 20)
+            )
+            "airtable_get" -> ConnectorBridge.airtableGet(
+                ctx, req(args, "base_id"), req(args, "table"), req(args, "record_id")
+            )
+            "airtable_create" -> ConnectorBridge.airtableCreate(
+                ctx, req(args, "base_id"), req(args, "table"), args.opt("fields")?.toString().orEmpty()
+            )
+            "airtable_update" -> ConnectorBridge.airtableUpdate(
+                ctx, req(args, "base_id"), req(args, "table"), req(args, "record_id"),
+                args.opt("fields")?.toString().orEmpty()
+            )
+            "trello_boards" -> ConnectorBridge.trelloBoards(ctx)
+            "trello_lists" -> ConnectorBridge.trelloLists(ctx, req(args, "board_id"))
+            "trello_cards" -> ConnectorBridge.trelloCards(ctx, req(args, "list_id"))
+            "trello_create_card" -> ConnectorBridge.trelloCreateCard(
+                ctx, req(args, "list_id"), req(args, "name"), args.optString("desc")
+            )
+            "trello_move_card" -> ConnectorBridge.trelloMoveCard(
+                ctx, req(args, "card_id"), req(args, "list_id")
+            )
+            "trello_comment" -> ConnectorBridge.trelloComment(
+                ctx, req(args, "card_id"), req(args, "text")
+            )
+            "asana_workspaces" -> ConnectorBridge.asanaWorkspaces(ctx)
+            "asana_projects" -> ConnectorBridge.asanaProjects(ctx, req(args, "workspace_id"))
+            "asana_tasks" -> ConnectorBridge.asanaTasks(
+                ctx, req(args, "project_id"), int(args, "max", 20)
+            )
+            "asana_create_task" -> ConnectorBridge.asanaCreateTask(
+                ctx, req(args, "project_id"), req(args, "name"),
+                args.optString("notes"), args.optString("due_on")
+            )
+            "asana_comment" -> ConnectorBridge.asanaComment(
+                ctx, req(args, "task_id"), req(args, "text")
+            )
+            "figma_me" -> ConnectorBridge.figmaMe(ctx)
+            "figma_file" -> ConnectorBridge.figmaFile(ctx, req(args, "file_key"), int(args, "depth", 2))
+            "figma_comments" -> ConnectorBridge.figmaComments(ctx, req(args, "file_key"))
+            "figma_comment" -> ConnectorBridge.figmaComment(
+                ctx, req(args, "file_key"), req(args, "message")
+            )
+            "spotify_me" -> ConnectorBridge.spotifyMe(ctx)
+            "spotify_search" -> ConnectorBridge.spotifySearch(
+                ctx, req(args, "query"), args.optString("type", "track"), int(args, "max", 10)
+            )
+            "spotify_playlists" -> ConnectorBridge.spotifyPlaylists(ctx, int(args, "max", 20))
+            "spotify_playlist_tracks" -> ConnectorBridge.spotifyPlaylistTracks(
+                ctx, req(args, "playlist_id"), int(args, "max", 50)
+            )
+            "stripe_balance" -> ConnectorBridge.stripeBalance(ctx)
+            "stripe_customers" -> ConnectorBridge.stripeCustomers(ctx, int(args, "max", 10))
+            "stripe_charges" -> ConnectorBridge.stripeCharges(ctx, int(args, "max", 10))
+            "hubspot_contacts" -> ConnectorBridge.hubspotContacts(ctx, int(args, "max", 20))
+            "hubspot_contact" -> ConnectorBridge.hubspotContact(ctx, req(args, "contact_id"))
+            "hubspot_create_contact" -> ConnectorBridge.hubspotCreateContact(
+                ctx, req(args, "email"), args.optString("firstname"), args.optString("lastname")
+            )
+            "hubspot_deals" -> ConnectorBridge.hubspotDeals(ctx, int(args, "max", 20))
 
             "web_fetch" -> {
                 val page = WebTools.fetch(
