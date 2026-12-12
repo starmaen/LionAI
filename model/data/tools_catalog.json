@@ -2179,6 +2179,648 @@
   "connector": "generic"
  },
  {
+  "name": "youtube_channel",
+  "group": "connectors",
+  "args": {
+   "handle": "@name"
+  },
+  "description": "بيانات قناة يوتيوب بالمعرّف أو @الاسم",
+  "write": false,
+  "connector": "youtube"
+ },
+ {
+  "name": "youtube_search",
+  "group": "connectors",
+  "args": {
+   "query": "...",
+   "max": 10
+  },
+  "description": "البحث عن فيديوهات في يوتيوب",
+  "write": false,
+  "connector": "youtube"
+ },
+ {
+  "name": "youtube_video",
+  "group": "connectors",
+  "args": {
+   "video_id": "..."
+  },
+  "description": "تفاصيل فيديو وإحصاءاته",
+  "write": false,
+  "connector": "youtube"
+ },
+ {
+  "name": "discord_guilds",
+  "group": "connectors",
+  "args": {},
+  "description": "سيرفرات ديسكورد التي فيها البوت",
+  "write": false,
+  "connector": "discord"
+ },
+ {
+  "name": "discord_channels",
+  "group": "connectors",
+  "args": {
+   "guild_id": "..."
+  },
+  "description": "قنوات سيرفر ديسكورد",
+  "write": false,
+  "connector": "discord"
+ },
+ {
+  "name": "discord_messages",
+  "group": "connectors",
+  "args": {
+   "channel_id": "...",
+   "limit": 50
+  },
+  "description": "آخر رسائل قناة ديسكورد",
+  "write": false,
+  "connector": "discord"
+ },
+ {
+  "name": "discord_send",
+  "group": "connectors",
+  "args": {
+   "channel_id": "...",
+   "text": "...",
+   "reply_to": ""
+  },
+  "description": "إرسال رسالة إلى قناة ديسكورد",
+  "write": true,
+  "connector": "discord"
+ },
+ {
+  "name": "x_me",
+  "group": "connectors",
+  "args": {},
+  "description": "حساب X (تويتر) المربوط",
+  "write": false,
+  "connector": "x"
+ },
+ {
+  "name": "x_user",
+  "group": "connectors",
+  "args": {
+   "username": "..."
+  },
+  "description": "بيانات مستخدم X باسمه",
+  "write": false,
+  "connector": "x"
+ },
+ {
+  "name": "x_search",
+  "group": "connectors",
+  "args": {
+   "query": "...",
+   "max": 20
+  },
+  "description": "بحث حديث في X",
+  "write": false,
+  "connector": "x"
+ },
+ {
+  "name": "x_post",
+  "group": "connectors",
+  "args": {
+   "text": "..."
+  },
+  "description": "نشر تغريدة",
+  "write": true,
+  "connector": "x"
+ },
+ {
+  "name": "linkedin_me",
+  "group": "connectors",
+  "args": {},
+  "description": "حساب لينكدإن المربوط",
+  "write": false,
+  "connector": "linkedin"
+ },
+ {
+  "name": "linkedin_post",
+  "group": "connectors",
+  "args": {
+   "text": "...",
+   "visibility": "PUBLIC"
+  },
+  "description": "نشر منشور على لينكدإن",
+  "write": true,
+  "connector": "linkedin"
+ },
+ {
+  "name": "dropbox_list",
+  "group": "connectors",
+  "args": {
+   "path": ""
+  },
+  "description": "محتويات مجلد دروبوكس",
+  "write": false,
+  "connector": "dropbox"
+ },
+ {
+  "name": "dropbox_search",
+  "group": "connectors",
+  "args": {
+   "query": "..."
+  },
+  "description": "بحث في ملفات دروبوكس",
+  "write": false,
+  "connector": "dropbox"
+ },
+ {
+  "name": "dropbox_download",
+  "group": "connectors",
+  "args": {
+   "path": "/file.pdf",
+   "name": ""
+  },
+  "description": "تنزيل ملف دروبوكس إلى مساحة العمل",
+  "write": true,
+  "connector": "dropbox"
+ },
+ {
+  "name": "dropbox_upload",
+  "group": "connectors",
+  "args": {
+   "path": "/notes.txt",
+   "content": "..."
+  },
+  "description": "رفع محتوى نصي إلى دروبوكس",
+  "write": true,
+  "connector": "dropbox"
+ },
+ {
+  "name": "onedrive_list",
+  "group": "connectors",
+  "args": {
+   "path": ""
+  },
+  "description": "محتويات مجلد ون درايف",
+  "write": false,
+  "connector": "onedrive"
+ },
+ {
+  "name": "onedrive_search",
+  "group": "connectors",
+  "args": {
+   "query": "..."
+  },
+  "description": "بحث في ملفات ون درايف",
+  "write": false,
+  "connector": "onedrive"
+ },
+ {
+  "name": "onedrive_download",
+  "group": "connectors",
+  "args": {
+   "path": "file.pdf",
+   "name": ""
+  },
+  "description": "تنزيل ملف ون درايف إلى مساحة العمل",
+  "write": true,
+  "connector": "onedrive"
+ },
+ {
+  "name": "onedrive_upload",
+  "group": "connectors",
+  "args": {
+   "path": "notes.txt",
+   "content": "..."
+  },
+  "description": "رفع محتوى نصي إلى ون درايف",
+  "write": true,
+  "connector": "onedrive"
+ },
+ {
+  "name": "jira_me",
+  "group": "connectors",
+  "args": {},
+  "description": "حساب Jira المربوط",
+  "write": false,
+  "connector": "jira"
+ },
+ {
+  "name": "jira_projects",
+  "group": "connectors",
+  "args": {},
+  "description": "مشاريع Jira",
+  "write": false,
+  "connector": "jira"
+ },
+ {
+  "name": "jira_search",
+  "group": "connectors",
+  "args": {
+   "jql": "project = ABC ORDER BY updated DESC",
+   "max": 20
+  },
+  "description": "بحث Jira بلغة JQL",
+  "write": false,
+  "connector": "jira"
+ },
+ {
+  "name": "jira_create_issue",
+  "group": "connectors",
+  "args": {
+   "project_key": "ABC",
+   "summary": "...",
+   "description": "",
+   "issue_type": "Task"
+  },
+  "description": "إنشاء مهمة في Jira",
+  "write": true,
+  "connector": "jira"
+ },
+ {
+  "name": "jira_comment",
+  "group": "connectors",
+  "args": {
+   "issue_key": "ABC-1",
+   "text": "..."
+  },
+  "description": "تعليق على مهمة Jira",
+  "write": true,
+  "connector": "jira"
+ },
+ {
+  "name": "linear_viewer",
+  "group": "connectors",
+  "args": {},
+  "description": "حساب Linear المربوط",
+  "write": false,
+  "connector": "linear"
+ },
+ {
+  "name": "linear_teams",
+  "group": "connectors",
+  "args": {},
+  "description": "فرق Linear",
+  "write": false,
+  "connector": "linear"
+ },
+ {
+  "name": "linear_issues",
+  "group": "connectors",
+  "args": {
+   "team_id": "",
+   "first": 20
+  },
+  "description": "مهام Linear (يمكن تصفيتها بفريق)",
+  "write": false,
+  "connector": "linear"
+ },
+ {
+  "name": "linear_create_issue",
+  "group": "connectors",
+  "args": {
+   "team_id": "...",
+   "title": "...",
+   "description": ""
+  },
+  "description": "إنشاء مهمة في Linear",
+  "write": true,
+  "connector": "linear"
+ },
+ {
+  "name": "linear_comment",
+  "group": "connectors",
+  "args": {
+   "issue_id": "...",
+   "body": "..."
+  },
+  "description": "تعليق على مهمة Linear",
+  "write": true,
+  "connector": "linear"
+ },
+ {
+  "name": "airtable_bases",
+  "group": "connectors",
+  "args": {},
+  "description": "قواعد Airtable المتاحة للتوكن",
+  "write": false,
+  "connector": "airtable"
+ },
+ {
+  "name": "airtable_list",
+  "group": "connectors",
+  "args": {
+   "base_id": "app...",
+   "table": "Table",
+   "max": 20
+  },
+  "description": "سجلات جدول Airtable",
+  "write": false,
+  "connector": "airtable"
+ },
+ {
+  "name": "airtable_get",
+  "group": "connectors",
+  "args": {
+   "base_id": "app...",
+   "table": "Table",
+   "record_id": "rec..."
+  },
+  "description": "سجل واحد من Airtable",
+  "write": false,
+  "connector": "airtable"
+ },
+ {
+  "name": "airtable_create",
+  "group": "connectors",
+  "args": {
+   "base_id": "app...",
+   "table": "Table",
+   "fields": {
+    "Name": "قيمة"
+   }
+  },
+  "description": "إنشاء سجل Airtable",
+  "write": true,
+  "connector": "airtable"
+ },
+ {
+  "name": "airtable_update",
+  "group": "connectors",
+  "args": {
+   "base_id": "app...",
+   "table": "Table",
+   "record_id": "rec...",
+   "fields": {
+    "Name": "قيمة"
+   }
+  },
+  "description": "تعديل سجل Airtable",
+  "write": true,
+  "connector": "airtable"
+ },
+ {
+  "name": "trello_boards",
+  "group": "connectors",
+  "args": {},
+  "description": "ألواح Trello",
+  "write": false,
+  "connector": "trello"
+ },
+ {
+  "name": "trello_lists",
+  "group": "connectors",
+  "args": {
+   "board_id": "..."
+  },
+  "description": "قوائم لوح Trello",
+  "write": false,
+  "connector": "trello"
+ },
+ {
+  "name": "trello_cards",
+  "group": "connectors",
+  "args": {
+   "list_id": "..."
+  },
+  "description": "بطاقات قائمة Trello",
+  "write": false,
+  "connector": "trello"
+ },
+ {
+  "name": "trello_create_card",
+  "group": "connectors",
+  "args": {
+   "list_id": "...",
+   "name": "...",
+   "desc": ""
+  },
+  "description": "إنشاء بطاقة Trello",
+  "write": true,
+  "connector": "trello"
+ },
+ {
+  "name": "trello_move_card",
+  "group": "connectors",
+  "args": {
+   "card_id": "...",
+   "list_id": "..."
+  },
+  "description": "نقل بطاقة إلى قائمة أخرى",
+  "write": true,
+  "connector": "trello"
+ },
+ {
+  "name": "trello_comment",
+  "group": "connectors",
+  "args": {
+   "card_id": "...",
+   "text": "..."
+  },
+  "description": "تعليق على بطاقة Trello",
+  "write": true,
+  "connector": "trello"
+ },
+ {
+  "name": "asana_workspaces",
+  "group": "connectors",
+  "args": {},
+  "description": "مساحات عمل Asana",
+  "write": false,
+  "connector": "asana"
+ },
+ {
+  "name": "asana_projects",
+  "group": "connectors",
+  "args": {
+   "workspace_id": "..."
+  },
+  "description": "مشاريع Asana",
+  "write": false,
+  "connector": "asana"
+ },
+ {
+  "name": "asana_tasks",
+  "group": "connectors",
+  "args": {
+   "project_id": "...",
+   "max": 20
+  },
+  "description": "مهام مشروع Asana",
+  "write": false,
+  "connector": "asana"
+ },
+ {
+  "name": "asana_create_task",
+  "group": "connectors",
+  "args": {
+   "project_id": "...",
+   "name": "...",
+   "notes": "",
+   "due_on": ""
+  },
+  "description": "إنشاء مهمة Asana",
+  "write": true,
+  "connector": "asana"
+ },
+ {
+  "name": "asana_comment",
+  "group": "connectors",
+  "args": {
+   "task_id": "...",
+   "text": "..."
+  },
+  "description": "تعليق على مهمة Asana",
+  "write": true,
+  "connector": "asana"
+ },
+ {
+  "name": "figma_me",
+  "group": "connectors",
+  "args": {},
+  "description": "حساب Figma المربوط",
+  "write": false,
+  "connector": "figma"
+ },
+ {
+  "name": "figma_file",
+  "group": "connectors",
+  "args": {
+   "file_key": "...",
+   "depth": 2
+  },
+  "description": "شجرة ملف Figma",
+  "write": false,
+  "connector": "figma"
+ },
+ {
+  "name": "figma_comments",
+  "group": "connectors",
+  "args": {
+   "file_key": "..."
+  },
+  "description": "تعليقات ملف Figma",
+  "write": false,
+  "connector": "figma"
+ },
+ {
+  "name": "figma_comment",
+  "group": "connectors",
+  "args": {
+   "file_key": "...",
+   "message": "..."
+  },
+  "description": "إضافة تعليق في Figma",
+  "write": true,
+  "connector": "figma"
+ },
+ {
+  "name": "spotify_me",
+  "group": "connectors",
+  "args": {},
+  "description": "حساب Spotify المربوط",
+  "write": false,
+  "connector": "spotify"
+ },
+ {
+  "name": "spotify_search",
+  "group": "connectors",
+  "args": {
+   "query": "...",
+   "type": "track",
+   "max": 10
+  },
+  "description": "بحث في Spotify",
+  "write": false,
+  "connector": "spotify"
+ },
+ {
+  "name": "spotify_playlists",
+  "group": "connectors",
+  "args": {
+   "max": 20
+  },
+  "description": "قوائم تشغيل Spotify",
+  "write": false,
+  "connector": "spotify"
+ },
+ {
+  "name": "spotify_playlist_tracks",
+  "group": "connectors",
+  "args": {
+   "playlist_id": "...",
+   "max": 50
+  },
+  "description": "مقاطع قائمة تشغيل",
+  "write": false,
+  "connector": "spotify"
+ },
+ {
+  "name": "stripe_balance",
+  "group": "connectors",
+  "args": {},
+  "description": "رصيد حساب Stripe",
+  "write": false,
+  "connector": "stripe"
+ },
+ {
+  "name": "stripe_customers",
+  "group": "connectors",
+  "args": {
+   "max": 10
+  },
+  "description": "عملاء Stripe",
+  "write": false,
+  "connector": "stripe"
+ },
+ {
+  "name": "stripe_charges",
+  "group": "connectors",
+  "args": {
+   "max": 10
+  },
+  "description": "مدفوعات Stripe",
+  "write": false,
+  "connector": "stripe"
+ },
+ {
+  "name": "hubspot_contacts",
+  "group": "connectors",
+  "args": {
+   "max": 20
+  },
+  "description": "جهات اتصال HubSpot",
+  "write": false,
+  "connector": "hubspot"
+ },
+ {
+  "name": "hubspot_contact",
+  "group": "connectors",
+  "args": {
+   "contact_id": "..."
+  },
+  "description": "جهة اتصال واحدة",
+  "write": false,
+  "connector": "hubspot"
+ },
+ {
+  "name": "hubspot_create_contact",
+  "group": "connectors",
+  "args": {
+   "email": "a@b.com",
+   "firstname": "",
+   "lastname": ""
+  },
+  "description": "إنشاء جهة اتصال HubSpot",
+  "write": true,
+  "connector": "hubspot"
+ },
+ {
+  "name": "hubspot_deals",
+  "group": "connectors",
+  "args": {
+   "max": 20
+  },
+  "description": "صفقات HubSpot",
+  "write": false,
+  "connector": "hubspot"
+ },
+ {
   "name": "github_push_workspace",
   "group": "github",
   "args": {
