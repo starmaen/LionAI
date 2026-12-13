@@ -136,6 +136,7 @@ import com.lion.ai.agent.Notifier
 import com.lion.ai.agent.RoutePolicy
 import com.lion.ai.agent.ScheduledItem
 import com.lion.ai.agent.Scheduler
+import com.lion.ai.agent.VoiceCallAgent
 import com.lion.ai.connectors.GitHubClient
 import com.lion.ai.connectors.SettingsTabsBar
 import com.lion.ai.data.SecurePrefs
@@ -214,6 +215,7 @@ fun SettingsScreen(
     }
     var voiceCall by remember { mutableStateOf(prefs.getBoolean("voice_call_enabled", true)) }
     var hangUpAfter by remember { mutableStateOf(prefs.getBoolean("voice_call_hangup", true)) }
+    var waitSec by remember { mutableStateOf(VoiceCallAgent.waitSeconds(prefs)) }
     var answerMode by remember { mutableStateOf(AnswerMode.read(prefs).id) }
     var answerLength by remember {
         mutableStateOf(prefs.getString("answer_length", "normal") ?: "normal")
@@ -269,6 +271,7 @@ fun SettingsScreen(
         editor.putString("agent_principal", principalName.trim().ifBlank { "السيد معن إبراهيم" })
         editor.putBoolean("voice_call_enabled", voiceCall)
         editor.putBoolean("voice_call_hangup", hangUpAfter)
+        editor.putInt("voice_call_wait_seconds", waitSec)
         editor.putString("answer_mode", answerMode)
         editor.putString("answer_length", answerLength)
         editor.putBoolean("web_grounding", webGrounding)
@@ -678,6 +681,24 @@ fun SettingsScreen(
                         Text("أطفئه إن أردت أن تكمل أنت الحديث بعد الرسالة", color = Color(0xFF9A9A9A), fontSize = 11.sp)
                     }
                 }
+
+                Spacer(Modifier.height(10.dp))
+                Text("الوقت قبل بدء الكلام في المكالمة:", color = Color.White, fontSize = 13.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Button(onClick = { if (waitSec > 5) waitSec -= 5 }) { Text("−5") }
+                    Text(
+                        "  $waitSec ثانية  ",
+                        color = Color(0xFFEDEDED),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Button(onClick = { if (waitSec < 120) waitSec += 5 }) { Text("+5") }
+                }
+                Text(
+                    "الهاتف يرن هذه المدة قبل أن يقول الوكيل الطلب، حتى يرد الطرف الآخر ويفتح السماعة. ثم يعيد الطلب مرتين، ولا يُغلق المكالمة قبل ذلك.",
+                    color = Color(0xFF9A9A9A),
+                    fontSize = 11.sp
+                )
 
             }
             }

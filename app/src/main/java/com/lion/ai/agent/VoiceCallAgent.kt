@@ -21,15 +21,20 @@ import com.lion.ai.data.SecurePrefs
 import java.util.Locale
 
 /**
- * وكيل المكالمات: يتصل بالرقم تلقائياً، ينتظر الرد، يقرأ الطلب بصوت عالٍ
- * (معك وكيل السيد ... وهو يريد ...)، ثم ينهي المكالمة ويسجّل النتيجة.
+ * وكيل المكالمات: يتصل بالرقم تلقائياً، ينتظر مدة انتظار محددة حتى يرفع الطرف الآخر،
+ * ثم يقرأ الطلب بصوت عالٍ مرتين، ثم ينهي المكالمة ويسجّل النتيجة.
+ *
+ * مهم: أندرويد يعطي الحالة OFF_HOOK عند بدء الطلب وليس عند رد الطرف الآخر،
+ * لذلك لا نبدأ الكلام عند OFF_HOOK، بل بعد وقت الانتظار الذي يضبطه المستخدم.
  */
 @Suppress("DEPRECATION")
 object VoiceCallAgent {
-    private const val ANSWER_DELAY_MS = 2500L
-    private const val NO_ANSWER_MS = 60_000L
-    private const val HANG_UP_GRACE_MS = 4000L
-    private const val FALLBACK_ANSWER_MS = 8000L
+    const val DEFAULT_WAIT_SECONDS = 25
+    private const val MAX_SECONDS = 120
+    private const val NO_ANSWER_MS = 180_000L
+    private const val SPEAK_GAP_MS = 6000L
+    private const val HANG_UP_GRACE_MS = 3000L
+    private const val FIRST_PASSES = 2
     private const val UTTERANCE = "lion_call_script"
 
     private val handler = Handler(Looper.getMainLooper())
@@ -43,15 +48,25 @@ object VoiceCallAgent {
     private var startedAt = 0L
     private var answeredAt = 0L
     private var spokeAt = 0L
+    private var passes = 0
     private var callNumber = ""
     private var script = ""
     private var hangUp = true
+    private var waitMs = DEFAULT_WAIT_SECONDS * 1000L
     private var contextRef: Context? = null
 
     fun isActive(): Boolean = active
 
     fun principal(prefs: SharedPreferences): String =
         (prefs.getString("agent_principal", "") ?: "").trim().ifBlank { "السيد معن إبراهيم" }
+
+    /** مدة الانتظار بين الطلب وبدء الكلام، بالثواني. */
+    fun waitSeconds(prefs: SharedPreferences): Int =
+        prefs.getInt("voice_call_wait_seconds", DEFAULT_WAIT_SECONDS).coerceIn(5, MAX_SECONDS)
+
+    fun setWaitSeconds(prefs: SharedPreferences, seconds: Int) {
+        prefs.edit().putInt("voice_call_wait_seconds", seconds.coerceIn(5, MAX_SECONDS)).apply()
+    }
 
     /** الجملة التي تُقرأ في المكالمة. */
     fun compose(prefs: SharedPreferences, name: String, request: String): String {
@@ -80,6 +95,7 @@ object VoiceCallAgent {
         ) return false
         val prefs = SecurePrefs.get(app)
         val written = compose(prefs, name, request)
+        val wait = waitSeconds(prefs)
         val id = ActionLog.add(
             prefs,
             ActionLogEntry(
@@ -103,7 +119,11 @@ object VoiceCallAgent {
             ActionLog.update(prefs, id, LogStatus.FAILED, "تعذر بدء الاتصال")
             return false
         }
-        watch(app, id, number, written, hangUpAfter)
+        ActionLog.update(
+            prefs, id, LogStatus.CALLING,
+            "الهاتف يرن. سأنتظر $wait ثانية قبل أن أتكلم، حتى يرد الطرف الآخر ويفتح السماعة"
+        )
+        watch(app, id, number, written, hangUpAfter, wait)
         return true
     }
 
@@ -112,53 +132,74 @@ object VoiceCallAgent {
         finish()
     }
 
-    private fun watch(app: Context, id: Int, number: String, spoken: String, hangUpAfter: Boolean) {
+    private fun watch(
+        app: Context,
+        id: Int,
+        number: String,
+        spoken: String,
+        hangUpAfter: Boolean,
+        waitSeconds: Int
+    ) {
         finish()
         contextRef = app
         logId = id
         callNumber = number
         script = spoken
         hangUp = hangUpAfter
+        waitMs = waitSeconds * 1000L
         active = true
         startedAt = System.currentTimeMillis()
         answeredAt = 0L
+        spokeAt = 0L
+        passes = 0
         audio = app.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         speakerBefore = audio?.isSpeakerphoneOn ?: false
-        var listening = false
         try {
             val manager = app.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
             val state = object : PhoneStateListener() {
                 override fun onCallStateChanged(mode: Int, phoneNumber: String?) {
                     when (mode) {
-                        TelephonyManager.CALL_STATE_OFFHOOK -> onAnswered()
-                        TelephonyManager.CALL_STATE_IDLE -> {
-                            val passed = System.currentTimeMillis() - startedAt
-                            if (answeredAt > 0L || passed > 7000L) onEnded()
-                        }
+                        // OFF_HOOK يعني أن الطلب خرج، لا أن الطرف الآخر رد
+                        TelephonyManager.CALL_STATE_OFFHOOK -> markDialing()
+                        TelephonyManager.CALL_STATE_IDLE -> onLineClosed()
                     }
                 }
             }
             manager.listen(state, PhoneStateListener.LISTEN_CALL_STATE)
             listener = state
             tm = manager
-            listening = true
         } catch (_: Exception) {
-            listening = false
+            // بلا صلاحية حالة الهاتف: نعتمد على الوقت وحده
         }
-        if (!listening) {
-            // بلا صلاحية حالة الهاتف: نفترض الرد بعد مهلة قصيرة ونقرأ الطلب
-            handler.postDelayed({ if (active && answeredAt == 0L) onAnswered() }, FALLBACK_ANSWER_MS)
-        }
+        // الكلام بعد وقت الانتظار، لا قبل ذلك أبداً
+        handler.postDelayed({ beginSpeaking() }, waitMs)
         handler.postDelayed({ timeout() }, NO_ANSWER_MS)
     }
 
-    private fun onAnswered() {
+    /** الطلب خرج من الهاتف. لا نتكلم الآن؛ ننتظر حتى يمر وقت الانتظار. */
+    private fun markDialing() {
         if (!active || answeredAt > 0L) return
         answeredAt = System.currentTimeMillis()
         val app = contextRef ?: return
-        ActionLog.update(SecurePrefs.get(app), logId, LogStatus.TALKING, "بدأ قراءة الطلب")
-        runCatching { audio?.isSpeakerphoneOn = true }
-        handler.postDelayed({ speak() }, ANSWER_DELAY_MS)
+        ActionLog.update(
+            SecurePrefs.get(app), logId, LogStatus.CALLING,
+            "بدأ الرنين عند الطرف الآخر. أنتظر حتى الثانية ${waitMs / 1000} ثم أتكلم"
+        )
+    }
+
+    /** يبدأ القراءة بعد وقت الانتظار. */
+    private fun beginSpeaking() {
+        if (!active) return
+        val app = contextRef ?: return
+        ActionLog.update(
+            SecurePrefs.get(app), logId, LogStatus.TALKING,
+            "بدأ قراءة الطلب"
+        )
+        runCatching {
+            audio?.isSpeakerphoneOn = true
+            audio?.mode = AudioManager.MODE_IN_CALL
+        }
+        speak()
     }
 
     /**
@@ -176,7 +217,7 @@ object VoiceCallAgent {
             }
 
             override fun onDone(utteranceId: String?) {
-                handler.postDelayed({ if (active) hangUpCall() }, 2000L)
+                handler.postDelayed({ afterPass() }, SPEAK_GAP_MS)
             }
 
             override fun onError(utteranceId: String?) {
@@ -189,6 +230,17 @@ object VoiceCallAgent {
                 if (!retry) handler.postDelayed({ if (active) speak(true) }, 1500L)
             }
         })
+    }
+
+    /** بعد كل قراءة: قراءة ثانية، ثم الإغلاق. هكذا يسمع من يرد متأخراً الطلب كاملاً. */
+    private fun afterPass() {
+        if (!active) return
+        passes++
+        if (passes < FIRST_PASSES) {
+            speak()
+            return
+        }
+        hangUpCall()
     }
 
     private fun onEngineReady(status: Int, retry: Boolean) {
@@ -220,8 +272,8 @@ object VoiceCallAgent {
         if (queued != TextToSpeech.SUCCESS && !retry) {
             handler.postDelayed({ if (active) speak(true) }, 1500L)
         }
-        // احتياط: إن لم يصل حدث الانتهاء ننهي بعد تقدير المدة
-        handler.postDelayed({ if (active && spokeAt > 0L) hangUpCall() }, estimateMs(script))
+        // احتياط: إن لم يصل حدث الانتهاء ننتقل للقراءة التالية بعد تقدير المدة
+        handler.postDelayed({ if (active && spokeAt > 0L) afterPass() }, estimateMs(script))
     }
 
     private fun estimateMs(text: String): Long = (text.length * 90L + 9000L).coerceAtLeast(12_000L)
@@ -229,8 +281,8 @@ object VoiceCallAgent {
     private fun hangUpCall() {
         if (!active) return
         if (!hangUp) return
-        // لا نُغلق مكالمة ردّت فيها الجهة الأخرى قبل أن يبدأ الكلام
-        if (spokeAt == 0L) return
+        // لا نُغلق مكالمة قبل أن يبدأ الكلام ويُقرأ الطلب مرتين
+        if (spokeAt == 0L || passes < FIRST_PASSES) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             runCatching {
                 val telecom = contextRef?.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
@@ -241,7 +293,7 @@ object VoiceCallAgent {
     }
 
     private fun timeout() {
-        if (!active || answeredAt > 0L) return
+        if (!active || answeredAt > 0L || spokeAt > 0L) return
         val app = contextRef
         if (app != null) {
             ActionLog.update(SecurePrefs.get(app), logId, LogStatus.NO_ANSWER, "لم يُرد على المكالمة")
@@ -255,13 +307,30 @@ object VoiceCallAgent {
         finish()
     }
 
+    /** انتهت المكالمة من طرف الشبكة أو الطرف الآخر. لا نلمسها. */
+    private fun onLineClosed() {
+        if (!active) return
+        if (spokeAt > 0L) {
+            onEnded()
+            return
+        }
+        val app = contextRef
+        if (app != null && System.currentTimeMillis() - startedAt > 3000L) {
+            ActionLog.update(
+                SecurePrefs.get(app), logId, LogStatus.NO_ANSWER,
+                "انتهت المكالمة قبل أن يرد الطرف الآخر"
+            )
+        }
+        finish()
+    }
+
     private fun onEnded() {
         if (!active) return
         val app = contextRef
         val dur = if (answeredAt > 0L) (System.currentTimeMillis() - answeredAt) / 1000L else 0L
         if (app != null) {
             val prefs = SecurePrefs.get(app)
-            if (answeredAt > 0L) {
+            if (spokeAt > 0L) {
                 ActionLog.update(
                     prefs, logId, LogStatus.DONE,
                     "قيل الطلب، مدة المكالمة $dur ثانية", dur
@@ -288,6 +357,7 @@ object VoiceCallAgent {
         logId = 0
         answeredAt = 0L
         spokeAt = 0L
+        passes = 0
         callNumber = ""
         script = ""
         startedAt = 0L

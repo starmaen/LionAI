@@ -1145,7 +1145,8 @@ fun LionApp() {
         val ok = VoiceCallAgent.start(context, r.number, r.name, text, hangUp, sim)
         return if (ok) {
             val said = VoiceCallAgent.compose(prefs, r.name, text)
-            "📞 أتصل بـ ${r.name} (${r.number}) الآن، وأقول له:\n«$said»\n📋 سأسجّل النتيجة في سجل الرسائل والاتصالات."
+            val wait = VoiceCallAgent.waitSeconds(prefs)
+            "📞 أتصل بـ ${r.name} (${r.number}) الآن. يرن $wait ثانية حتى يرد ويفتح السماعة، ثم أقول له:\n«$said»\n📋 سأسجّل النتيجة في سجل الرسائل والاتصالات."
         } else {
             startCall(r.number)
             "📞 فتحت شاشة الاتصال بـ ${r.name} (${r.number})."
