@@ -181,7 +181,9 @@ object VoiceCallAgent {
         }
         tts = engine
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) {}
+            override fun onStart(utteranceId: String?) {
+                // لا شيء مطلوب عند بدء القراءة
+            }
             override fun onDone(utteranceId: String?) {
                 handler.postDelayed({ if (active) hangUpCall() }, 2000L)
             }
