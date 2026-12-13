@@ -4,6 +4,8 @@ import org.junit.Test
 import android.content.SharedPreferences
 import com.lion.ai.agent.*
 
+// This test double intentionally ignores listeners and applies edits immediately.
+@Suppress("EmptyElseBlock", "EmptyFunctionBlock")
 private class FakeCommsPrefs : SharedPreferences {
     private val data = mutableMapOf<String, Any>()
     override fun getAll(): MutableMap<String, *> = data.toMutableMap()
