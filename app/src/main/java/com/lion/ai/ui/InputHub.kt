@@ -1033,9 +1033,9 @@ internal fun LionComposer(
                             Spacer(Modifier.width(2.dp))
                             IconButton(
                                 onClick = onChooseModel,
-                                modifier = Modifier.size(34.dp).semantics { contentDescription = "اختيار المزود" }
+                                modifier = Modifier.size(48.dp).semantics { contentDescription = "اختيار المزود" }
                             ) {
-                                Icon(Icons.Filled.ArrowDropDown, null, tint = Color(0xFF8B8B8B), modifier = Modifier.size(24.dp))
+                                Icon(Icons.Filled.ArrowDropDown, null, tint = Color(0xFFEDEDED), modifier = Modifier.size(28.dp))
                             }
                             Spacer(Modifier.width(4.dp))
                             SoftCircleButton(onClick = onAttachFile, description = "إرفاق صورة أو ملف") {
@@ -1086,6 +1086,8 @@ private fun ChatOptionsBubble(
             shape = bubble,
             modifier = Modifier
                 .height(36.dp)
+                // Keep enough room for the neighbouring arrow's full touch target on small screens.
+                .widthIn(max = 105.dp)
                 .border(1.dp, tint.copy(alpha = 0.45f), bubble)
                 .clickable { open = true }
                 .semantics { contentDescription = "خيارات المحادثة" }
@@ -1093,7 +1095,8 @@ private fun ChatOptionsBubble(
             Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(mode.icon, fontSize = 14.sp)
                 Spacer(Modifier.width(6.dp))
-                Text(mode.short, color = tint.copy(alpha = 0.92f), fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                Text(mode.short, color = tint.copy(alpha = 0.92f), fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.background(Color(0xFF1E1E1E))) {

@@ -98,9 +98,7 @@ object OperationsRoom {
 
     /** تعمل فقط في «تلقائي» (وليس يدوياً ولا موقعاً مختاراً صراحة) وبعد تفعيلها من الإعدادات. */
     fun enabled(prefs: SharedPreferences): Boolean =
-        prefs.getBoolean(PREF_ENABLED, false) &&
-            !RoutePolicy.isManual(prefs) &&
-            !WebChatRuntime.handles(RoutePolicy.selectedProvider(prefs))
+        prefs.getBoolean(PREF_ENABLED, false) && !RoutePolicy.isManual(prefs)
 
     /** تصنيف «معقد/هام» مقابل «قياسي»: المعقد وحده يدخل الغرفة. */
     fun isComplex(prompt: String, kind: TaskKind, chatMode: ChatMode, agent: Boolean): Boolean {
@@ -127,19 +125,22 @@ object OperationsRoom {
 
     /** مشاركو API: ما اختاره المستخدم، وإلا أفضل المتاح للتطوير. */
     fun apiMembers(prefs: SharedPreferences): List<String> {
-        val chosen = chosenIds(prefs).filter { !WebChatRuntime.handles(it) && SmartRouter.available(prefs, it) }
+        val chosen = chosenIds(prefs).filter { AutoProviderPool.allows(prefs, it) && !WebChatRuntime.handles(it) && SmartRouter.available(prefs, it) }
         if (chosen.isNotEmpty()) return chosen.take(MAX_API)
         return SmartRouter.candidates(TaskKind.DEV).map { it.provider }
-            .filter { !WebChatRuntime.handles(it) && SmartRouter.available(prefs, it) }
+            .filter { AutoProviderPool.allows(prefs, it) && !WebChatRuntime.handles(it) && SmartRouter.available(prefs, it) }
             .distinct().take(MAX_API)
     }
 
     /** مشاركو الويب: ما اختاره المستخدم، وإلا المتقدمة المذكورة التي نجحت جلساتها. */
     fun webMembers(prefs: SharedPreferences): List<String> {
-        val chosen = chosenIds(prefs).filter { WebChatRuntime.isWeb(it) && SmartRouter.available(prefs, it) }
+        val chosen = chosenIds(prefs).filter {
+            AutoProviderPool.allows(prefs, it) && WebChatRuntime.isWeb(it) && SmartRouter.available(prefs, it) &&
+                prefs.getBoolean("web_session_verified_$it", false)
+        }
         if (chosen.isNotEmpty()) return chosen.take(MAX_WEB)
         return PREFERRED_WEB.filter {
-            WebChatRuntime.isWeb(it) && SmartRouter.available(prefs, it) &&
+            AutoProviderPool.allows(prefs, it) && WebChatRuntime.isWeb(it) && SmartRouter.available(prefs, it) &&
                 prefs.getBoolean("web_session_verified_$it", false)
         }.take(MAX_WEB)
     }

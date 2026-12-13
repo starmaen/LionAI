@@ -2,6 +2,7 @@ package com.lion.ai
 
 import org.junit.Assert.*
 import org.junit.Test
+import com.lion.ai.agent.AutoProviderPool
 import com.lion.ai.agent.AgentSession
 import com.lion.ai.agent.ProviderStick
 import com.lion.ai.agent.Route
@@ -13,7 +14,9 @@ import com.lion.ai.tools.AiTools
 class ContinuityRoutingTest {
     private fun prefs() = FakePrefs().also { it.edit().putBoolean("auto_route",true)
         .putString("provider","gemini").putString("api_key_openai","test-key")
-        .putString("api_key_gemini","test-key").apply() }
+        .putString("api_key_gemini","test-key").apply()
+        AutoProviderPool.save(it, setOf("gemini", "openai", "groq", "deepseek", "mistral"))
+    }
     @Test fun healthyProviderAndModelRemainPinnedAcrossTaskTypesAndCompletion() {
         val p=prefs();ProviderStick.set(p,"chatA","openai","pinned-model")
         val ranked=listOf(Route("gemini","new-choice"),Route("openai","different-model"))

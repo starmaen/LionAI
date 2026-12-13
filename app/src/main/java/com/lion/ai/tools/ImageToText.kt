@@ -35,7 +35,7 @@ object ImageToText {
         val ready = ORDER.filter { p ->
             val key = prefs.getString("api_key_$p", "").orEmpty()
             val model = prefs.getString("model_$p", "").orEmpty()
-            key.isNotBlank() && LlmClient.supportsVision(p, model)
+            com.lion.ai.agent.AutoProviderPool.allows(prefs, p) && key.isNotBlank() && LlmClient.supportsVision(p, model)
         }
         return if (preferred != null && preferred in ready) listOf(preferred) + ready.filter { it != preferred } else ready
     }

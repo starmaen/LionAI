@@ -2,6 +2,7 @@ package com.lion.ai.agent
 import android.content.SharedPreferences
 import java.util.Locale
 import com.lion.ai.providers.PROVIDERS
+import com.lion.ai.providers.ProviderGroup
 import com.lion.ai.providers.providerEnabled
 import com.lion.ai.providers.providerInfo
 import com.lion.ai.web.WebChatRuntime
@@ -417,7 +418,7 @@ object SmartRouter {
     /** هل يوجد نموذج قوي متاح فعلاً لهذا النوع؟ (العام قد يصبح صارماً في وضع الدقة) */
     fun hasTrusted(prefs: SharedPreferences, kind: TaskKind): Boolean =
         (isStrict(kind) || kind == TaskKind.GENERAL) && candidates(kind).any {
-            available(prefs, it.provider) && isReliableModel(it.provider, it.model)
+            AutoProviderPool.allows(prefs, it.provider) && available(prefs, it.provider) && isReliableModel(it.provider, it.model)
         }
 
     fun available(prefs: SharedPreferences, provider: String): Boolean {
@@ -474,7 +475,21 @@ object SmartRouter {
             WebChatRuntime.routes(prefs)
         }
         val webFirst = strict || kind == TaskKind.DEV
-        val merged = if (webFirst) webRoutes + candidates(kind) else candidates(kind) + webRoutes
+        val initial = if (webFirst) webRoutes + candidates(kind) else candidates(kind) + webRoutes
+        // Automatic mode uses only the explicit user allow-list; include selected API providers
+        // even if they are absent from the hard-coded task ranking.
+        val pool = if (RoutePolicy.isManual(prefs)) null else AutoProviderPool.validIds(prefs)
+        if (pool != null && pool.size !in AutoProviderPool.MIN..AutoProviderPool.MAX) return emptyList()
+        val selectedExtras = if (pool == null || kind == TaskKind.VISION || kind == TaskKind.IMAGE_EDIT) emptyList()
+        else PROVIDERS.filter {
+            it.id in pool && (it.group == ProviderGroup.API ||
+                (it.group == ProviderGroup.WEB && prefs.getBoolean(WebChatRuntime.CENTRAL, true) &&
+                    prefs.getBoolean("web_session_verified_${it.id}", false)))
+        }.map {
+            if (it.group == ProviderGroup.WEB) Route(it.id, WebChatRuntime.model(prefs, it.id), Channel.WEB)
+            else Route(it.id, prefs.getString("model_${it.id}", "").orEmpty().ifBlank { it.defaultModel })
+        }
+        val merged = (initial + selectedExtras).filter { pool == null || it.provider in pool }
         // مزود نفدت حصته/يُبرَّد: لا نضيّع محاولة عليه إن وُجد بديل (يُستبعد حتى ينتهي تبريده).
         val usable = merged.filter { available(prefs, it.provider) }
         val notCooling = usable.filterNot { QuotaGuard.isCooling(it.provider) }
@@ -487,6 +502,7 @@ object SmartRouter {
                 mode == AnswerMode.PRECISE || kind == TaskKind.DEV
             )
         val base = when {
+            strict && pool != null -> reliableRoutes + availableRoutes.filterNot { it in reliableRoutes }
             strict -> reliableRoutes.ifEmpty { availableRoutes }
             preferReliable && reliableRoutes.isNotEmpty() ->
                 reliableRoutes + availableRoutes.filterNot { r -> reliableRoutes.any { it == r } }
@@ -494,6 +510,7 @@ object SmartRouter {
         }
         val routes = base.distinctBy { it.provider }
         val maxAttempts = when {
+            pool != null -> pool.size
             fastOnly -> 2
             kind == TaskKind.VISION || kind == TaskKind.IMAGE_EDIT -> 3
             // مهام التطوير بجلسة محفوظة تنتقل بين المزودات بلا فقدان: نسمح بمحاولات أكثر عند نفاد الحصص.

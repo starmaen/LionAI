@@ -5,6 +5,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.lion.ai.agent.AutoProviderPool
 import com.lion.ai.tools.ImageToText
 import com.lion.ai.tools.ImageTools
 
@@ -57,10 +58,13 @@ class ImageToolsTest {
             "api_key_gemini" to "k1", "api_key_openai" to "k2", "api_key_deepseek" to "k3",
             "api_key_groq" to "k4", "model_groq" to "llama-3.3-70b-versatile"
         ))
+        AutoProviderPool.save(prefs, setOf("gemini", "openai", "deepseek", "groq", "mistral"))
         val order = ImageToText.candidates(prefs)
         assertEquals(listOf("gemini", "openai", "deepseek"), order)
         assertEquals(listOf("openai", "gemini", "deepseek"), ImageToText.candidates(prefs, preferred = "openai"))
         assertEquals(order, ImageToText.candidates(prefs, preferred = "groq"))
+        AutoProviderPool.save(prefs, setOf("gemini", "deepseek", "groq", "mistral", "claude"))
+        assertEquals(listOf("gemini", "deepseek"), ImageToText.candidates(prefs, preferred = "openai"))
         assertTrue(ImageToText.candidates(FakePrefs()).isEmpty())
     }
 }

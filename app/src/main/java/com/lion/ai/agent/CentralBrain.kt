@@ -166,11 +166,11 @@ object CentralBrain {
     /** أفضل مدقق متاح: مزود آخر موثوق، وإلا أي مزود آخر متاح. */
     fun judgeRoute(prefs: SharedPreferences, kind: TaskKind, answer: Route, planned: List<Route>): Route? {
         if (WebChatRuntime.handles(answer.provider)) return null
-        val others = planned.filter { it.provider != answer.provider }
+        val others = planned.filter { it.provider != answer.provider && AutoProviderPool.allows(prefs, it.provider) }
         others.firstOrNull { SmartRouter.isReliableModel(it.provider, it.model) }?.let { return it }
         others.firstOrNull()?.let { return it }
         val extras = SmartRouter.candidates(kind)
-            .filter { SmartRouter.available(prefs, it.provider) && it.provider != answer.provider }
+            .filter { AutoProviderPool.allows(prefs, it.provider) && SmartRouter.available(prefs, it.provider) && it.provider != answer.provider }
         return extras.firstOrNull { SmartRouter.isReliableModel(it.provider, it.model) }
             ?: extras.firstOrNull()
     }
@@ -191,7 +191,7 @@ object CentralBrain {
         val preferred = SmartRouter.candidates(kind).associateBy { it.provider }
         return PROVIDERS
             .filter { it.group == ProviderGroup.API || (it.group == ProviderGroup.WEB && prefs.getBoolean(WebChatRuntime.CENTRAL, true) && prefs.getBoolean("web_session_verified_${it.id}", false)) }
-            .filter { SmartRouter.available(prefs, it.id) && it.id !in plannedProviders }
+            .filter { AutoProviderPool.allows(prefs, it.id) && SmartRouter.available(prefs, it.id) && it.id !in plannedProviders }
             .map { info ->
                 val model = preferred[info.id]?.model?.takeIf { it.isNotBlank() }
                     ?: prefs.getString("model_${info.id}", "")?.takeIf { it.isNotBlank() }

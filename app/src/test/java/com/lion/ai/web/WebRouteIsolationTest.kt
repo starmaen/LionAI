@@ -12,10 +12,10 @@ import com.lion.ai.agent.TaskKind
 import com.lion.ai.providers.FailoverPolicy
 
 class WebRouteIsolationTest {
-    @Test fun explicitWebsiteSelectionNeverFallsBackToApiInAnyRoutingMode() {
-        for (auto in listOf(false, true)) for (assist in listOf(false, true)) {
+    @Test fun manualWebsiteSelectionNeverFallsBackToApi() {
+        for (assist in listOf(false, true)) {
             val prefs = FakePrefs()
-            prefs.edit().putString("provider", "arena").putBoolean("auto_route", auto)
+            prefs.edit().putString("provider", "arena").putBoolean("auto_route", false)
                 .putBoolean("manual_assist", assist).putString("api_key_gemini", "configured").apply()
             val plan = RoutePolicy.appPlan(prefs, TaskKind.GENERAL, AnswerMode.BALANCED, chatId = "test")
             assertEquals(listOf("arena"), plan.map { it.provider })
@@ -24,13 +24,12 @@ class WebRouteIsolationTest {
             assertNull(CentralBrain.judgeRoute(prefs, TaskKind.GENERAL, plan.single(), plan))
         }
     }
-    @Test fun localProxyUsesTheSameWebOnlyRule() {
+    @Test fun localProxyAutomaticRequiresAnExplicitPool() {
         val prefs = FakePrefs()
         prefs.edit().putString("provider", "local_proxy").putString("local_proxy_backend", "arena")
             .putBoolean("auto_route", true).apply()
         val plan = RoutePolicy.serverPlan(prefs, TaskKind.GENERAL, AnswerMode.BALANCED, ChatMode.GENERAL, "test")
-        assertEquals(listOf("arena"), plan.map { it.provider })
-        assertEquals(Channel.WEB, plan.single().via)
+        assertTrue(plan.isEmpty())
     }
 
     /** أُعيد بعد أن ألحق 96e0b79 بدائل الفشل خلف صفحة الويب فانكسر العزل (سبق واستُبعد الاختبار من CI). */

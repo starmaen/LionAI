@@ -145,7 +145,7 @@ object RoutePolicy {
         // بدائل فشل من مزودات API. إن كانت الصفحة بطيئة أو تحتاج تسجيل دخول فالمهمة تبقى عليها
         // (يظهر سبب الفشل للمستخدم) ولا تُنفَّذ بصمت على مزود آخر. قنوات الفشل للمزودات API
         // تعمل عبر assistEnabled/rescueRoutes في LionApp ولا تمس هذا الفرع.
-        if (WebChatRuntime.handles(chosen.provider)) return listOf(chosen.copy(via = Channel.WEB))
+        if (isManual(prefs) && WebChatRuntime.handles(chosen.provider)) return listOf(chosen.copy(via = Channel.WEB))
         if (isManual(prefs)) {
             ProviderStick.clear(prefs, chatId)
             // Keep LastRoute so a later return to auto stays on the working provider.
@@ -160,6 +160,7 @@ object RoutePolicy {
                 .distinctBy { it.provider + "|" + it.via }
                 .take(8)
         }
+        if (!AutoProviderPool.isValid(prefs)) return emptyList()
         // التلقائي: العقل المركزي يختار المزود الأنسب، ثم يوسّعه عبر كل قناة مفعّلة
         // قبل الانتقال إلى مزود آخر — فلا يُستبدل مزود قوي لمجرّد تعطّل طريق واحد إليه.
         val ranked = applySticky(
@@ -167,22 +168,16 @@ object RoutePolicy {
             CentralBrain.rankRoutes(
                 prefs, kind,
                 SmartRouter.plan(prefs, kind, mode)
-                    .filterNot { it.provider == LOCAL_PROXY || it.provider == CUSTOM },
+                    .filterNot { it.provider == LOCAL_PROXY },
                 chatMode
             )
         )
         val central = mutableListOf<Route>()
-        for (candidate in ranked.take(3)) {
+        for (candidate in ranked.filter { AutoProviderPool.allows(prefs, it.provider) }.take(AutoProviderPool.MAX)) {
             central += channelVariants(prefs, candidate, allowLocal = false)
         }
-        // الخادم المحلي شبكة الأمان الأخيرة: يدير داخله سلسلة البدائل كاملة.
-        if (channelEnabled(prefs, Channel.LOCAL) && LocalAIProxy.isRunning()) {
-            central += Route(LOCAL_PROXY, "", Channel.LOCAL)
-        }
-        return central
-            .distinctBy { it.provider + "|" + it.via }
-            .take(8)
-            .ifEmpty { listOf(chosen.copy(via = Channel.DIRECT)) }
+        // No implicit local proxy: its backend may be outside the explicit allow-list.
+        return central.distinctBy { it.provider + "|" + it.via }
     }
 
     /**
@@ -196,7 +191,10 @@ object RoutePolicy {
         val stick = ProviderStick.get(prefs, chatId)
             ?: LastRoute.get(prefs, chatId)?.provider
             ?: return routes
-        if (stick == LOCAL_PROXY || stick == CUSTOM) return routes
+        if (stick == LOCAL_PROXY || !AutoProviderPool.allows(prefs, stick)) return routes
+        if (!isManual(prefs) && WebChatRuntime.isWeb(stick) &&
+            (!prefs.getBoolean(WebChatRuntime.CENTRAL, true) ||
+                !prefs.getBoolean("web_session_verified_$stick", false))) return routes
         WebGateway.load(prefs)
         // Skip only when the provider is disabled or has no key — not because another chat saw a blip.
         if (!SmartRouter.available(prefs, stick)) return routes
@@ -229,18 +227,19 @@ object RoutePolicy {
         val manual = isManual(prefs)
         val assist = assistEnabled(prefs)
         val chosen = serverBackendRoute(prefs)
-        if (WebChatRuntime.handles(chosen.provider)) return listOf(chosen.copy(via = Channel.WEB))
+        if (manual && WebChatRuntime.handles(chosen.provider)) return listOf(chosen.copy(via = Channel.WEB))
+        if (!manual && !AutoProviderPool.isValid(prefs)) return emptyList()
         if (manual) ProviderStick.clear(prefs, chatId)
         val central = applySticky(
             prefs, kind, chatId,
-            SmartRouter.plan(prefs, kind, mode).filterNot { it.provider == LOCAL_PROXY || it.provider == CUSTOM }
+            SmartRouter.plan(prefs, kind, mode).filterNot { it.provider == LOCAL_PROXY }
         )
         val expand = CentralBrain.policy(kind, chatMode, central = true).expandFallbacks
         // اليدوي: المزود المختار أولاً ثم بدائل عند فشله فقط إن فعّل المستخدم المساعدة.
         // التلقائي: العقل المركزي ثم البدائل.
         val rescue = if ((manual && assist) || (!manual && expand)) {
             CentralBrain.rescueRoutes(prefs, kind, if (manual) listOf(chosen) else central, image = image)
-                .filterNot { it.provider == LOCAL_PROXY || it.provider == CUSTOM }
+                .filterNot { it.provider == LOCAL_PROXY }
         } else {
             emptyList()
         }
@@ -256,18 +255,12 @@ object RoutePolicy {
             // لا تعِد إضافة chosen المباشر هنا: ربما أوقف المستخدم القناة المباشرة عمداً.
             manualChain + rescue
         } else {
-            combine(
-                manual = false,
-                assist = true,
-                chosen = chosen,
-                central = central,
-                rescue = rescue,
-                limit = 6
-            )
+            (central + rescue).filter { AutoProviderPool.allows(prefs, it.provider) }
+                .distinctBy { it.provider }.take(AutoProviderPool.MAX)
         }
         return routes
             .distinctBy { it.provider + "|" + it.via }
-            .filterNot { it.provider == LOCAL_PROXY || it.provider == CUSTOM }
+            .filterNot { it.provider == LOCAL_PROXY }
     }
 
     /** دمج محاولات التنفيذ دون إسقاط القنوات المختلفة للمزود نفسه. */
@@ -290,7 +283,7 @@ object RoutePolicy {
         limit: Int = 6
     ): List<Route> {
         val routes = when {
-            !manual -> central.ifEmpty { listOf(chosen) } + rescue
+            !manual -> central + rescue
             !assist -> listOf(chosen)
             else -> listOf(chosen) + central + rescue
         }

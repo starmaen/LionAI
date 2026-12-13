@@ -60,7 +60,7 @@ class RoutePolicyTest {
     }
 
     @Test
-    fun automaticFallsBackToChosenWhenCentralIsEmpty() {
+    fun automaticDoesNotFallBackToAnUnselectedChosenProvider() {
         val plan = RoutePolicy.combine(
             manual = false,
             assist = false,
@@ -68,7 +68,7 @@ class RoutePolicyTest {
             central = emptyList(),
             rescue = emptyList()
         )
-        assertEquals(listOf(chosen), plan)
+        assertTrue(plan.isEmpty())
     }
 
     @Test

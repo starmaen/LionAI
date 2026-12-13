@@ -1,7 +1,9 @@
 package com.lion.ai.ui
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -10,7 +12,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Checkbox
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -49,16 +54,11 @@ import com.lion.ai.providers.PROVIDERS
 import com.lion.ai.providers.ProviderGroup
 import com.lion.ai.providers.ProviderInfo
 import com.lion.ai.providers.ProviderProbe
+import com.lion.ai.providers.ProviderHealth
+import com.lion.ai.agent.AutoProviderPool
 import com.lion.ai.providers.UserPlatforms
 import com.lion.ai.providers.providerInfo
 import com.lion.ai.web.supportsAppChat
-
-/** المنصة = العائلة: كل مزودي OpenCode منصة واحدة، وغيرها منصة لكل مزود. تظهر المنصات الجديدة تلقائياً. */
-private fun platformKey(info: ProviderInfo): String =
-    if (info.id.startsWith("opencode")) "opencode" else info.id
-
-private fun platformName(key: String, members: List<ProviderInfo>): String =
-    if (key == "opencode") "OpenCode" else members.first().label
 
 /** أقسام القائمة: لون واحد هادئ لكل تصنيف بدل لون عشوائي لكل منصة. */
 private enum class PickerSection(val icon: String, val title: String, val color: Color) {
@@ -68,7 +68,7 @@ private enum class PickerSection(val icon: String, val title: String, val color:
     MEDIA("🎨", "الوسائط", Color(0xFFEDEDED))
 }
 
-private fun sectionOf(members: List<ProviderInfo>): PickerSection = when (members.first().group) {
+private fun sectionOf(info: ProviderInfo): PickerSection = when (info.group) {
     ProviderGroup.LION -> PickerSection.LION
     ProviderGroup.WEB -> PickerSection.WEB
     ProviderGroup.MEDIA -> PickerSection.MEDIA
@@ -105,278 +105,187 @@ internal fun ModelPickerSheet(
     onChooseProvider: (ProviderInfo) -> Unit,
     onChooseModel: (ProviderInfo, String) -> Unit,
     onOpenSettings: () -> Unit,
-    canProbe: (ProviderInfo) -> Boolean = { it.webviewUrl == null && it.group != ProviderGroup.LION }
+    canProbe: (ProviderInfo) -> Boolean = { it.group == ProviderGroup.API || it.group == ProviderGroup.WEB }
 ) {
-    val gold = Color(0xFFEDEDED)
-    val muted = Color(0xFF9A9A9A)
-    val sheetContext = LocalContext.current
-    val sheetPrefs = remember { SecurePrefs.get(sheetContext) }
+    val context = LocalContext.current
+    val prefs = remember { SecurePrefs.get(context) }
+    val muted = Color(0xFFAAAAAA)
     var refresh by remember { mutableIntStateOf(0) }
     var showAdd by remember { mutableStateOf(false) }
     var deleteId by remember { mutableStateOf<String?>(null) }
-    // قراءة مقصودة لحالة refresh: تجبر Compose على إعادة بناء القائمة بعد إضافة/حذف منصة
-    @Suppress("UnusedPrivateProperty")
-    val refreshTick = refresh
-    val families = PROVIDERS
-        .filter { it.supportsAppChat && enabled(it.id) }
-        .groupBy { platformKey(it) }
-    val initial: Set<String> =
-        if (autoRoute) emptySet() else setOf(platformKey(providerInfo(selectedProvider)))
-    var expanded by remember { mutableStateOf(initial) }
-
-    // حالة الفحص: النتيجة المحفوظة تظهر فوراً، ثم يحدّثها الفحص التلقائي أو زر التحديث.
+    var expanded by remember { mutableStateOf<String?>(null) }
+    var pool by remember { mutableStateOf(AutoProviderPool.selected(prefs)) }
     val results = remember { mutableStateMapOf<String, ProviderProbe.Result>() }
     val checking = remember { mutableStateMapOf<String, Boolean>() }
-    val probeScope = rememberCoroutineScope()
-    val probeList = families.values.flatten().filter(canProbe)
-    fun runProbe(force: Boolean) {
-        val todo = probeList.filter { info ->
-            checking[info.id] != true &&
-                (force || !ProviderProbe.isFresh(results[info.id]))
-        }
-        if (todo.isEmpty()) return
-        probeScope.launch {
-            ProviderProbe.checkAll(
-                sheetPrefs, todo,
-                onStart = { checking[it] = true },
-                onResult = { id, r -> results[id] = r; checking.remove(id) }
-            )
-        }
+    val scope = rememberCoroutineScope()
+    val providers = remember(refresh) {
+        PROVIDERS.filter { it.supportsAppChat }
+            .sortedBy { sectionOf(it).ordinal }
     }
-    LaunchedEffect(Unit) {
-        probeList.forEach { info -> ProviderProbe.cached(sheetPrefs, info.id)?.let { results[info.id] = it } }
-        runProbe(force = false)
+    val existingIds = remember(providers) { providers.filter(AutoProviderPool::eligible).map { it.id }.toSet() }
+    val eligibleIds = remember(providers) { providers.filter { AutoProviderPool.eligible(it) && enabled(it.id) }.map { it.id }.toSet() }
+    LaunchedEffect(existingIds) {
+        // Removed providers cannot be unchecked in the UI; drop only those obsolete IDs.
+        val remaining = pool.intersect(existingIds)
+        if (remaining != pool && AutoProviderPool.save(prefs, remaining)) pool = remaining
+    }
+    val visiblePool = pool.intersect(eligibleIds)
+    val validCount = visiblePool.size in AutoProviderPool.MIN..AutoProviderPool.MAX
+
+    // Load prior results on IO; opening the sheet never starts dozens of paid network requests.
+    LaunchedEffect(providers) {
+        val cached = withContext(Dispatchers.IO) {
+            providers.mapNotNull { info -> ProviderProbe.cached(prefs, info.id)?.let { info.id to it } }
+        }
+        cached.forEach { (id, result) -> if (checking[id] != true && results[id] == null) results[id] = result }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = Color(0xFF1A1A1A)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 12.dp)
-        ) {
-            if (showAdd) {
-                AddPlatformDialog(prefs = sheetPrefs, onDismiss = { showAdd = false }, onAdded = { refresh++ })
+    fun toggle(id: String, checked: Boolean) {
+        val next = if (checked) pool + id else pool - id
+        if (AutoProviderPool.save(prefs, next)) pool = next
+    }
+
+    fun probe(info: ProviderInfo) {
+        if (checking[info.id] == true) return
+        checking[info.id] = true
+        scope.launch {
+            try {
+                ProviderProbe.checkAll(prefs, listOf(info),
+                    onStart = { checking[it] = true },
+                    onResult = { id, result -> results[id] = result; checking.remove(id) })
+            } finally {
+                checking.remove(info.id)
             }
-            Text(
-                "اختر المنصة والموديل",
-                color = gold,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-            )
-            Text(
-                "اضغط اسم المنصة لعرض موديلاتها، ثم اختر الموديل مباشرة. اليدوي لا يبدّل مزودك إلا إذا فعّلت المساعدة من الإعدادات.",
-                color = muted,
-                fontSize = 11.sp,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
-            )
-            val busy = checking.isNotEmpty()
-            val okCount = probeList.count { results[it.id]?.state == ProviderProbe.State.OK }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    if (busy) "جارٍ الفحص… (${checking.size} متبقٍ)"
-                    else "✔ $okCount يعمل من ${probeList.size} مزود",
-                    color = muted,
-                    fontSize = 12.sp,
-                    modifier = Modifier.weight(1f)
-                )
-                TextButton(onClick = { runProbe(force = true) }, enabled = !busy) {
-                    Text("تحديث وفحص", color = gold, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (autoRoute) Color(0xFF1A1A1A) else Color(0xFF222222))
-                    .clickable { onChooseAuto() }
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                RadioButton(
-                    selected = autoRoute,
-                    onClick = onChooseAuto,
-                    colors = RadioButtonDefaults.colors(selectedColor = gold)
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("تلقائي (العقل المركزي)", color = gold, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    Text(
-                        "يختار الأنسب لكل سؤال ويجرّب بديلاً إذا فشل، والحوار يبقى واحداً",
-                        color = muted,
-                        fontSize = 11.sp
-                    )
-                }
-            }
-            val ordered = families.entries.sortedBy { sectionOf(it.value).ordinal }
-            var lastSection: PickerSection? = null
-            ordered.forEach { (key, members) ->
-                val section = sectionOf(members)
-                if (section != lastSection) {
-                    lastSection = section
-                    PickerSectionHeader(section, ordered.count { sectionOf(it.value) == section })
-                }
-                val color = section.color
-                val open = key in expanded
-                val selectedHere = !autoRoute && members.any { it.id == selectedProvider }
-                val rowsCount = members.sumOf { info ->
-                    val models = modelsFor(info)
-                    if (models.isEmpty()) 1 else (listOf(modelFor(info)) + models).distinct().size
-                }
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 4.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xFF202020))
-                        .animateContentSize()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { expanded = if (open) expanded - key else expanded + key }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Spacer(
-                            Modifier
-                                .width(4.dp)
-                                .height(22.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(color)
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                platformName(key, members),
-                                color = Color(0xFFEDEDED),
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                if (selectedHere) "✓ مختارة · $rowsCount موديل" else "$rowsCount موديل",
-                                color = if (selectedHere) color else muted,
-                                fontSize = 11.sp
-                            )
-                            val probed = members.filter(canProbe)
-                            val bad = probed.firstOrNull { results[it.id]?.state != ProviderProbe.State.OK && results[it.id] != null }
-                            val anyOk = probed.any { results[it.id]?.state == ProviderProbe.State.OK }
-                            if (!anyOk && bad != null && probed.none { checking[it.id] == true }) {
-                                Text(
-                                    results[bad.id]?.note.orEmpty().ifBlank { "فشل الفحص" }.take(70),
-                                    color = if (results[bad.id]?.state == ProviderProbe.State.LIMITED)
-                                        Color(0xFFEDEDED) else Color(0xFFEDEDED),
-                                    fontSize = 10.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+        }
+    }
+
+    if (showAdd) {
+        AddPlatformDialog(prefs = prefs, onDismiss = { showAdd = false }, onAdded = { refresh++ })
+    }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = Color(0xFF1A1A1A)) {
+        LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 680.dp)) {
+            item(key = "header") {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text("اختيار المزود والموديل", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("اضغط المزود لعرض موديلاته. زر فحص يرسل طلباً قصيراً وقد يستهلك من الحصة؛ النتيجة آخر فحص وليست ضماناً دائماً.",
+                        color = muted, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().clickable(enabled = validCount, onClick = onChooseAuto)) {
+                        RadioButton(selected = autoRoute, onClick = null,
+                            enabled = validCount, colors = RadioButtonDefaults.colors(selectedColor = Color.White))
+                        Column(Modifier.weight(1f)) {
+                            Text("الوضع التلقائي · ${visiblePool.size}/10", color = Color.White, fontWeight = FontWeight.Bold)
+                            Text(if (validCount) "يستخدم المحددين فقط. اضغط لتفعيل التلقائي."
+                                else "ضع علامة على 5 إلى 10 مزودين؛ الاختيار لا يعني الجاهزية (مفتاح أو جلسة ويب مفعّلة ومتحقق منها).",
+                                color = if (validCount) muted else Color(0xFFFFC66D), fontSize = 11.sp)
                         }
-                        ProbeBadge(
-                            probed = members.filter(canProbe),
-                            results = results,
-                            checking = checking
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (open) "▴" else "▾", color = color, fontSize = 16.sp)
                     }
-                    if (open) {
-                        members.forEach { info ->
-                            val configured = modelFor(info)
-                            val models = modelsFor(info)
-                            val options = if (models.isEmpty()) {
-                                listOf(configured)
-                            } else {
-                                (listOf(configured) + models).distinct().filter { it.isNotBlank() }
+                }
+            }
+            var last: PickerSection? = null
+            providers.forEach { info ->
+                val section = sectionOf(info)
+                if (section != last) {
+                    last = section
+                    item(key = "section_${section.name}") {
+                        PickerSectionHeader(section, providers.count { sectionOf(it) == section })
+                    }
+                }
+                item(key = "provider_${info.id}") {
+                    val result = results[info.id]
+                    val status = when {
+                        !enabled(info.id) -> "معطّل في الإعدادات"
+                        checking[info.id] == true -> "جارٍ الفحص…"
+                        result == null -> "لم يُفحص"
+                        else -> {
+                            val state = when (result.state) {
+                                ProviderProbe.State.OK -> "نجح آخر فحص"
+                                ProviderProbe.State.LIMITED -> "حصة محدودة"
+                                ProviderProbe.State.FAIL -> "فشل آخر فحص"
                             }
-                            if (members.size > 1) {
-                                Text(
-                                    info.shortName,
-                                    color = color.copy(alpha = 0.7f),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(start = 36.dp, end = 14.dp, top = 6.dp)
-                                )
-                            }
-                            options.forEach { model ->
-                                val picked = !autoRoute && selectedProvider == info.id && model == configured
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            if (models.isEmpty()) onChooseProvider(info) else onChooseModel(info, model)
-                                        }
-                                        .padding(start = 26.dp, end = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    RadioButton(
-                                        selected = picked,
-                                        onClick = {
-                                            if (models.isEmpty()) onChooseProvider(info) else onChooseModel(info, model)
-                                        },
-                                        colors = RadioButtonDefaults.colors(selectedColor = color)
-                                    )
-                                    Text(
-                                        model,
-                                        color = if (picked) Color.White else Color(0xFFD0D0D0),
-                                        fontSize = 13.sp,
-                                        fontWeight = if (picked) FontWeight.SemiBold else FontWeight.Normal,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                            }
+                            state + " · " + ProviderHealth.ageLabel(result.atMs) +
+                                (if (result.model.isNotBlank()) " · " + result.model else "") +
+                                (if (!ProviderProbe.isFresh(result)) " · قديم" else "") +
+                                (if (result.note.isNotBlank()) " · " + result.note.take(100) else "")
                         }
-                        if (key.startsWith(UserPlatforms.PREFIX)) {
-                            if (deleteId == key) {
+                    }
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp)
+                        .clip(RoundedCornerShape(12.dp)).background(Color(0xFF242424))) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            if (AutoProviderPool.eligible(info)) {
+                                Checkbox(checked = info.id in pool,
+                                    onCheckedChange = { toggle(info.id, it) },
+                                    enabled = info.id in pool || (enabled(info.id) && pool.size < AutoProviderPool.MAX))
+                            } else Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f).clickable {
+                                expanded = if (expanded == info.id) null else info.id
+                            }.padding(vertical = 10.dp, horizontal = 4.dp)) {
+                                Text(info.shortName + if (!autoRoute && selectedProvider == info.id) " ✓" else "",
+                                    color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(status, color = when (result?.state) {
+                                    ProviderProbe.State.OK -> Color(0xFF8ED6A4)
+                                    ProviderProbe.State.FAIL -> Color(0xFFFF9C9C)
+                                    ProviderProbe.State.LIMITED -> Color(0xFFFFC66D)
+                                    null -> muted
+                                }, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                            if (checking[info.id] == true) {
+                                CircularProgressIndicator(modifier = Modifier.width(18.dp).height(18.dp), strokeWidth = 2.dp)
+                            } else if (canProbe(info) && enabled(info.id)) {
+                                TextButton(onClick = { probe(info) }) { Text("فحص", fontSize = 12.sp) }
+                            } else {
+                                Text("غير مدعوم", color = muted, fontSize = 10.sp)
+                            }
+                            Text(if (expanded == info.id) "▴" else "▾", color = Color.White,
+                                modifier = Modifier.clickable { expanded = if (expanded == info.id) null else info.id }
+                                    .padding(horizontal = 12.dp, vertical = 14.dp))
+                        }
+                    }
+                }
+                if (expanded == info.id) {
+                    val models = modelsFor(info)
+                    val configured = modelFor(info)
+                    val options = if (models.isEmpty()) listOf(configured.ifBlank { info.shortName })
+                        else (listOf(configured) + models).distinct().filter { it.isNotBlank() }
+                    items(options, key = { "model_${info.id}_$it" }) { model ->
+                        Row(Modifier.fillMaxWidth().clickable {
+                            if (models.isEmpty()) onChooseProvider(info) else onChooseModel(info, model)
+                        }.padding(start = 32.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = !autoRoute && selectedProvider == info.id && model == configured,
+                                onClick = { if (models.isEmpty()) onChooseProvider(info) else onChooseModel(info, model) })
+                            Text(model, color = Color.White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    if (info.id.startsWith(UserPlatforms.PREFIX)) {
+                        item(key = "delete_${info.id}") {
+                            if (deleteId == info.id) {
                                 Row {
                                     TextButton(onClick = {
-                                        UserPlatforms.remove(sheetPrefs, key)
-                                        runCatching { LlmClient.reloadOverrides(sheetPrefs) }
+                                        UserPlatforms.remove(prefs, info.id)
+                                        runCatching { LlmClient.reloadOverrides(prefs) }
+                                        pool = pool - info.id
+                                        AutoProviderPool.save(prefs, pool)
+                                        expanded = null
                                         deleteId = null
                                         refresh++
-                                    }) { Text("تأكيد حذف المنصة", color = Color(0xFFEDEDED), fontSize = 12.sp) }
-                                    TextButton(onClick = { deleteId = null }) { Text("إلغاء", color = muted, fontSize = 12.sp) }
+                                    }) { Text("تأكيد حذف المنصة") }
+                                    TextButton(onClick = { deleteId = null }) { Text("إلغاء") }
                                 }
-                            } else {
-                                TextButton(onClick = { deleteId = key }) { Text("حذف هذه المنصة", color = Color(0xFFEDEDED), fontSize = 12.sp) }
-                            }
+                            } else TextButton(onClick = { deleteId = info.id }) { Text("حذف هذه المنصة") }
                         }
-                        Spacer(Modifier.height(6.dp))
                     }
                 }
             }
-            Button(
-                onClick = { showAdd = true },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEDEDED))
-            ) { Text("إضافة منصة أو مزود", color = Color(0xFF0D0D0D)) }
-            HorizontalDivider(color = Color(0xFF2A2A2A), modifier = Modifier.padding(top = 8.dp))
-            TextButton(
-                onClick = onOpenSettings,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp)
-            ) {
-                Text(
-                    "الإعدادات والمفاتيح وحدود الاستخدام",
-                    color = gold,
-                    fontSize = 13.sp
-                )
+            item(key = "footer") {
+                Button(onClick = { showAdd = true }, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEDEDED))) {
+                    Text("إضافة منصة أو مزود", color = Color(0xFF0D0D0D))
+                }
+                HorizontalDivider(color = Color(0xFF2A2A2A))
+                TextButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                    Text("الإعدادات والمفاتيح وحدود الاستخدام")
+                }
             }
         }
     }
@@ -607,29 +516,5 @@ internal fun MediaPickerSheet(
                 }
             }
         }
-    }
-}
-
-
-/** ✔ أخضر = ردّ فعلي ناجح، ✖ أحمر = فشل، ⏳ كهرماني = حد طلبات مؤقت، دائرة = قيد الفحص. */
-@Composable
-private fun ProbeBadge(
-    probed: List<ProviderInfo>,
-    results: Map<String, ProviderProbe.Result>,
-    checking: Map<String, Boolean>
-) {
-    if (probed.isEmpty()) return
-    val states = probed.mapNotNull { results[it.id]?.state }
-    val isChecking = probed.any { checking[it.id] == true }
-    when {
-        isChecking -> CircularProgressIndicator(
-            modifier = Modifier.width(18.dp).height(18.dp),
-            strokeWidth = 2.dp,
-            color = Color(0xFF9A9A9A)
-        )
-        ProviderProbe.State.OK in states -> Text("✔", color = Color(0xFFEDEDED), fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        ProviderProbe.State.LIMITED in states -> Text("⏳", color = Color(0xFFEDEDED), fontSize = 18.sp)
-        ProviderProbe.State.FAIL in states -> Text("✖", color = Color(0xFFD0D0D0), fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        else -> Unit
     }
 }
