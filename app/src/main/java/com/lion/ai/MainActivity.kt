@@ -127,6 +127,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import com.lion.ai.agent.PendingAction
+import com.lion.ai.agent.VoiceCallAgent
 import com.lion.ai.ui.LionApp
 import com.lion.ai.web.WebSessionPanel
 import com.lion.ai.web.WebSource
@@ -165,6 +166,24 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleVoiceCallIntent(intent)
+    }
+
+    /** اتصال مجدول: يبدأ المكالمة ويقرأ الطلب فور فتح التطبيق. */
+    private fun handleVoiceCallIntent(intent: Intent?) {
+        val data = intent ?: return
+        val number = data.getStringExtra("voice_call_number").orEmpty()
+        if (number.isBlank()) return
+        val name = data.getStringExtra("voice_call_name").orEmpty()
+        val text = data.getStringExtra("voice_call_text").orEmpty()
+        val hangUp = data.getBooleanExtra("voice_call_hangup", true)
+        data.removeExtra("voice_call_number")
+        VoiceCallAgent.start(this, number, name, text, hangUp)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -198,6 +217,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        handleVoiceCallIntent(intent)
     }
 }
 

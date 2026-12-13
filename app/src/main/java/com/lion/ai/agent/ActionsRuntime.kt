@@ -24,6 +24,7 @@ import java.util.Date
 import java.util.Locale
 import com.lion.ai.AlarmActivity
 import com.lion.ai.MainActivity
+import com.lion.ai.data.SecurePrefs
 import com.lion.ai.ReminderActionReceiver
 import com.lion.ai.ScheduledActionReceiver
 
@@ -48,6 +49,87 @@ object SmsSender {
             true
         } catch (e: Exception) {
             false
+        }
+    }
+
+    /**
+     * يرسل الرسالة ويسجّل حالتها الحقيقية: أُرسلت إلى الشبكة، وصلت، أو فشلت.
+     * يعيد معرّف السجل، أو 0 إذا لم تُرسل.
+     */
+    @Suppress("DEPRECATION")
+    fun sendTracked(
+        context: Context,
+        prefs: SharedPreferences,
+        phone: String,
+        name: String,
+        text: String,
+        at: Long = System.currentTimeMillis()
+    ): Int {
+        val logId = ActionLog.add(
+            prefs,
+            ActionLogEntry(
+                kind = ActionKind.SMS,
+                name = name.ifBlank { phone },
+                number = phone,
+                message = text,
+                at = at,
+                status = LogStatus.SENDING
+            )
+        )
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            ActionLog.update(prefs, logId, LogStatus.FAILED, "صلاحية إرسال الرسائل غير ممنوحة")
+            return 0
+        }
+        return try {
+            val sms = (if (Build.VERSION.SDK_INT >= 31) {
+                context.getSystemService(SmsManager::class.java)
+            } else {
+                null
+            }) ?: SmsManager.getDefault()
+            val parts = sms.divideMessage(text)
+            val base = logId % 100_000 * 8
+            val immutable = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            // تقرير التسليم يحتاج PendingIntent قابلاً للتعديل من النظام (أندرويد 12+)
+            val mutable = if (Build.VERSION.SDK_INT >= 31) {
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+            } else {
+                PendingIntent.FLAG_UPDATE_CURRENT
+            }
+            val sentIntents = ArrayList<PendingIntent>(parts.size)
+            val deliveryIntents = ArrayList<PendingIntent>(parts.size)
+            for (i in parts.indices) {
+                sentIntents.add(
+                    PendingIntent.getBroadcast(
+                        context,
+                        base + i,
+                        Intent(context, SmsStatusReceiver::class.java)
+                            .setAction(SmsStatusReceiver.ACTION_SENT)
+                            .putExtra("logId", logId),
+                        immutable
+                    )
+                )
+                deliveryIntents.add(
+                    PendingIntent.getBroadcast(
+                        context,
+                        base + 4000 + i,
+                        Intent(context, SmsStatusReceiver::class.java)
+                            .setAction(SmsStatusReceiver.ACTION_DELIVERED)
+                            .putExtra("logId", logId),
+                        mutable
+                    )
+                )
+            }
+            if (parts.size > 1) {
+                sms.sendMultipartTextMessage(phone, null, parts, sentIntents, deliveryIntents)
+            } else {
+                sms.sendTextMessage(phone, null, text, sentIntents[0], deliveryIntents[0])
+            }
+            logId
+        } catch (e: Exception) {
+            ActionLog.update(prefs, logId, LogStatus.FAILED, e.message ?: "خطأ غير معروف")
+            0
         }
     }
 }
@@ -188,32 +270,38 @@ object ActionRunner {
             }
 
             ActionKind.SMS -> {
-                val sent = SmsSender.send(context, item.number, item.text)
+                val prefs = SecurePrefs.get(context)
+                val logId = SmsSender.sendTracked(
+                    context, prefs, item.number, item.name, item.text, item.whenMillis
+                )
                 Notifier.show(
                     context,
                     item.id,
-                    if (sent) "تم إرسال رسالتك إلى ${item.name}" else "⚠️ تعذر إرسال الرسالة إلى ${item.name}",
+                    if (logId != 0) "📨 أُرسلت رسالة إلى ${item.name}" else "⚠️ تعذر إرسال الرسالة إلى ${item.name}",
                     item.text
                 )
             }
 
             ActionKind.CALL -> {
-                val canCall = ContextCompat.checkSelfPermission(
-                    context, Manifest.permission.CALL_PHONE
-                ) == PackageManager.PERMISSION_GRANTED
-                val callIntent = Intent(
-                    if (canCall) Intent.ACTION_CALL else Intent.ACTION_DIAL,
-                    Uri.fromParts("tel", item.number, null)
-                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                // المكالمة الآلية تحتاج شاشة نشاط، ولا يُسمح بذلك من الخلفية على أندرويد 10+.
+                // نفتح إشعار منبّه ملء الشاشة، والتطبيق يبدأ الاتصال ويقرأ الطلب فور فتحه.
+                val prefs = SecurePrefs.get(context)
+                val open = Intent(context, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    .putExtra("voice_call_number", item.number)
+                    .putExtra("voice_call_name", item.name)
+                    .putExtra("voice_call_text", item.text)
+                    .putExtra("voice_call_hangup", prefs.getBoolean("voice_call_hangup", true))
                 val pending = PendingIntent.getActivity(
-                    context, item.id, callIntent,
+                    context, item.id, open,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
                 Notifier.show(
                     context, item.id,
-                    "حان موعد الاتصال بـ ${item.name}",
-                    "اضغط هنا للاتصال: ${item.number}",
-                    pending
+                    "📞 اتصال مجدول بـ ${item.name}",
+                    "يبدأ الاتصال الآن ويُقرأ الطلب: ${item.text}",
+                    pending,
+                    alarmIntent = open
                 )
             }
         }
