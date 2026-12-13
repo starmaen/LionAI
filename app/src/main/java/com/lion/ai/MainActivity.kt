@@ -181,9 +181,21 @@ class MainActivity : ComponentActivity() {
         val text = data.getStringExtra("voice_call_text").orEmpty()
         val hangUp = data.getBooleanExtra("voice_call_hangup", true)
         val subId = data.getIntExtra("voice_call_sub", -1)
+        val scheduleId = data.getIntExtra("voice_call_schedule_id", 0)
+        val scheduleAt = data.getLongExtra("voice_call_schedule_at", 0L)
         data.removeExtra("voice_call_number")
-        // نطلب صلاحية الاتصال فقط إن كانت ناقصة، ثم نبدأ من الشريحة المثبتة.
-        VoiceCallAgent.start(this, number, name, text, hangUp, subId)
+        val prefs = com.lion.ai.data.SecurePrefs.get(this)
+        val scheduled = if (scheduleId != 0) com.lion.ai.agent.Scheduler.list(prefs)
+            .firstOrNull { it.id == scheduleId && it.whenMillis == scheduleAt } else null
+        // A cancelled or already started scheduled request must not call again.
+        if (scheduleId != 0 && scheduled == null) return
+        if (scheduleId != 0 && !com.lion.ai.agent.FiredTracker.markCallStart(prefs, scheduleId, scheduleAt)) return
+        val started = VoiceCallAgent.start(this, number, name, text, hangUp, subId)
+        if (started && scheduled != null) {
+            com.lion.ai.agent.Scheduler.afterFire(this, prefs, scheduled)
+        } else if (!started && scheduled != null) {
+            android.widget.Toast.makeText(this, "تعذر بدء الاتصال؛ راجع السجل والصلاحيات. لن يُعاد تلقائيًا تجنبًا للتكرار.", android.widget.Toast.LENGTH_LONG).show()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

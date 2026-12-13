@@ -15,7 +15,9 @@ class ScheduledActionReceiver : BroadcastReceiver() {
         val id = intent.getIntExtra("id", 0)
         val at = intent.getLongExtra("at", 0L)
         // إن نفّذه فاحص التطبيق المفتوح قبل المنبه فلا نكرره
-        if (!FiredTracker.mark(id, at)) return
+        val prefs = SecurePrefs.get(context)
+        if (Scheduler.list(prefs).none { it.id == id && it.whenMillis == at }) return
+        if (!FiredTracker.mark(prefs, id, at)) return
         val item = ScheduledItem(
             id = id,
             kind = ActionKind.fromKey(intent.getStringExtra("kind") ?: "reminder"),
@@ -27,7 +29,7 @@ class ScheduledActionReceiver : BroadcastReceiver() {
             subId = intent.getIntExtra("sub", -1)
         )
         ActionRunner.fire(context, item)
-        runCatching { Scheduler.afterFire(context, SecurePrefs.get(context), item) }
+        if (item.kind != ActionKind.CALL) runCatching { Scheduler.afterFire(context, prefs, item) }
     }
 }
 

@@ -85,9 +85,12 @@ object SmsSender {
             return 0
         }
         return try {
-            val sms = SimCards.smsManager(context, subId)
+            val selected = SimCards.resolve(context, subId)
+            val sms = SimCards.smsManager(context, selected)
+            ActionLog.update(prefs, logId, note = "طلب عبر ${SimCards.nameOf(context, selected)}؛ بانتظار الشبكة")
             val parts = sms.divideMessage(text)
-            val base = logId % 100_000 * 8
+            require(parts.isNotEmpty()) { "الرسالة فارغة" }
+            ActionLog.initSmsParts(prefs, logId, parts.size)
             val immutable = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             // تقرير التسليم يحتاج PendingIntent قابلاً للتعديل من النظام (أندرويد 12+)
             val mutable = if (Build.VERSION.SDK_INT >= 31) {
@@ -101,20 +104,24 @@ object SmsSender {
                 sentIntents.add(
                     PendingIntent.getBroadcast(
                         context,
-                        base + i,
+                        0,
                         Intent(context, SmsStatusReceiver::class.java)
                             .setAction(SmsStatusReceiver.ACTION_SENT)
-                            .putExtra("logId", logId),
+                            .setData(Uri.parse("lion-sms://sent/$logId/$i"))
+                            .putExtra("logId", logId)
+                            .putExtra("part", i),
                         immutable
                     )
                 )
                 deliveryIntents.add(
                     PendingIntent.getBroadcast(
                         context,
-                        base + 4000 + i,
+                        0,
                         Intent(context, SmsStatusReceiver::class.java)
                             .setAction(SmsStatusReceiver.ACTION_DELIVERED)
-                            .putExtra("logId", logId),
+                            .setData(Uri.parse("lion-sms://delivery/$logId/$i"))
+                            .putExtra("logId", logId)
+                            .putExtra("part", i),
                         mutable
                     )
                 )
@@ -273,12 +280,32 @@ object BgStart {
     }
 }
 
-/** يمنع تنفيذ العنصر المجدول مرتين (من المنبه ومن فاحص التطبيق المفتوح). */
+/** Persist claims before executing paid actions. A crash leaves an uncertain claim, not an automatic retry. */
 object FiredTracker {
-    private val fired = HashSet<String>()
+    private const val KEY = "scheduled_claims_v1"
 
     @Synchronized
-    fun mark(id: Int, at: Long): Boolean = fired.add("$id:$at")
+    fun mark(prefs: SharedPreferences, id: Int, at: Long): Boolean {
+        if (id == 0 || at <= 0L) return false
+        val key = "$id:$at"
+        val claims = prefs.getStringSet(KEY, emptySet())?.toMutableSet() ?: mutableSetOf()
+        if (key in claims) return false
+        claims.add(key)
+        return prefs.edit().putStringSet(KEY, claims).commit()
+    }
+
+    @Synchronized
+    fun markCallStart(prefs: SharedPreferences, id: Int, at: Long): Boolean {
+        val key = "call:$id:$at"
+        val claims = prefs.getStringSet(KEY, emptySet())?.toMutableSet() ?: mutableSetOf()
+        if (key in claims) return false
+        claims.add(key)
+        return prefs.edit().putStringSet(KEY, claims).commit()
+    }
+
+    @Synchronized
+    fun isMarked(prefs: SharedPreferences, id: Int, at: Long): Boolean =
+        prefs.getStringSet(KEY, emptySet())?.contains("$id:$at") == true
 }
 
 object ActionRunner {
@@ -302,7 +329,7 @@ object ActionRunner {
                 Notifier.show(
                     context,
                     item.id,
-                    if (logId != 0) "📨 أُرسلت رسالة إلى ${item.name}" else "⚠️ تعذر إرسال الرسالة إلى ${item.name}",
+                    if (logId != 0) "📨 قُدّم طلب إرسال رسالة إلى ${item.name}" else "⚠️ تعذر إرسال الرسالة إلى ${item.name}",
                     item.text
                 )
             }
@@ -319,6 +346,8 @@ object ActionRunner {
                     .putExtra("voice_call_text", item.text)
                     .putExtra("voice_call_hangup", prefs.getBoolean("voice_call_hangup", true))
                     .putExtra("voice_call_sub", item.subId)
+                    .putExtra("voice_call_schedule_id", item.id)
+                    .putExtra("voice_call_schedule_at", item.whenMillis)
                 if (!BgStart.canFullScreen(context) && BgStart.canOverlay(context)) {
                     val started = runCatching { context.startActivity(open) }.isSuccess
                     if (started) return
@@ -330,7 +359,7 @@ object ActionRunner {
                 Notifier.show(
                     context, item.id,
                     "📞 اتصال مجدول بـ ${item.name}",
-                    "يبدأ الاتصال الآن ويُقرأ الطلب: ${item.text}",
+                    "افتح الإشعار لمتابعة طلب الاتصال؛ وصول الصوت غير مضمون: ${item.text}",
                     pending,
                     alarmIntent = open
                 )
@@ -401,7 +430,9 @@ object Scheduler {
     /** يعيد null عند النجاح أو نص الخطأ. */
     fun add(context: Context, prefs: SharedPreferences, item: ScheduledItem): String? {
         write(prefs, list(prefs) + item)
-        return schedule(context, item)
+        val error = schedule(context, item)
+        if (error != null) removeFromStore(prefs, item.id)
+        return error
     }
 
     fun cancel(context: Context, prefs: SharedPreferences, id: Int) {
@@ -435,12 +466,18 @@ object Scheduler {
     fun rescheduleAll(context: Context, prefs: SharedPreferences) {
         val now = System.currentTimeMillis()
         list(prefs).forEach { item ->
-            if (item.whenMillis > now + 2000) {
+            if (item.whenMillis > now) {
                 schedule(context, item)
-            } else {
-                ActionRunner.missed(context, item)
-                afterFire(context, prefs, item)
+            } else if (FiredTracker.mark(prefs, item.id, item.whenMillis)) {
+                if (now - item.whenMillis <= 10 * 60_000L) {
+                    ActionRunner.fire(context, item)
+                    if (item.kind != ActionKind.CALL) afterFire(context, prefs, item)
+                } else {
+                    // Keep missed entries visible; stale paid actions must not be sent silently.
+                    ActionRunner.missed(context, item)
+                }
             }
+            // Claimed but unfinished: keep for user inspection; do not automatically duplicate it.
         }
     }
 

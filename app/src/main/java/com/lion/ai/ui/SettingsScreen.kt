@@ -664,7 +664,7 @@ fun SettingsScreen(
                     Spacer(Modifier.width(8.dp))
                     Column {
                         Text("المكالمة الآلية تقرأ الطلب بصوت عالٍ", color = Color.White)
-                        Text("يتصل ثم يشغّل مكبر الصوت ويقرأ الطلب، ويُبقي سجل المكالمة", color = Color(0xFF9A9A9A), fontSize = 11.sp)
+                        Text("محاولة نطق محلي فقط؛ لا يُضمن وصول الصوت للمستلم أو تسجيل صوت المكالمة", color = Color(0xFF9A9A9A), fontSize = 11.sp)
                     }
                 }
 
@@ -695,7 +695,7 @@ fun SettingsScreen(
                     Button(onClick = { if (waitSec < 120) waitSec += 5 }) { Text("+5") }
                 }
                 Text(
-                    "الهاتف يرن هذه المدة قبل أن يقول الوكيل الطلب، حتى يرد الطرف الآخر ويفتح السماعة. ثم يعيد الطلب مرتين، ولا يُغلق المكالمة قبل ذلك.",
+                    "مدة انتظار تقديرية بعد الطلب، ولا تعني أن الطرف الآخر قد رد. تشغيل النص محلي ولا يضمن وصوله إلى المكالمة الخلوية.",
                     color = Color(0xFF9A9A9A),
                     fontSize = 11.sp
                 )

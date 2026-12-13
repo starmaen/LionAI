@@ -20,13 +20,8 @@ import androidx.core.content.ContextCompat
 import com.lion.ai.data.SecurePrefs
 import java.util.Locale
 
-/**
- * وكيل المكالمات: يتصل بالرقم تلقائياً، ينتظر مدة انتظار محددة حتى يرفع الطرف الآخر،
- * ثم يقرأ الطلب بصوت عالٍ مرتين، ثم ينهي المكالمة ويسجّل النتيجة.
- *
- * مهم: أندرويد يعطي الحالة OFF_HOOK عند بدء الطلب وليس عند رد الطرف الآخر،
- * لذلك لا نبدأ الكلام عند OFF_HOOK، بل بعد وقت الانتظار الذي يضبطه المستخدم.
- */
+/** Best-effort local TTS during a cellular call. Android does not guarantee uplink injection
+ * or an answer event for ordinary apps; neither delivery nor answer is asserted here. */
 @Suppress("DEPRECATION")
 object VoiceCallAgent {
     const val DEFAULT_WAIT_SECONDS = 25
@@ -46,9 +41,11 @@ object VoiceCallAgent {
     private var active = false
     private var logId = 0
     private var startedAt = 0L
-    private var answeredAt = 0L
+    // OFFHOOK indicates dialing or a call in progress, not that the remote party answered.
+    private var offHookAt = 0L
     private var spokeAt = 0L
     private var passes = 0
+    private var speechGeneration = 0
     private var callNumber = ""
     private var script = ""
     private var hangUp = true
@@ -89,7 +86,7 @@ object VoiceCallAgent {
         subId: Int = -1
     ): Boolean {
         val app = context.applicationContext
-        if (number.isBlank()) return false
+        if (number.isBlank() || active) return false
         if (ContextCompat.checkSelfPermission(app, Manifest.permission.CALL_PHONE) !=
             PackageManager.PERMISSION_GRANTED
         ) return false
@@ -107,9 +104,16 @@ object VoiceCallAgent {
                 status = LogStatus.CALLING
             )
         )
-        // الشريحة المثبتة أولاً، ثم المسار العادي إن تعذر
-        val viaSim = SimCards.placeCall(app, number, subId)
-        val started = viaSim || runCatching {
+        // Resolve only before starting. Never place a second call after an uncertain attempt.
+        val selected = try {
+            SimCards.resolve(app, subId)
+        } catch (e: Exception) {
+            ActionLog.update(prefs, id, LogStatus.FAILED, e.message ?: "تعذر تحديد الشريحة")
+            return false
+        }
+        val started = if (selected >= 0) {
+            SimCards.placeCall(app, number, selected)
+        } else runCatching {
             app.startActivity(
                 Intent(Intent.ACTION_CALL, Uri.fromParts("tel", number, null))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -121,7 +125,7 @@ object VoiceCallAgent {
         }
         ActionLog.update(
             prefs, id, LogStatus.CALLING,
-            "الهاتف يرن. سأنتظر $wait ثانية قبل أن أتكلم، حتى يرد الطرف الآخر ويفتح السماعة"
+            "طُلب الاتصال عبر ${SimCards.nameOf(app, selected)}؛ الرد ووصول الصوت غير مؤكدين"
         )
         watch(app, id, number, written, hangUpAfter, wait)
         return true
@@ -149,7 +153,7 @@ object VoiceCallAgent {
         waitMs = waitSeconds * 1000L
         active = true
         startedAt = System.currentTimeMillis()
-        answeredAt = 0L
+        offHookAt = 0L
         spokeAt = 0L
         passes = 0
         audio = app.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -178,12 +182,12 @@ object VoiceCallAgent {
 
     /** الطلب خرج من الهاتف. لا نتكلم الآن؛ ننتظر حتى يمر وقت الانتظار. */
     private fun markDialing() {
-        if (!active || answeredAt > 0L) return
-        answeredAt = System.currentTimeMillis()
+        if (!active || offHookAt > 0L) return
+        offHookAt = System.currentTimeMillis()
         val app = contextRef ?: return
         ActionLog.update(
             SecurePrefs.get(app), logId, LogStatus.CALLING,
-            "بدأ الرنين عند الطرف الآخر. أنتظر حتى الثانية ${waitMs / 1000} ثم أتكلم"
+            "بدأ الاتصال؛ لا يمكن تأكيد رد الطرف الآخر من حالة الهاتف"
         )
     }
 
@@ -192,39 +196,42 @@ object VoiceCallAgent {
         if (!active) return
         val app = contextRef ?: return
         ActionLog.update(
-            SecurePrefs.get(app), logId, LogStatus.TALKING,
-            "بدأ قراءة الطلب"
+            SecurePrefs.get(app), logId, LogStatus.UNCONFIRMED,
+            "محاولة تشغيل النص محليًا؛ لا يمكن تأكيد وصوله للطرف الآخر"
         )
         runCatching {
+            // Playback is local; speakerphone does not inject audio into the cellular uplink.
             audio?.isSpeakerphoneOn = true
-            audio?.mode = AudioManager.MODE_IN_CALL
         }
         speak()
     }
 
-    /**
-     * يقرأ الطلب في المكالمة. لا نُغلق المكالمة إن فشل النطق أبداً،
-     * لأن الجهة الأخرى تكون قد ردّت فعلاً.
-     */
+    /** Local playback only; failure never proves that the remote party answered. */
     private fun speak(retry: Boolean = false) {
         val app = contextRef ?: return
         if (!active) return
-        val engine = TextToSpeech(app) { status -> handler.post { onEngineReady(status, retry) } }
+        runCatching { tts?.stop() }
+        runCatching { tts?.shutdown() }
+        val generation = ++speechGeneration
+        val engine = TextToSpeech(app) { status -> handler.post {
+            if (active && speechGeneration == generation) onEngineReady(status, retry, generation)
+        } }
         tts = engine
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {
-                spokeAt = System.currentTimeMillis()
+                if (active && speechGeneration == generation) spokeAt = System.currentTimeMillis()
             }
 
             override fun onDone(utteranceId: String?) {
-                handler.postDelayed({ afterPass() }, SPEAK_GAP_MS)
+                handler.postDelayed({ if (active && speechGeneration == generation) afterPass() }, SPEAK_GAP_MS)
             }
 
             override fun onError(utteranceId: String?) {
                 // الصوت لم يخرج: نُبقي المكالمة مفتوحة ونحاول مرة أخرى بالنبرة الافتراضية
+                if (!active || speechGeneration != generation) return
                 val ctx = contextRef ?: return
                 ActionLog.update(
-                    SecurePrefs.get(ctx), logId, LogStatus.TALKING,
+                    SecurePrefs.get(ctx), logId, LogStatus.UNCONFIRMED,
                     "القارئ الصوتي لم ينطق الطلب على هذا الجهاز"
                 )
                 if (!retry) handler.postDelayed({ if (active) speak(true) }, 1500L)
@@ -232,7 +239,7 @@ object VoiceCallAgent {
         })
     }
 
-    /** بعد كل قراءة: قراءة ثانية، ثم الإغلاق. هكذا يسمع من يرد متأخراً الطلب كاملاً. */
+    /** Two local playback attempts; neither confirms remote audibility. */
     private fun afterPass() {
         if (!active) return
         passes++
@@ -243,12 +250,12 @@ object VoiceCallAgent {
         hangUpCall()
     }
 
-    private fun onEngineReady(status: Int, retry: Boolean) {
+    private fun onEngineReady(status: Int, retry: Boolean, generation: Int) {
         if (!active) return
         val ctx = contextRef ?: return
         if (status != TextToSpeech.SUCCESS) {
             ActionLog.update(
-                SecurePrefs.get(ctx), logId, LogStatus.TALKING,
+                SecurePrefs.get(ctx), logId, LogStatus.UNCONFIRMED,
                 "القارئ الصوتي غير متاح على هذا الجهاز"
             )
             return
@@ -270,13 +277,9 @@ object VoiceCallAgent {
         }
         val queued = engine.speak(script, TextToSpeech.QUEUE_FLUSH, null, UTTERANCE)
         if (queued != TextToSpeech.SUCCESS && !retry) {
-            handler.postDelayed({ if (active) speak(true) }, 1500L)
+            handler.postDelayed({ if (active && speechGeneration == generation) speak(true) }, 1500L)
         }
-        // احتياط: إن لم يصل حدث الانتهاء ننتقل للقراءة التالية بعد تقدير المدة
-        handler.postDelayed({ if (active && spokeAt > 0L) afterPass() }, estimateMs(script))
     }
-
-    private fun estimateMs(text: String): Long = (text.length * 90L + 9000L).coerceAtLeast(12_000L)
 
     private fun hangUpCall() {
         if (!active) return
@@ -289,36 +292,37 @@ object VoiceCallAgent {
                 telecom?.endCall()
             }
         }
-        handler.postDelayed({ if (active) onEnded() }, HANG_UP_GRACE_MS)
+        // The return value / call-state callback determines whether the call actually ended.
+        handler.postDelayed({
+            if (active) contextRef?.let {
+                ActionLog.update(SecurePrefs.get(it), logId, LogStatus.UNCONFIRMED,
+                    "انتهت محاولة النطق المحلية؛ إنهاء المكالمة ووصول الصوت غير مؤكدين")
+            }
+        }, HANG_UP_GRACE_MS)
     }
 
     private fun timeout() {
-        if (!active || answeredAt > 0L || spokeAt > 0L) return
-        val app = contextRef
-        if (app != null) {
-            ActionLog.update(SecurePrefs.get(app), logId, LogStatus.NO_ANSWER, "لم يُرد على المكالمة")
+        if (!active) return
+        contextRef?.let {
+            ActionLog.update(SecurePrefs.get(it), logId, LogStatus.UNCONFIRMED,
+                "انتهت مهلة المتابعة؛ رد المستلم ووصول الصوت غير مؤكدين")
         }
-        if (hangUp && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            runCatching {
-                val telecom = contextRef?.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
-                telecom?.endCall()
-            }
-        }
+        // Do not end an unrelated call after an indeterminate timeout.
         finish()
     }
 
     /** انتهت المكالمة من طرف الشبكة أو الطرف الآخر. لا نلمسها. */
     private fun onLineClosed() {
-        if (!active) return
+        if (!active || offHookAt == 0L) return // Initial IDLE is not a call ending.
         if (spokeAt > 0L) {
             onEnded()
             return
         }
         val app = contextRef
-        if (app != null && System.currentTimeMillis() - startedAt > 3000L) {
+        if (app != null) {
             ActionLog.update(
-                SecurePrefs.get(app), logId, LogStatus.NO_ANSWER,
-                "انتهت المكالمة قبل أن يرد الطرف الآخر"
+                SecurePrefs.get(app), logId, LogStatus.UNCONFIRMED,
+                "انتهت المكالمة قبل تشغيل النص؛ لا يمكن تحديد ما إذا تم الرد"
             )
         }
         finish()
@@ -327,16 +331,16 @@ object VoiceCallAgent {
     private fun onEnded() {
         if (!active) return
         val app = contextRef
-        val dur = if (answeredAt > 0L) (System.currentTimeMillis() - answeredAt) / 1000L else 0L
+        val dur = if (offHookAt > 0L) (System.currentTimeMillis() - offHookAt) / 1000L else 0L
         if (app != null) {
             val prefs = SecurePrefs.get(app)
             if (spokeAt > 0L) {
                 ActionLog.update(
-                    prefs, logId, LogStatus.DONE,
-                    "قيل الطلب، مدة المكالمة $dur ثانية", dur
+                    prefs, logId, LogStatus.UNCONFIRMED,
+                    "شُغّل النص محليًا؛ وصوله للمستلم غير مؤكد. مدة الاتصال التقريبية $dur ثانية", dur
                 )
             } else {
-                ActionLog.update(prefs, logId, LogStatus.NO_ANSWER, "لم يُرد على المكالمة")
+                ActionLog.update(prefs, logId, LogStatus.UNCONFIRMED, "انتهت المكالمة؛ الرد غير مؤكد")
             }
         }
         finish()
@@ -344,6 +348,7 @@ object VoiceCallAgent {
 
     private fun finish() {
         active = false
+        speechGeneration++
         handler.removeCallbacksAndMessages(null)
         runCatching { listener?.let { tm?.listen(it, PhoneStateListener.LISTEN_NONE) } }
         listener = null
@@ -355,7 +360,7 @@ object VoiceCallAgent {
         audio = null
         contextRef = null
         logId = 0
-        answeredAt = 0L
+        offHookAt = 0L
         spokeAt = 0L
         passes = 0
         callNumber = ""

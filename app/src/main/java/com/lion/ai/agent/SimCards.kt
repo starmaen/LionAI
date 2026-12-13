@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
 import android.telephony.SmsManager
+import android.telephony.ServiceState
 import android.telephony.SubscriptionInfo
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
@@ -66,12 +67,24 @@ object SimCards {
         return label.trim()
     }
 
-    /** الشريحة المختارة افتراضياً (أو الأولى). -1 يعني شريحة النظام الافتراضية. */
-    fun preferred(context: Context, prefs: SharedPreferences): Int {
-        val saved = prefs.getInt(KEY, -1)
-        val all = list(context)
-        if (saved >= 0 && all.any { it.subId == saved }) return saved
-        return all.firstOrNull()?.subId ?: -1
+    /** -1 means automatic; an explicitly pinned SIM remains pinned even if it disappears. */
+    fun preferred(context: Context, prefs: SharedPreferences): Int = prefs.getInt(KEY, -1)
+
+    /** Select before making any paid request. Never retry after handing it to the modem. */
+    fun resolve(context: Context, requested: Int): Int {
+        val cards = list(context)
+        if (requested >= 0) {
+            if (cards.none { it.subId == requested })
+                throw IllegalStateException("الشريحة المحددة غير متاحة أو صلاحية الهاتف غير ممنوحة")
+            return requested
+        }
+        if (cards.isEmpty()) return -1 // System default; availability cannot be checked.
+        val tm = context.getSystemService(TelephonyManager::class.java)
+        val states = cards.map { card ->
+            card to runCatching { tm?.createForSubscriptionId(card.subId)?.serviceState?.state }.getOrNull()
+        }
+        return (states.firstOrNull { it.second == ServiceState.STATE_IN_SERVICE || it.second == null }
+            ?: throw IllegalStateException("لا توجد شريحة ذات شبكة متاحة")).first.subId
     }
 
     fun remember(prefs: SharedPreferences, subId: Int) {
@@ -93,7 +106,7 @@ object SimCards {
                     SmsManager.getSmsManagerForSubscriptionId(subId)
                 }
             }.getOrNull()
-            if (specific != null) return specific
+            return specific ?: throw IllegalStateException("تعذر تحديد الشريحة للرسالة")
         }
         return SmsManager.getDefault()
     }
@@ -107,7 +120,8 @@ object SimCards {
                 val tm = context.getSystemService(TelephonyManager::class.java)
                 accounts.firstOrNull { tm?.getSubscriptionId(it) == subId }
             } else {
-                accounts.firstOrNull()
+                // Older Android versions cannot reliably map an arbitrary account to a subscription.
+                if (list(context).size == 1 && accounts.size == 1) accounts.firstOrNull() else null
             }
         }.getOrNull()
     }

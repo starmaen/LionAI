@@ -1131,8 +1131,7 @@ fun LionApp() {
     fun startVoiceCall(r: Recipient, text: String, hangUp: Boolean, subId: Int = -1): String {
         if (!hasPermission(Manifest.permission.CALL_PHONE)) {
             requestPermissions(listOf(Manifest.permission.CALL_PHONE))
-            startCall(r.number)
-            return "📞 فتحت شاشة الاتصال بـ ${r.name} (${r.number}). اسمح بصلاحية الاتصال ليعمل الاتصال الآلي."
+            return "⚠️ اسمح بصلاحية الاتصال ثم أعد المحاولة؛ لم يبدأ اتصال آلي."
         }
         if (!prefs.getBoolean("voice_call_enabled", true)) {
             startCall(r.number)
@@ -1146,10 +1145,9 @@ fun LionApp() {
         return if (ok) {
             val said = VoiceCallAgent.compose(prefs, r.name, text)
             val wait = VoiceCallAgent.waitSeconds(prefs)
-            "📞 أتصل بـ ${r.name} (${r.number}) الآن. يرن $wait ثانية حتى يرد ويفتح السماعة، ثم أقول له:\n«$said»\n📋 سأسجّل النتيجة في سجل الرسائل والاتصالات."
+            "📞 طُلب الاتصال بـ ${r.name} (${r.number}). بعد $wait ثانية يحاول الهاتف تشغيل النص محليًا: «$said»\n⚠️ لا يضمن أندرويد وصول الصوت إلى الطرف الآخر أو اكتشاف رده؛ راجع السجل."
         } else {
-            startCall(r.number)
-            "📞 فتحت شاشة الاتصال بـ ${r.name} (${r.number})."
+            "⚠️ تعذر بدء الاتصال بالشريحة المطلوبة أو يوجد اتصال قيد المتابعة. لم أبدأ اتصالًا عاديًا بديلًا؛ راجع السجل."
         }
     }
 
@@ -1181,7 +1179,7 @@ fun LionApp() {
                 "✅ سأرسل الرسالة إلى ${r.name} ${TimeFmt.whenText(triggerAt)} تلقائياً، وأسجّل حالتها."
             } else {
                 val hint = com.lion.ai.agent.BgStart.ensure(context)
-                "✅ سأتصل بـ ${r.name} ${TimeFmt.whenText(triggerAt)} وأقرأ الطلب بصوت عالٍ." +
+                "📅 جُدول طلب الاتصال بـ ${r.name} ${TimeFmt.whenText(triggerAt)}. قد يتطلب فتح الإشعار؛ وصول الصوت للطرف الآخر غير مضمون على أندرويد." +
                     (if (hint != null) "\n$hint" else "")
             }
         }
@@ -1198,7 +1196,7 @@ fun LionApp() {
                     val logId = SmsSender.sendTracked(context, prefs, r.number, r.name, text, subId = sim)
                     when {
                         logId != 0 ->
-                            "✅ أرسلت الرسالة إلى ${r.name} (${r.number}):\n«$text»\n📋 سأسجّل حالة الإرسال والتسليم، وأحفظ الرد إن وصل."
+                            "📨 قُدّم طلب إرسال الرسالة إلى ${r.name} (${r.number}):\n«$text»\n📋 ستظهر حالة الإرسال والتسليم في السجل عند وصول تقارير الشبكة."
                         !hasPermission(Manifest.permission.SEND_SMS) -> {
                             openSmsComposer(r.number, text)
                             "فتحت تطبيق الرسائل لإرسالها إلى ${r.name} (${r.number}). اضغط إرسال للتأكيد."
@@ -2617,7 +2615,7 @@ fun LionApp() {
             val due = withContext(Dispatchers.IO) { Scheduler.list(prefs).filter { it.whenMillis <= now } }
             if (due.isNotEmpty()) {
                 due.forEach { item ->
-                    if (FiredTracker.mark(item.id, item.whenMillis)) {
+                    if (FiredTracker.mark(prefs, item.id, item.whenMillis)) {
                         if (now - item.whenMillis > 10 * 60_000L) {
                             ActionRunner.missed(context, item)
                         } else {
@@ -2632,11 +2630,10 @@ fun LionApp() {
                                 }
                             }
                         }
-                    }
-                    if (item.repeatMs > 0) {
-                        Scheduler.afterFire(context, prefs, item)
-                    } else {
-                        Scheduler.cancel(context, prefs, item.id)
+                        if (now - item.whenMillis <= 10 * 60_000L && item.kind != ActionKind.CALL) {
+                            if (item.repeatMs > 0) Scheduler.afterFire(context, prefs, item)
+                            else Scheduler.cancel(context, prefs, item.id)
+                        }
                     }
                 }
                 scheduledItems = Scheduler.list(prefs)
@@ -3251,9 +3248,16 @@ fun LionApp() {
                         scope.launch { drawerState.close() }
                     },
                     onCommsSetup = {
-                        sims = runCatching { com.lion.ai.agent.SimCards.list(context) }
-                            .getOrDefault(emptyList())
                         showCommsSetup = true
+                        requestPermissions(listOf(
+                            Manifest.permission.READ_CONTACTS,
+                            Manifest.permission.READ_PHONE_STATE,
+                            Manifest.permission.RECEIVE_SMS
+                        )) {
+                            if (hasPermission(Manifest.permission.READ_CONTACTS)) requestContacts()
+                            sims = runCatching { com.lion.ai.agent.SimCards.list(context) }
+                                .getOrDefault(emptyList())
+                        }
                         scope.launch { drawerState.close() }
                     },
                     onImageEditor = {

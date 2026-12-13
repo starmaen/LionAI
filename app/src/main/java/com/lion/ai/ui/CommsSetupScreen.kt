@@ -222,6 +222,7 @@ fun CommsSetupScreen(
             )
 
             Spacer(Modifier.height(16.dp))
+            Text("يمكن منح صلاحية جهات الاتصال والشرائح والرسائل لحفظ ردود الرسائل المرتبطة؛ تبقى الصلاحيات اختيارية.", color = Color(0xFFB0B0B0), fontSize = 11.sp)
             Text("شريحة الاتصال", color = Color(0xFFEDEDED), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
             if (sims.isEmpty()) {
@@ -235,6 +236,7 @@ fun CommsSetupScreen(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    ChipButton(label = "تلقائي", selected = subId < 0) { subId = -1 }
                     sims.forEach { sim ->
                         ChipButton(
                             label = sim.title,
@@ -271,7 +273,7 @@ fun CommsSetupScreen(
             }
             Text(
                 whenText + " · " + if (sims.firstOrNull { it.subId == subId } != null)
-                    sims.first { it.subId == subId }.title else "الشريحة الافتراضية",
+                    sims.first { it.subId == subId }.title else "تلقائي: المتاحة قبل التنفيذ",
                 color = Color(0xFFB0B0B0),
                 fontSize = 12.sp
             )
