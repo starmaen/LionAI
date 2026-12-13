@@ -174,6 +174,7 @@ import com.lion.ai.agent.OperationsRoom
 import com.lion.ai.agent.ParsedAction
 import com.lion.ai.agent.PendingAction
 import com.lion.ai.agent.PermissionStore
+import com.lion.ai.agent.VoiceCallAgent
 import com.lion.ai.agent.ProjectContext
 import com.lion.ai.agent.ProviderStick
 import com.lion.ai.agent.QuickReply
@@ -501,6 +502,7 @@ fun LionApp() {
     val webSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showMediaSheet by remember { mutableStateOf(false) }
     var showMediaLibrary by remember { mutableStateOf(false) }
+    var showCommsLog by remember { mutableStateOf(false) }
     // صفحات استوديو الوسائط داخل المحادثة (نافذة فوق الدردشة) — لا نشاط متصفّح منفصل.
     var webOverlayUrl by remember { mutableStateOf<String?>(null) }
     // الشاشة الموحّدة (تلفزيون): تُفتح من بطاقة في الدردشة أو المكتبة أو ورقة الوسائط.
@@ -1123,6 +1125,30 @@ fun LionApp() {
         }
     }
 
+    /** مكالمة آلية: يتصل ثم يقرأ الطلب بصوت عالٍ، ويسجّل النتيجة. */
+    fun startVoiceCall(r: Recipient, text: String, hangUp: Boolean): String {
+        if (!hasPermission(Manifest.permission.CALL_PHONE)) {
+            requestPermissions(listOf(Manifest.permission.CALL_PHONE))
+            startCall(r.number)
+            return "📞 فتحت شاشة الاتصال بـ ${r.name} (${r.number}). اسمح بصلاحية الاتصال ليعمل الاتصال الآلي."
+        }
+        if (!prefs.getBoolean("voice_call_enabled", true)) {
+            startCall(r.number)
+            return "📞 أتصل بـ ${r.name} (${r.number}). المكالمة الآلية مطفأة من الإعدادات."
+        }
+        if (!hasPermission(Manifest.permission.READ_PHONE_STATE)) {
+            requestPermissions(listOf(Manifest.permission.READ_PHONE_STATE))
+        }
+        val ok = VoiceCallAgent.start(context, r.number, r.name, text, hangUp)
+        return if (ok) {
+            val said = VoiceCallAgent.compose(prefs, r.name, text)
+            "📞 أتصل بـ ${r.name} (${r.number}) الآن، وأقول له:\n«$said»\n📋 سأسجّل النتيجة في سجل الرسائل والاتصالات."
+        } else {
+            startCall(r.number)
+            "📞 فتحت شاشة الاتصال بـ ${r.name} (${r.number})."
+        }
+    }
+
     /** ينفّذ الأمر (فوراً أو بجدولته) ويعيد نص النتيجة للمستخدم. */
     fun runAction(
         kind: ActionKind,
@@ -1144,9 +1170,9 @@ fun LionApp() {
             scheduledItems = Scheduler.list(prefs)
             if (scheduleError != null) return "⚠️ تعذرت جدولة المنبه: $scheduleError"
             return if (kind == ActionKind.SMS) {
-                "✅ سأرسل الرسالة إلى ${r.name} ${TimeFmt.whenText(triggerAt)}."
+                "✅ سأرسل الرسالة إلى ${r.name} ${TimeFmt.whenText(triggerAt)} تلقائياً، وأسجّل حالتها."
             } else {
-                "✅ سيصلك إشعار ${TimeFmt.whenText(triggerAt)}؛ اضغط عليه للاتصال بـ ${r.name}."
+                "✅ سأتصل بـ ${r.name} ${TimeFmt.whenText(triggerAt)} وأقرأ الطلب بصوت عالٍ."
             }
         }
         return when (kind) {
@@ -1157,18 +1183,21 @@ fun LionApp() {
                     } else {
                         "⚠️ تعذر فتح واتساب."
                     }
-                } else if (SmsSender.send(context, r.number, text)) {
-                    "تم إرسال الرسالة إلى ${r.name} (${r.number})"
                 } else {
-                    openSmsComposer(r.number, text)
-                    "فتحت تطبيق الرسائل لإرسالها إلى ${r.name} (${r.number}). اضغط إرسال للتأكيد."
+                    val logId = SmsSender.sendTracked(context, prefs, r.number, r.name, text)
+                    when {
+                        logId != 0 ->
+                            "✅ أرسلت الرسالة إلى ${r.name} (${r.number}):\n«$text»\n📋 سأسجّل حالة الإرسال والتسليم، وأحفظ الرد إن وصل."
+                        !hasPermission(Manifest.permission.SEND_SMS) -> {
+                            openSmsComposer(r.number, text)
+                            "فتحت تطبيق الرسائل لإرسالها إلى ${r.name} (${r.number}). اضغط إرسال للتأكيد."
+                        }
+                        else -> "⚠️ تعذر إرسال الرسالة إلى ${r.name} (${r.number})."
+                    }
                 }
             }
 
-            ActionKind.CALL -> {
-                startCall(r.number)
-                "جارٍ الاتصال بـ ${r.name} (${r.number})"
-            }
+            ActionKind.CALL -> startVoiceCall(r, text, prefs.getBoolean("voice_call_hangup", true))
 
             ActionKind.REMINDER -> ""
         }
@@ -1227,7 +1256,7 @@ fun LionApp() {
                     reply("❌ لم أجد جهة اتصال باسم «${a.recipient}». جرّب كتابة الرقم مباشرة.")
                     return
                 }
-                val confirm = prefs.getBoolean("confirm_actions", true)
+                val confirm = prefs.getBoolean("confirm_actions", false)
                 if (!confirm && candidates.size == 1) {
                     reply(runAction(a.kind, candidates[0], a.message, a.triggerAt, "sms"))
                 } else {
@@ -2817,6 +2846,11 @@ fun LionApp() {
         return
     }
 
+    if (showCommsLog) {
+        CommsLogScreen(prefs = prefs, onBack = { showCommsLog = false })
+        return
+    }
+
     if (showModelSheet) {
         ModelPickerSheet(
             sheetState = modelSheetState,
@@ -3176,6 +3210,10 @@ fun LionApp() {
                     onScheduled = {
                         scheduledItems = Scheduler.list(prefs)
                         showScheduled = true
+                        scope.launch { drawerState.close() }
+                    },
+                    onCommsLog = {
+                        showCommsLog = true
                         scope.launch { drawerState.close() }
                     },
                     onImageEditor = {

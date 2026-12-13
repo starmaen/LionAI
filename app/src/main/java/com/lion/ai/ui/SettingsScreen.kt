@@ -208,7 +208,12 @@ fun SettingsScreen(
             }
         }
     }
-    var confirmActions by remember { mutableStateOf(prefs.getBoolean("confirm_actions", true)) }
+    var confirmActions by remember { mutableStateOf(prefs.getBoolean("confirm_actions", false)) }
+    var principalName by remember {
+        mutableStateOf(prefs.getString("agent_principal", "السيد معن إبراهيم") ?: "السيد معن إبراهيم")
+    }
+    var voiceCall by remember { mutableStateOf(prefs.getBoolean("voice_call_enabled", true)) }
+    var hangUpAfter by remember { mutableStateOf(prefs.getBoolean("voice_call_hangup", true)) }
     var answerMode by remember { mutableStateOf(AnswerMode.read(prefs).id) }
     var answerLength by remember {
         mutableStateOf(prefs.getString("answer_length", "normal") ?: "normal")
@@ -261,6 +266,9 @@ fun SettingsScreen(
         editor.putBoolean("auto_route", autoRouteSetting)
         editor.putBoolean("manual_assist", manualAssist)
         editor.putBoolean("confirm_actions", confirmActions)
+        editor.putString("agent_principal", principalName.trim().ifBlank { "السيد معن إبراهيم" })
+        editor.putBoolean("voice_call_enabled", voiceCall)
+        editor.putBoolean("voice_call_hangup", hangUpAfter)
         editor.putString("answer_mode", answerMode)
         editor.putString("answer_length", answerLength)
         editor.putBoolean("web_grounding", webGrounding)
@@ -625,7 +633,49 @@ fun SettingsScreen(
                     Spacer(Modifier.width(8.dp))
                     Column {
                         Text("تأكيد قبل إرسال الرسائل والاتصال", color = Color.White)
-                        Text("يُنصح بإبقائه مفعّلاً لتفادي إرسال لشخص خاطئ", color = Color(0xFF9A9A9A), fontSize = 11.sp)
+                        Text("أطفئه ليعمل الإرسال والاتصال آلياً بلا سؤال", color = Color(0xFF9A9A9A), fontSize = 11.sp)
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                Text("اسم صاحب الطلب في المكالمة الآلية:", color = Color.White, fontSize = 13.sp)
+                OutlinedTextField(
+                    value = principalName,
+                    onValueChange = { principalName = it },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                )
+                Text(
+                    "يقول الوكيل: «أنا وكيل ${principalName.ifBlank { "السيد معن إبراهيم" }}، وهو يريد منكم…»",
+                    color = Color(0xFF9A9A9A),
+                    fontSize = 11.sp
+                )
+
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Switch(
+                        checked = voiceCall,
+                        onCheckedChange = { voiceCall = it },
+                        colors = SwitchDefaults.colors()
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column {
+                        Text("المكالمة الآلية تقرأ الطلب بصوت عالٍ", color = Color.White)
+                        Text("يتصل ثم يشغّل مكبر الصوت ويقرأ الطلب، ويُبقي سجل المكالمة", color = Color(0xFF9A9A9A), fontSize = 11.sp)
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Switch(
+                        checked = hangUpAfter,
+                        onCheckedChange = { hangUpAfter = it },
+                        colors = SwitchDefaults.colors()
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column {
+                        Text("إنهاء المكالمة بعد قراءة الطلب", color = Color.White)
+                        Text("أطفئه إن أردت أن تكمل أنت الحديث بعد الرسالة", color = Color(0xFF9A9A9A), fontSize = 11.sp)
                     }
                 }
 
