@@ -13,6 +13,7 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.telephony.SmsManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -248,6 +249,33 @@ object Notifier {
     }
 }
 
+/**
+ * قدرة التطبيق على فتح شاشة الاتصال من الخلفية بلا لمس:
+ * إشعار ملء الشاشة، أو صلاحية «الظهور فوق التطبيقات».
+ */
+object BgStart {
+    fun canFullScreen(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < 34) return true
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            ?: return false
+        return runCatching { manager.canUseFullScreenIntent() }.getOrDefault(false)
+    }
+
+    fun canOverlay(context: Context): Boolean =
+        runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
+
+    /** null إن كانت المكالمات المجدولة ستبدأ وحدها. وإلا يفتح الإعداد المناسب ويعيد نص المساعدة. */
+    fun ensure(context: Context): String? {
+        if (canFullScreen(context) || canOverlay(context)) return null
+        val overlay = Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            Uri.parse("package:" + context.packageName)
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(overlay) }
+        return "⚠️ اسمح بـ«الظهور فوق التطبيقات» لـ Lion مرة واحدة، لتبدأ المكالمات المجدولة من نفسها بلا لمس."
+    }
+}
+
 /** يمنع تنفيذ العنصر المجدول مرتين (من المنبه ومن فاحص التطبيق المفتوح). */
 object FiredTracker {
     private val fired = HashSet<String>()
@@ -285,6 +313,7 @@ object ActionRunner {
             ActionKind.CALL -> {
                 // المكالمة الآلية تحتاج شاشة نشاط، ولا يُسمح بذلك من الخلفية على أندرويد 10+.
                 // نفتح إشعار منبّه ملء الشاشة، والتطبيق يبدأ الاتصال ويقرأ الطلب فور فتحه.
+                // ومع صلاحية «الظهور فوق التطبيقات» تُفتح الشاشة مباشرة بلا لمس.
                 val prefs = SecurePrefs.get(context)
                 val open = Intent(context, MainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -292,6 +321,10 @@ object ActionRunner {
                     .putExtra("voice_call_name", item.name)
                     .putExtra("voice_call_text", item.text)
                     .putExtra("voice_call_hangup", prefs.getBoolean("voice_call_hangup", true))
+                if (!BgStart.canFullScreen(context) && BgStart.canOverlay(context)) {
+                    val started = runCatching { context.startActivity(open) }.isSuccess
+                    if (started) return
+                }
                 val pending = PendingIntent.getActivity(
                     context, item.id, open,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
@@ -41,6 +42,7 @@ object VoiceCallAgent {
     private var logId = 0
     private var startedAt = 0L
     private var answeredAt = 0L
+    private var spokeAt = 0L
     private var callNumber = ""
     private var script = ""
     private var hangUp = true
@@ -156,42 +158,67 @@ object VoiceCallAgent {
         handler.postDelayed({ speak() }, ANSWER_DELAY_MS)
     }
 
-    private fun speak() {
+    /**
+     * يقرأ الطلب في المكالمة. لا نُغلق المكالمة إن فشل النطق أبداً،
+     * لأن الجهة الأخرى تكون قد ردّت فعلاً.
+     */
+    private fun speak(retry: Boolean = false) {
         val app = contextRef ?: return
         if (!active) return
-        val engine = TextToSpeech(app) { status ->
-            if (status != TextToSpeech.SUCCESS) {
-                val ctx = contextRef
-                if (ctx != null) {
-                    ActionLog.update(
-                        SecurePrefs.get(ctx), logId, LogStatus.DONE,
-                        "تعذر تشغيل القارئ الصوتي على الجهاز"
-                    )
-                }
-                hangUpCall()
-                return@TextToSpeech
-            }
-            runCatching {
-                tts?.language = Locale("ar")
-                tts?.setSpeechRate(0.9f)
-            }
-            tts?.speak(script, TextToSpeech.QUEUE_FLUSH, null, UTTERANCE)
-            // احتياط: إن لم يصل حدث الانتهاء ننهي بعد تقدير المدة
-            handler.postDelayed({ if (active) hangUpCall() }, estimateMs(script))
-        }
+        val engine = TextToSpeech(app) { status -> handler.post { onEngineReady(status, retry) } }
         tts = engine
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {
-                // لا شيء مطلوب عند بدء القراءة
+                spokeAt = System.currentTimeMillis()
             }
+
             override fun onDone(utteranceId: String?) {
                 handler.postDelayed({ if (active) hangUpCall() }, 2000L)
             }
 
             override fun onError(utteranceId: String?) {
-                handler.post { if (active) hangUpCall() }
+                // الصوت لم يخرج: نُبقي المكالمة مفتوحة ونحاول مرة أخرى بالنبرة الافتراضية
+                val ctx = contextRef ?: return
+                ActionLog.update(
+                    SecurePrefs.get(ctx), logId, LogStatus.TALKING,
+                    "القارئ الصوتي لم ينطق الطلب على هذا الجهاز"
+                )
+                if (!retry) handler.postDelayed({ if (active) speak(true) }, 1500L)
             }
         })
+    }
+
+    private fun onEngineReady(status: Int, retry: Boolean) {
+        if (!active) return
+        val ctx = contextRef ?: return
+        if (status != TextToSpeech.SUCCESS) {
+            ActionLog.update(
+                SecurePrefs.get(ctx), logId, LogStatus.TALKING,
+                "القارئ الصوتي غير متاح على هذا الجهاز"
+            )
+            return
+        }
+        val engine = tts ?: return
+        runCatching {
+            engine.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            engine.setSpeechRate(0.9f)
+            // العربية إن كانت مثبتة، وإلا لغة الجهاز حتى يُقرأ شيء
+            val arabic = engine.setLanguage(Locale("ar"))
+            if (arabic == TextToSpeech.LANG_MISSING_DATA || arabic == TextToSpeech.LANG_NOT_SUPPORTED) {
+                engine.setLanguage(Locale.getDefault())
+            }
+        }
+        val queued = engine.speak(script, TextToSpeech.QUEUE_FLUSH, null, UTTERANCE)
+        if (queued != TextToSpeech.SUCCESS && !retry) {
+            handler.postDelayed({ if (active) speak(true) }, 1500L)
+        }
+        // احتياط: إن لم يصل حدث الانتهاء ننهي بعد تقدير المدة
+        handler.postDelayed({ if (active && spokeAt > 0L) hangUpCall() }, estimateMs(script))
     }
 
     private fun estimateMs(text: String): Long = (text.length * 90L + 9000L).coerceAtLeast(12_000L)
@@ -199,6 +226,8 @@ object VoiceCallAgent {
     private fun hangUpCall() {
         if (!active) return
         if (!hangUp) return
+        // لا نُغلق مكالمة ردّت فيها الجهة الأخرى قبل أن يبدأ الكلام
+        if (spokeAt == 0L) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             runCatching {
                 val telecom = contextRef?.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
@@ -255,6 +284,7 @@ object VoiceCallAgent {
         contextRef = null
         logId = 0
         answeredAt = 0L
+        spokeAt = 0L
         callNumber = ""
         script = ""
         startedAt = 0L

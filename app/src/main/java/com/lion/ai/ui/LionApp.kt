@@ -1172,7 +1172,9 @@ fun LionApp() {
             return if (kind == ActionKind.SMS) {
                 "✅ سأرسل الرسالة إلى ${r.name} ${TimeFmt.whenText(triggerAt)} تلقائياً، وأسجّل حالتها."
             } else {
-                "✅ سأتصل بـ ${r.name} ${TimeFmt.whenText(triggerAt)} وأقرأ الطلب بصوت عالٍ."
+                val hint = com.lion.ai.agent.BgStart.ensure(context)
+                "✅ سأتصل بـ ${r.name} ${TimeFmt.whenText(triggerAt)} وأقرأ الطلب بصوت عالٍ." +
+                    (if (hint != null) "\n$hint" else "")
             }
         }
         return when (kind) {
