@@ -253,7 +253,7 @@ object LocalAIProxy {
     private fun autoProviders(prefs: SharedPreferences): List<ProviderInfo> =
         PROVIDERS.filter {
             it.supportsAppChat && it.id != "local_proxy" && it.id != "custom" &&
-                SmartRouter.available(prefs, it.id)
+                com.lion.ai.agent.AutoProviderPool.allows(prefs, it.id) && SmartRouter.available(prefs, it.id)
         }
 
     private fun httpGet(url: String, timeoutMs: Int = 8000): Pair<Int, String> {

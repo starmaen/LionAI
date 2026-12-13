@@ -2,6 +2,7 @@ package com.lion.ai
 
 import org.junit.Assert.*
 import org.junit.Test
+import com.lion.ai.agent.AutoProviderPool
 import com.lion.ai.agent.ChatMode
 import com.lion.ai.agent.OperationsRoom
 import com.lion.ai.agent.OpsCandidate
@@ -14,9 +15,10 @@ class OperationsRoomTest {
     private fun prefs() = FakePrefs().also {
         it.edit().putBoolean("auto_route", true).putString("provider", "gemini")
             .putString("api_key_gemini", "k").apply()
+        AutoProviderPool.save(it, setOf("gemini", "openai", "groq", "mistral_web", "github_copilot_web"))
     }
 
-    @Test fun roomIsOffUntilEnabledAndNeverInManualOrNamedSite() {
+    @Test fun roomIsOffUntilEnabledAndNeverInManual() {
         val p = prefs()
         assertFalse(OperationsRoom.enabled(p))
         p.edit().putBoolean(OperationsRoom.PREF_ENABLED, true).apply()
@@ -24,7 +26,7 @@ class OperationsRoomTest {
         p.edit().putBoolean("auto_route", false).apply()
         assertFalse(OperationsRoom.enabled(p))
         p.edit().putBoolean("auto_route", true).putString("provider", "mistral_web").apply()
-        assertFalse(OperationsRoom.enabled(p))
+        assertTrue(OperationsRoom.enabled(p))
     }
 
     @Test fun onlyComplexTasksEnterTheRoom() {
@@ -78,6 +80,8 @@ class OperationsRoomTest {
             .putBoolean("web_chat_enabled_github_copilot_web", true).apply() // غير موثّق: لا يُستخدم تلقائياً
         assertEquals(listOf("mistral_web"), OperationsRoom.webMembers(p))
         p.edit().putString(OperationsRoom.PREF_CORE, "github_copilot_web,gemini").apply()
+        assertEquals(listOf("mistral_web"), OperationsRoom.webMembers(p)) // unverified choice cannot send yet
+        p.edit().putBoolean("web_session_verified_github_copilot_web", true).apply()
         assertEquals(listOf("github_copilot_web"), OperationsRoom.webMembers(p))
         assertTrue(OperationsRoom.apiMembers(p).contains("gemini"))
         assertTrue(OperationsRoom.apiMembers(p).none { WebChatRuntime.handles(it) })

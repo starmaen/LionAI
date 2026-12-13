@@ -797,7 +797,7 @@ fun LionApp() {
         val list = ChatRepository.load(prefs, chatId)
         val firstUser = list.firstOrNull { it.isUser }?.text ?: return
         val firstReply = list.firstOrNull { !it.isUser && !LlmClient.isErrorReply(it.text) }?.text ?: return
-        val route = planFor(TaskKind.FAST).first()
+        val route = planFor(TaskKind.FAST).firstOrNull() ?: return
         val apiKey = keyOf(route.provider)
         val account = accountId()
         scope.launch {
@@ -1337,8 +1337,11 @@ fun LionApp() {
         val mode = if (forcePrecise) AnswerMode.PRECISE else AnswerMode.read(prefs)
         val chatMode = ChatRepository.modeOf(prefs, chatId)
         // نفس مصدر الحقيقة الذي يستخدمه الخادم المحلي والإعدادات.
-        val selectedWeb = WebChatRuntime.handles(RoutePolicy.selectedProvider(prefs))
-        val manualMode = RoutePolicy.isManual(prefs) || selectedWeb
+        val manualMode = RoutePolicy.isManual(prefs)
+        if (!manualMode && !com.lion.ai.agent.AutoProviderPool.isValid(prefs)) {
+            appendToChat(chatId, Message("⚠️ اختر من 5 إلى 10 مزودين للوضع التلقائي من سهم اختيار المزود، أو استخدم الوضع اليدوي.", false))
+            return
+        }
         // «المركزي» يدير الاختيار والتحقق في التلقائي فقط. في اليدوي لا يتدخل
         // طالما مزودك يرد؛ البديل يعمل فقط عند فشله (انظر rescueRoutes أدناه).
         val central = !manualMode
@@ -2362,6 +2365,11 @@ fun LionApp() {
         val file = attachment
         val image = imageAttachment
         if (text.isEmpty() && file == null && image == null && attachedMedia.isEmpty()) return
+        if (!RoutePolicy.isManual(prefs) && !com.lion.ai.agent.AutoProviderPool.isValid(prefs)) {
+            toast("اختر من 5 إلى 10 مزودين للوضع التلقائي، أو اختر مزوداً يدوياً")
+            showModelSheet = true
+            return
+        }
 
         // تحية فورية للمزودات API فقط. جلسات الويب يجب أن تصل للموقع حتى للرسائل القصيرة.
         if (file == null && image == null && !WebChatRuntime.handles(selectedProvider)) {
@@ -2387,10 +2395,10 @@ fun LionApp() {
         // دردشات الويب والموديلات بلا رؤية لا تستقبل الصور مباشرة: نحوّل الصور إلى نص بموديل رؤية (OCR + وصف).
         // دردشات الويب تستقبل الصورة كملف مرفق فعلي (WebSessionTransport.WebFile) ما لم يُطفأ الإعداد.
         // لا نرفض الرفع أبداً: إن لم يتوفر مزود رؤية نستخدم OCR المحلي كطبقة احتياط (انظر الإرسال أدناه).
-        val webUpload = image != null && WebChatRuntime.handles(selectedProvider) &&
+        val webUpload = image != null && !autoRoute && WebChatRuntime.handles(selectedProvider) &&
             prefs.getBoolean("web_upload_files", true)
         val imageAsText = image != null && kind != TaskKind.IMAGE_EDIT && !webUpload && (
-            WebChatRuntime.handles(selectedProvider) ||
+            (autoRoute || WebChatRuntime.handles(selectedProvider)) ||
                 (!autoRoute && !LlmClient.supportsVision(selectedProvider, prefs.getString("model_$selectedProvider", "") ?: ""))
             )
 
@@ -2543,7 +2551,12 @@ fun LionApp() {
         if (file == null && image == null && ActionDetector.looksLikeCommand(text)) {
             loadingChats[chatId] = true
             scope.launch {
-                val route = planFor(TaskKind.GENERAL).first()
+                val route = planFor(TaskKind.GENERAL).firstOrNull()
+                if (route == null) {
+                    loadingChats[chatId] = false
+                    runChat(chatId, prompt, history, image, ytUrl, ytmUrl, anghamiUrl, browserUrl, kind)
+                    return@launch
+                }
                 if (contacts.isEmpty() && hasPermission(Manifest.permission.READ_CONTACTS)) {
                     contacts = withContext(Dispatchers.IO) { loadContactsFromDevice(context) }
                 }
@@ -2890,7 +2903,7 @@ fun LionApp() {
             sheetState = modelSheetState,
             autoRoute = autoRoute,
             selectedProvider = selectedProvider,
-            enabled = { providerEnabled(prefs, it) && (!WebChatRuntime.handles(it) || WebChatRuntime.available(prefs, it)) },
+            enabled = { providerEnabled(prefs, it) },
             modelFor = { info ->
                 if (WebChatRuntime.isWeb(info.id)) WebChatRuntime.model(prefs, info.id) else
                 if (info.id == RoutePolicy.LOCAL_PROXY) {
@@ -2965,9 +2978,7 @@ fun LionApp() {
                 showModelSheet = false
                 showSettings = true
             },
-            // الفحص لمزودات API فقط؛ صفحات الويب لا تُفحص بطلب نصي.
-            canProbe = { it.webviewUrl == null && it.group != ProviderGroup.LION &&
-                !WebChatRuntime.handles(it.id) && !WebChatRuntime.isWeb(it.id) }
+            canProbe = { (it.group == ProviderGroup.API && it.id != RoutePolicy.LOCAL_PROXY) || WebChatRuntime.isWeb(it.id) }
         )
     }
 
@@ -3478,9 +3489,14 @@ fun LionApp() {
                     onChooseModel = { showModelSheet = true },
                     onOpenMode = { showModePicker = true },
                     onToggleAuto = {
-                        autoRoute = !autoRoute
-                        prefs.edit().putBoolean("auto_route", autoRoute).apply()
-                        syncActiveTab()
+                        if (!autoRoute && !com.lion.ai.agent.AutoProviderPool.isValid(prefs)) {
+                            showModelSheet = true
+                            toast("اختر من 5 إلى 10 مزودين لتفعيل التلقائي")
+                        } else {
+                            autoRoute = !autoRoute
+                            prefs.edit().putBoolean("auto_route", autoRoute).apply()
+                            syncActiveTab()
+                        }
                     },
                     onOpenCategory = { hubCategory = it },
                     onStop = { stopChat() },
