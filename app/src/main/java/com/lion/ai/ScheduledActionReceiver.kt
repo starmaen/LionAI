@@ -23,7 +23,8 @@ class ScheduledActionReceiver : BroadcastReceiver() {
             name = intent.getStringExtra("name").orEmpty(),
             number = intent.getStringExtra("number").orEmpty(),
             text = intent.getStringExtra("text").orEmpty(),
-            repeatMs = intent.getLongExtra("rep", 0L)
+            repeatMs = intent.getLongExtra("rep", 0L),
+            subId = intent.getIntExtra("sub", -1)
         )
         ActionRunner.fire(context, item)
         runCatching { Scheduler.afterFire(context, SecurePrefs.get(context), item) }

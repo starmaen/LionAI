@@ -503,6 +503,8 @@ fun LionApp() {
     var showMediaSheet by remember { mutableStateOf(false) }
     var showMediaLibrary by remember { mutableStateOf(false) }
     var showCommsLog by remember { mutableStateOf(false) }
+    var showCommsSetup by remember { mutableStateOf(false) }
+    var sims by remember { mutableStateOf(listOf<com.lion.ai.agent.SimCard>()) }
     // صفحات استوديو الوسائط داخل المحادثة (نافذة فوق الدردشة) — لا نشاط متصفّح منفصل.
     var webOverlayUrl by remember { mutableStateOf<String?>(null) }
     // الشاشة الموحّدة (تلفزيون): تُفتح من بطاقة في الدردشة أو المكتبة أو ورقة الوسائط.
@@ -1126,7 +1128,7 @@ fun LionApp() {
     }
 
     /** مكالمة آلية: يتصل ثم يقرأ الطلب بصوت عالٍ، ويسجّل النتيجة. */
-    fun startVoiceCall(r: Recipient, text: String, hangUp: Boolean): String {
+    fun startVoiceCall(r: Recipient, text: String, hangUp: Boolean, subId: Int = -1): String {
         if (!hasPermission(Manifest.permission.CALL_PHONE)) {
             requestPermissions(listOf(Manifest.permission.CALL_PHONE))
             startCall(r.number)
@@ -1139,7 +1141,8 @@ fun LionApp() {
         if (!hasPermission(Manifest.permission.READ_PHONE_STATE)) {
             requestPermissions(listOf(Manifest.permission.READ_PHONE_STATE))
         }
-        val ok = VoiceCallAgent.start(context, r.number, r.name, text, hangUp)
+        val sim = if (subId >= 0) subId else com.lion.ai.agent.SimCards.preferred(context, prefs)
+        val ok = VoiceCallAgent.start(context, r.number, r.name, text, hangUp, sim)
         return if (ok) {
             val said = VoiceCallAgent.compose(prefs, r.name, text)
             "📞 أتصل بـ ${r.name} (${r.number}) الآن، وأقول له:\n«$said»\n📋 سأسجّل النتيجة في سجل الرسائل والاتصالات."
@@ -1155,7 +1158,8 @@ fun LionApp() {
         r: Recipient,
         text: String,
         triggerAt: Long?,
-        channel: String
+        channel: String,
+        subId: Int = -1
     ): String {
         if (triggerAt != null) {
             if (kind == ActionKind.SMS && !hasPermission(Manifest.permission.SEND_SMS)) {
@@ -1165,7 +1169,10 @@ fun LionApp() {
             requestNotificationPermission()
             val scheduleError = Scheduler.add(
                 context, prefs,
-                ScheduledItem(Scheduler.newId(), kind, triggerAt, r.name, r.number, text)
+                ScheduledItem(
+                    Scheduler.newId(), kind, triggerAt, r.name, r.number, text,
+                    subId = if (subId >= 0) subId else com.lion.ai.agent.SimCards.preferred(context, prefs)
+                )
             )
             scheduledItems = Scheduler.list(prefs)
             if (scheduleError != null) return "⚠️ تعذرت جدولة المنبه: $scheduleError"
@@ -1186,7 +1193,8 @@ fun LionApp() {
                         "⚠️ تعذر فتح واتساب."
                     }
                 } else {
-                    val logId = SmsSender.sendTracked(context, prefs, r.number, r.name, text)
+                    val sim = if (subId >= 0) subId else com.lion.ai.agent.SimCards.preferred(context, prefs)
+                    val logId = SmsSender.sendTracked(context, prefs, r.number, r.name, text, subId = sim)
                     when {
                         logId != 0 ->
                             "✅ أرسلت الرسالة إلى ${r.name} (${r.number}):\n«$text»\n📋 سأسجّل حالة الإرسال والتسليم، وأحفظ الرد إن وصل."
@@ -1199,7 +1207,7 @@ fun LionApp() {
                 }
             }
 
-            ActionKind.CALL -> startVoiceCall(r, text, prefs.getBoolean("voice_call_hangup", true))
+            ActionKind.CALL -> startVoiceCall(r, text, prefs.getBoolean("voice_call_hangup", true), subId)
 
             ActionKind.REMINDER -> ""
         }
@@ -2853,6 +2861,29 @@ fun LionApp() {
         return
     }
 
+    if (showCommsSetup) {
+        CommsSetupScreen(
+            contacts = contacts,
+            sims = sims,
+            initialSubId = com.lion.ai.agent.SimCards.preferred(context, prefs),
+            onBack = { showCommsSetup = false },
+            onConfirm = { req ->
+                showCommsSetup = false
+                com.lion.ai.agent.SimCards.remember(prefs, req.subId)
+                val result = runAction(
+                    req.kind,
+                    Recipient(req.name, req.number, null),
+                    req.text,
+                    req.at,
+                    "sms",
+                    req.subId
+                )
+                appendToChat(currentChat, Message(result, false))
+            }
+        )
+        return
+    }
+
     if (showModelSheet) {
         ModelPickerSheet(
             sheetState = modelSheetState,
@@ -3216,6 +3247,12 @@ fun LionApp() {
                     },
                     onCommsLog = {
                         showCommsLog = true
+                        scope.launch { drawerState.close() }
+                    },
+                    onCommsSetup = {
+                        sims = runCatching { com.lion.ai.agent.SimCards.list(context) }
+                            .getOrDefault(emptyList())
+                        showCommsSetup = true
                         scope.launch { drawerState.close() }
                     },
                     onImageEditor = {

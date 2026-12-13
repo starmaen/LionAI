@@ -180,8 +180,10 @@ class MainActivity : ComponentActivity() {
         val name = data.getStringExtra("voice_call_name").orEmpty()
         val text = data.getStringExtra("voice_call_text").orEmpty()
         val hangUp = data.getBooleanExtra("voice_call_hangup", true)
+        val subId = data.getIntExtra("voice_call_sub", -1)
         data.removeExtra("voice_call_number")
-        VoiceCallAgent.start(this, number, name, text, hangUp)
+        // نطلب صلاحية الاتصال فقط إن كانت ناقصة، ثم نبدأ من الشريحة المثبتة.
+        VoiceCallAgent.start(this, number, name, text, hangUp, subId)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

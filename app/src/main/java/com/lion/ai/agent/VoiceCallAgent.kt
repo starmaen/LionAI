@@ -70,7 +70,8 @@ object VoiceCallAgent {
         number: String,
         name: String,
         request: String,
-        hangUpAfter: Boolean = true
+        hangUpAfter: Boolean = true,
+        subId: Int = -1
     ): Boolean {
         val app = context.applicationContext
         if (number.isBlank()) return false
@@ -90,7 +91,9 @@ object VoiceCallAgent {
                 status = LogStatus.CALLING
             )
         )
-        val started = runCatching {
+        // الشريحة المثبتة أولاً، ثم المسار العادي إن تعذر
+        val viaSim = SimCards.placeCall(app, number, subId)
+        val started = viaSim || runCatching {
             app.startActivity(
                 Intent(Intent.ACTION_CALL, Uri.fromParts("tel", number, null))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

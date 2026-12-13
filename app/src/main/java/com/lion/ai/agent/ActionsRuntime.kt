@@ -64,7 +64,8 @@ object SmsSender {
         phone: String,
         name: String,
         text: String,
-        at: Long = System.currentTimeMillis()
+        at: Long = System.currentTimeMillis(),
+        subId: Int = -1
     ): Int {
         val logId = ActionLog.add(
             prefs,
@@ -84,11 +85,7 @@ object SmsSender {
             return 0
         }
         return try {
-            val sms = (if (Build.VERSION.SDK_INT >= 31) {
-                context.getSystemService(SmsManager::class.java)
-            } else {
-                null
-            }) ?: SmsManager.getDefault()
+            val sms = SimCards.smsManager(context, subId)
             val parts = sms.divideMessage(text)
             val base = logId % 100_000 * 8
             val immutable = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -300,7 +297,7 @@ object ActionRunner {
             ActionKind.SMS -> {
                 val prefs = SecurePrefs.get(context)
                 val logId = SmsSender.sendTracked(
-                    context, prefs, item.number, item.name, item.text, item.whenMillis
+                    context, prefs, item.number, item.name, item.text, item.whenMillis, item.subId
                 )
                 Notifier.show(
                     context,
@@ -321,6 +318,7 @@ object ActionRunner {
                     .putExtra("voice_call_name", item.name)
                     .putExtra("voice_call_text", item.text)
                     .putExtra("voice_call_hangup", prefs.getBoolean("voice_call_hangup", true))
+                    .putExtra("voice_call_sub", item.subId)
                 if (!BgStart.canFullScreen(context) && BgStart.canOverlay(context)) {
                     val started = runCatching { context.startActivity(open) }.isSuccess
                     if (started) return
@@ -371,7 +369,8 @@ object Scheduler {
                         name = o.optString("name"),
                         number = o.optString("number"),
                         text = o.optString("text"),
-                        repeatMs = o.optLong("rep", 0L)
+                        repeatMs = o.optLong("rep", 0L),
+                        subId = o.optInt("sub", -1)
                     )
                 )
             }
@@ -393,6 +392,7 @@ object Scheduler {
                     .put("number", it.number)
                     .put("text", it.text)
                     .put("rep", it.repeatMs)
+                    .put("sub", it.subId)
             )
         }
         prefs.edit().putString(KEY, array.toString()).apply()
@@ -453,6 +453,7 @@ object Scheduler {
             .putExtra("text", item.text)
             .putExtra("at", item.whenMillis)
             .putExtra("rep", item.repeatMs)
+            .putExtra("sub", item.subId)
         return PendingIntent.getBroadcast(
             context,
             item.id,

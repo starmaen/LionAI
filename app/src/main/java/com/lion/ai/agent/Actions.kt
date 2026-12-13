@@ -59,7 +59,8 @@ data class ScheduledItem(
     val name: String,
     val number: String,
     val text: String,
-    val repeatMs: Long = 0L
+    val repeatMs: Long = 0L,
+    val subId: Int = -1
 )
 
 object RepeatFmt {
