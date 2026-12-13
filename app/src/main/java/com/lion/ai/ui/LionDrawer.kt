@@ -47,6 +47,7 @@ internal fun LionDrawerContent(
     onNewChat: () -> Unit,
     onContacts: () -> Unit,
     onScheduled: () -> Unit,
+    onCommsLog: () -> Unit = {},
     onImageEditor: () -> Unit,
     onGitHub: () -> Unit,
     onDevTools: () -> Unit,
@@ -111,6 +112,13 @@ internal fun LionDrawerContent(
             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E2E2E))
         ) {
             Text("المجدولات (${scheduledCount})", color = Color.White)
+        }
+        Button(
+            onClick = onCommsLog,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E2E2E))
+        ) {
+            Text("📨 سجل الرسائل والاتصالات", color = Color.White)
         }
         Button(
             onClick = onImageEditor,
