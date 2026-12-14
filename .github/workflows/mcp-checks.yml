@@ -41,7 +41,7 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v5
 
       - name: Unit tests (compiles the whole main source set)
         run: ./gradlew :app:testDebugUnitTest --stacktrace --console=plain
