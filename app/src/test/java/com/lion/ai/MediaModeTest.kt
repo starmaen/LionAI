@@ -32,9 +32,16 @@ class MediaModeTest {
         assertFalse(ContextProfiles.of(ChatMode.GENERAL, prefs, "شغّل أغنية").allowTools)
     }
 
-    @Test fun filmSongAndClipRequestsOpenToolsInAnyMode() {
-        val asks = listOf("شغّل لي فيلم معبودة الجماهير", "ابحث عن أغنية لعبد الحليم", "اعرض مقطع من مسلسل باب الحارة", "أريد صور برج إيفل")
-        for (mode in ChatMode.entries) asks.forEach { assertTrue("$mode: $it", AgentGate.shouldUseAgent(it, false, mode)) }
+    @Test fun filmSongAndClipRequestsOpenToolsInMediaAndDevButNotInGeneral() {
+        val plays = listOf("شغّل لي فيلم معبودة الجماهير", "ابحث عن أغنية لعبد الحليم", "اعرض مقطع من مسلسل باب الحارة")
+        // LION-PATH-SPLIT: مسار الميديا يعمل في وضعَي الميديا والمطوّر.
+        for (mode in listOf(ChatMode.MEDIA, ChatMode.CODE)) {
+            plays.forEach { assertTrue("$mode: $it", AgentGate.shouldUseAgent(it, false, mode)) }
+        }
+        // في الوضع العام لا تُفتح حلقة أدوات لطلب تشغيل — جواب مباشر مع إشارة الانتقال لوضع الميديا.
+        plays.forEach { assertFalse("GENERAL: $it", AgentGate.shouldUseAgent(it, false, ChatMode.GENERAL)) }
+        // طلب الصور يبقى في العام: أدواته (image_generate/web_images) في مجموعة الويب.
+        assertTrue(AgentGate.shouldUseAgent("أريد صور برج إيفل", false, ChatMode.GENERAL))
     }
 
     @Test fun ordinaryQuestionsStillAnswerDirectlyInMediaMode() {
