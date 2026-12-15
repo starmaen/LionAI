@@ -543,6 +543,9 @@ object AiTools {
     /** حدّ الأدوات المدرجة في التعليمات/المخطط: ما تجاوزه يُرشَّح بالترجيح ولا يُحذف منطق الأدوات نفسه. */
     internal const val TOPK_LIMIT = 60
 
+    /** LION-ORCHESTRATOR: مع طلب محدّد تُضاف عليه هذه الأدوات الأعلى صلة فقط (5–10 المطلوب). */
+    internal const val QUERY_TOPK_EXTRA = 10
+
     /** أدوات أساسية تبقى دائماً مهما كان الطلب: الاستدعاء الذاتي والخطة والإنهاء والقراءة والويب. */
     internal val TOPK_ALWAYS = setOf(
         "tools_schema", "tools_groups", "todo_write", "task_complete",
@@ -563,8 +566,11 @@ object AiTools {
      * كي تبقى المجموعات مرتّبة في التعليمات.
      */
     internal fun selectTopK(available: List<Def>, query: String, limit: Int = TOPK_LIMIT): List<Def> {
-        if (available.size <= limit) return available
         val tokens = query.lowercase().split(Regex("[^\\p{L}\\p{Nd}]+")).filter { it.length >= 3 }.toSet()
+        // LION-ORCHESTRATOR: مع طلب محدّد نقتصر على الأدوات الدائمة + أفضل [QUERY_TOPK_EXTRA]
+        // ذات صلة بدل إرسال 60 أداة — حدّ فعلي 5–10 إضافية كما هو مطلوب في سجل الأدوات.
+        val cap = if (tokens.isNotEmpty()) minOf(limit, TOPK_ALWAYS.size + QUERY_TOPK_EXTRA) else limit
+        if (available.size <= cap) return available
         val recent = ToolAudit.recentNames(10)
         fun score(def: Def): Int {
             var s = 0
@@ -582,7 +588,7 @@ object AiTools {
         return available.withIndex()
             .map { (i, def) -> Triple(i, def, if (def.name in TOPK_ALWAYS) Int.MAX_VALUE else score(def)) }
             .sortedByDescending { it.third }
-            .take(limit)
+            .take(cap)
             .map { it.second }
             .sortedBy { available.indexOf(it) }
     }

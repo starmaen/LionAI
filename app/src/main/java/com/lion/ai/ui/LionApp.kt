@@ -152,6 +152,7 @@ import com.lion.ai.agent.ActionRunner
 import com.lion.ai.agent.ActiveChat
 import com.lion.ai.agent.AgentAsk
 import com.lion.ai.agent.AgentGate
+import com.lion.ai.agent.Orchestrator
 import com.lion.ai.agent.AgentInterrupt
 import com.lion.ai.agent.AutoResume
 import com.lion.ai.agent.AgentSessions
@@ -1417,6 +1418,10 @@ fun LionApp() {
             SearchPaths.searchAnswersDirectly(chatMode, prompt, toolGroups, resumingTask)
         val agentRequested = toolGroups.isNotEmpty() && !liveDirect && !directSearch &&
             shouldUseAgentForPrompt(prompt, resumingTask, chatMode)
+        // LION-ORCHESTRATOR: المصنّف الموحّد (معرفة عامة / إجراء أدوات التطبيق / هجين) + بدء
+        // تتبّع الطلب بحالة Pending — لا يظهر رد نهائي قبل Succeeded/Failed.
+        val routeKind = Orchestrator.classify(chatMode, resumingTask, toolGroups, agentRequested)
+        val traceId = Orchestrator.begin(prefs, chatId, routeKind, prompt)
         loadingChats[chatId] = true
         // صدى الفهم وسجل العمل للمطوّر فقط؛ في الدردشة العامة تعمل الأدوات في الخلفية ويظهر الجواب فقط.
         toolStatus[chatId] = if (agentRequested && chatMode == ChatMode.CODE) UnderstandingEcho.line(prompt) else ""
@@ -1442,6 +1447,7 @@ fun LionApp() {
         var agentReport = ""
         var agentStalled = false
         scope.launch {
+            Orchestrator.markRunning(traceId)
             val self = currentCoroutineContext()[Job]
             if (self != null) {
                 chatJobs[chatId] = self
@@ -2301,6 +2307,22 @@ fun LionApp() {
                 // إشارة انتقال واضحة إلى وضع الميديا بدل كتلة بحث ثقيلة تُبطئ كل سؤال عام.
                 reply = reply.trimEnd() + "\n\n" + SearchPaths.MEDIA_MODE_HINT
             }
+            // LION-ORCHESTRATOR: إغلاق آلة الحالة قبل عرض الرد النهائي — SUCCEEDED فقط حين
+            // بلغ الرد فعلاً؛ وسبب الفشل (رد فارغ/وعد بلا أداة/تعطّل المزود) يُسجّل في
+            // سجل التتبّع لقراءته من لوحة المراقبة.
+            val traceFail = when {
+                reply.isBlank() -> "empty_reply"
+                agentResult?.stalled == true -> "promise_stall"
+                agentResult?.complete == false && agentResult?.tools?.isEmpty() == true -> "no_tool_executed"
+                else -> ""
+            }
+            Orchestrator.finish(
+                prefs,
+                traceId,
+                ok = traceFail.isEmpty(),
+                provider = plan.firstOrNull()?.provider.orEmpty(),
+                failure = traceFail
+            )
             val newMessage = Message(
                 reply,
                 false,

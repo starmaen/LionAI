@@ -650,3 +650,25 @@ typecheck بـ kotlinc على `LionEngine.kt`/`LionOne.kt`/`LionEngineUi.kt` م�
   يُرفع إلى HuggingFace ملف GGUF النهائي فقط.
 - الدفتر: خلية ١ تدعم مستودعاً خاصاً (توكن)، وأُضيفت خلية حفظ على Google Drive كاحتياط
   ضد انقطاع الجلسة، وأُعيد ترقيم الخلايا ١→٩.
+
+## جولة 2026-12-15 (٣): طبقة التنسيق الموحّدة — LION-ORCHESTRATOR
+**الطلب:** «مطلب تطويري واحد: إصلاح طبقة التوجيه وتنفيذ الأدوات» — تغيير واحد في
+Orchestrator/Router مع Tool Registry وState Machine (لا تعديلات متفرقة للمزوّدات).
+- **جديد:** `agent/Orchestrator.kt` — `RouteKind` (general_knowledge / app_tool_action /
+  hybrid) بـ`classify` يقرأ نفس قرار البوابة؛ `RequestState` (Pending→Running→Succeeded/
+  Failed) بانتقالات للأمام فقط؛ `begin/markRunning/recordTool/finish` مربوطة بـ`chatId`
+  وسجل `prefs` (آخر 40) يقرأها `summary()`؛ `runTool` = مهلة 9s (TimeBox) + إعادة ×2
+  backoff 400/1200ms للقراءات العابرة فقط (`retryable==true || E_TIMEOUT`، الكتابة لا
+  تُعاد) + استثناءات طويلة (`mcp_*`، `github_wait*`، `media_*`، `live_*`، `iptv_*`،
+  `termux_*`، `file_unzip`، `web_api`) + ذاكرة مؤقتة `web_search`/`news_search` 120s +
+  درع `guardPromise` (رد وعود بلا أي أداة منفّذة → `NO_EXECUTION_NOTICE`).
+- **توصيل:** `LionApp` begin بعد `agentRequested` + `markRunning` أول سطر `scope.launch` +
+  `finish` قبل `newMessage` (failure: empty_reply/promise_stall/no_tool_executed)؛
+  `ToolAgent` مواقع `AiTools.execute` الثلاثة ← `Orchestrator.runTool` + `guardPromise`
+  في `finish()`؛ `AiTools.selectTopK` حدّ حادّ `TOPK_ALWAYS+QUERY_TOPK_EXTRA(10)` مع طلب
+  محدّد؛ `CommsLogScreen` بطاقة ملخص لوحة المراقبة أعلى السجل.
+- **اختبار:** `OrchestratorTest.kt` (تصنيف/حالة/إعادة/TTL/درع/اختيار/ملخّص). وثيقة:
+  `docs/FIX_2026-12-15_PATH_SPLIT_AR.md` ← قسم «جولة ثالثة».
+- **ملاحظات:** مزوّد fallback والقراءات المتوازية بقيا كما هما (RoutePolicy/ToolAgent)؛
+  الوعد المبكر أثناء الحلقة يعالجه `promiseNudges` القائم، و`guardPromise` يغطّي الخروج
+  النهائي. تتبّع بلا إغلاق يُغلق `superseded` عند طلب المحادثة التالي.
