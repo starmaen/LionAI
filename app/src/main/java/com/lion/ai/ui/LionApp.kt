@@ -1534,12 +1534,20 @@ fun LionApp() {
             // مزود الويب لا يستلم مقتطفات البحث العامة (تُفسد صفحة محادثته)، لكن الأخبار الحيّة استثناء مقصود:
             // سؤال خبر/رياضة/سياسة/ثقافة/فن يُجاب من خلاصات حيّة، فتُحقن مع المصدر والوقت وصورة الخبر
             // حتى لو لم يستدعِ المزود أداة بنفسه (كان يعتذر بأنه لا يملك وصولاً للأخبار).
-            val liveWebBlock = if (answeringViaWeb && image == null && com.lion.ai.web.LiveInfo.isNews(prompt)) {
-                val live = budgetedIo(5_000L, emptyList<WebSource>()) {
-                    runCatching { com.lion.ai.web.WebNews.search(prompt) }.getOrDefault(emptyList<WebSource>())
+            // LION-SEARCH-QA: تُحقن مصادر التأريض نفسها (أخبار + مقتطفات محركات) بدل جلب خبر
+            // ثانٍ يُضاعف الزمن؛ ويشمل الآن الأسعار/الطقس/الحاصل الحالي لا الأخبار فقط.
+            val liveWebBlock = if (answeringViaWeb && image == null && com.lion.ai.web.LiveInfo.matches(prompt)) {
+                val live = searchSources.ifEmpty {
+                    budgetedIo(5_000L, emptyList<WebSource>()) {
+                        runCatching { com.lion.ai.web.WebNews.search(prompt) }.getOrDefault(emptyList<WebSource>())
+                    }
                 }
-                if (live.isEmpty()) "" else
-                    "\n\n" + com.lion.ai.web.WebNews.DIRECTIVE + "\n" + com.lion.ai.web.WebNews.formatForTool(live)
+                when {
+                    live.isEmpty() -> ""
+                    com.lion.ai.web.LiveInfo.isNews(prompt) ->
+                        "\n\n" + com.lion.ai.web.WebNews.DIRECTIVE + "\n" + com.lion.ai.web.WebNews.formatForTool(live)
+                    else -> "\n\n" + WebGrounding.contextBlock(live, devMode = false)
+                }
             } else ""
             // LION-MEDIA-AUTO: طلب فيلم/أغنية/بث: نتائج قابلة للتشغيل (مواقع المستخدم أولاً ثم يوتيوب)
             // تُجلب تلقائياً وتُحقن في طلب كل المزودات (API وويب والضعيف) بعلامة [[MEDIA:رابط]] —

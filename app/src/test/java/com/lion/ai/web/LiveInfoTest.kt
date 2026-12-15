@@ -2,7 +2,9 @@ package com.lion.ai.web
 
 import com.lion.ai.FakePrefs
 import com.lion.ai.agent.AgentGate
+import com.lion.ai.agent.CentralBrain
 import com.lion.ai.agent.ChatMode
+import com.lion.ai.agent.TaskKind
 import com.lion.ai.tools.AiTools
 import com.lion.ai.tools.ToolGroup
 import org.junit.Assert.assertEquals
@@ -26,7 +28,9 @@ class LiveInfoTest {
         "latest oscar nominations",
         "سعر الذهب اليوم",
         "طقس دمشق غداً",
-        "من هو رئيس الوزراء الحالي في بريطانيا؟"
+        "من هو رئيس الوزراء الحالي في بريطانيا؟",
+        // LION-SEARCH-QA: شكوى المستخدم «حتى معلومة بسيطة عن عادل إمام: عايش ولا ميت».
+        "هل عادل امام عايش ولا ميت؟"
     )
 
     private val plain = listOf(
@@ -69,8 +73,37 @@ class LiveInfoTest {
             assertFalse("المطوّر يبقى وكيلياً: $it", AgentGate.answersLiveDirectly(it, ChatMode.CODE, false))
             assertFalse("مهمة مفتوحة: $it", AgentGate.answersLiveDirectly(it, ChatMode.GENERAL, true))
         }
-        assertFalse(AgentGate.answersLiveDirectly("سعر الذهب اليوم", ChatMode.GENERAL, false))
+        // LION-SEARCH-QA: الأسعار والطقس صارت تُجاب مباشرة مؤسَّسة — كانت تُشغّل حلقة أدوات
+        // كاملة فتتأخر دقائق (جزء من شكوى «البحث بطيء جداً في كل الأوضاع»).
+        assertTrue(AgentGate.answersLiveDirectly("سعر الذهب اليوم", ChatMode.GENERAL, false))
         assertFalse(AgentGate.answersLiveDirectly("افحص أخبار المشروع في github.com/a/b", ChatMode.GENERAL, false))
+    }
+
+    @Test fun personStatusQuestionsAreGroundedNotAnsweredFromMemory() {
+        // شكوى المستخدم: «حتى الحصول على معلومة بسيطة عن عادل إمام: عايش ولا ميت» كان يُجاب
+        // من ذاكرة النموذج بلا بحث — الآن معلومة حيّة: يُكتشف ويُبحث ويُجاب مباشرة.
+        assertTrue(LiveInfo.matches("هل عادل امام عايش ولا ميت؟"))
+        assertEquals(LiveInfo.Kind.NEWS, LiveInfo.kindOf("هل عادل امام عايش ولا ميت؟"))
+        assertTrue(WebGrounding.shouldSearch(TaskKind.FAST, "هل عادل امام عايش ولا ميت؟"))
+        assertTrue(AgentGate.answersLiveDirectly("هل عادل امام عايش ولا ميت؟", ChatMode.GENERAL, false))
+        // مواعيد البطولات: تُبحث مهما صُنّفت (FAST لا يُعفى منها).
+        assertTrue(WebGrounding.shouldSearch(TaskKind.GENERAL, "مواعيد مباريات أبطال أوروبا"))
+        assertTrue(WebGrounding.shouldSearch(TaskKind.FAST, "مواعيد مباريات أبطال أوروبا"))
+    }
+
+    @Test fun liveInfoIsGroundedInMediaModeAndStableKnowledgeIsNot() {
+        val prefs = FakePrefs()
+        // وضع الميديا كان يرفض التأريض للمعلومة الحيّة فتُجاب من الذاكرة.
+        assertTrue(
+            CentralBrain.shouldSearch(prefs, TaskKind.GENERAL, ChatMode.MEDIA, "مواعيد مباريات أبطال أوروبا", central = false)
+        )
+        assertTrue(
+            CentralBrain.shouldSearch(prefs, TaskKind.FAST, ChatMode.GENERAL, "هل عادل امام عايش ولا ميت", central = false)
+        )
+        // المعرفة المستقرة تبقى بلا بحث (لا تتغير): سلامة مسار «جواب فوري بلا شبكة».
+        assertFalse(
+            CentralBrain.shouldSearch(prefs, TaskKind.GENERAL, ChatMode.GENERAL, "ما هي عاصمة فرنسا", central = false)
+        )
     }
 
     @Test fun groupsOpenWebAndMediaForLiveInfo() {
