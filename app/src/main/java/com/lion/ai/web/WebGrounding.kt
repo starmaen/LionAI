@@ -60,6 +60,9 @@ object WebGrounding {
     /** مهلة الاستجابة الاحتياطية (ملخص DuckDuckGo الفوري) حين تفشل كل المحركات الأساسية. */
     private const val FAST_RESCUE_MS = 2_500L
 
+    /** حصّة خلاصات الأخبار داخل المسار السريع: الخبر عادةً يعود خلال ثانية أو ثنتين. */
+    private const val NEWS_FAST_MS = 2_000L
+
     /** أسئلة المعرفة العامة المستقرة: مئات المواقع تعطي الجواب نفسه، والبحث هنا تأخير بلا قيمة. */
     private val STABLE_KNOWLEDGE = Regex(
         "(ما هو|ماهو|ما هي|ماهي|ماذا يعني|ما معنى|من هو|من هي|متى (تأسست|ولد|وُلد|توفي)|" +
@@ -147,8 +150,9 @@ object WebGrounding {
     /** البحث فقط حيث يفيد فعلاً: أسئلة معرفية، وأعطال/توثيق برمجي، وطلب مصادر صريح — لا للمجاملات. */
     fun shouldSearch(kind: TaskKind, text: String): Boolean {
         if (text.length < 6 || text.contains(FILE_MARK)) return false
-        // طلبات الأخبار تُبحث دائماً (حتى لو صُنّفت FAST) لأنها لا تُجاب من ذاكرة النموذج.
-        if (WebNews.isNewsQuery(text) || LiveInfo.isNews(text)) return true
+        // طلبات الأخبار والمعلومات الحيّة (مواعيد/نتائج/أسعار/طقس/حالة أشخاص) تُبحث دائماً
+        // حتى لو صُنّفت FAST: لا تُجاب من ذاكرة النموذج (شكوى: «كأنني أبحث عن المجهول»).
+        if (WebNews.isNewsQuery(text) || LiveInfo.matches(text)) return true
         if (kind == TaskKind.FAST || kind == TaskKind.WRITING ||
             kind == TaskKind.VISION || kind == TaskKind.IMAGE_EDIT
         ) {
@@ -196,23 +200,19 @@ object WebGrounding {
         if (q.isBlank()) return@coroutineScope emptyList()
         val newsQuery = WebNews.isNewsQuery(query) || LiveInfo.isNews(query)
         if (fast) {
-            // LION-PATH-SPLIT: خلاصات الأخبار أولاً (RSS السريع) ثم المحركات الأساسية،
-            // سقف كلي واحد لا يُتجاوز مهما تعطّل محرك.
+            // LION-SEARCH-QA: أخبار + محركات أساسية مجتمعة بسقف واحد — مواعيد المباريات وحالة
+            // الأشخاص تُجاب من مقتطفات المحركات لا من عناوين RSS وحدها (كانت العناوين وحدها
+            // تُعطي جواباً ضعيفاً بلا مواعيد حقيقية). مهلة صغيرة للخبر ثم الباقي للمحركات.
             val deadline = System.currentTimeMillis() + FAST_SEARCH_BUDGET_MS
-            if (newsQuery) {
-                val news = TimeBox.await(
-                    TimeBox.start(emptyList<WebSource>()) { WebNews.search(query) },
-                    TimeBox.remaining(deadline),
-                    emptyList()
-                )
-                if (news.isNotEmpty()) return@coroutineScope news
+            val newsJob = if (newsQuery) {
+                TimeBox.start(emptyList<WebSource>()) { WebNews.search(query) }
+            } else {
+                null
             }
-            return@coroutineScope fastSearch(q, deadline)
-        }
-        // الأخبار: خلاصات RSS حيّة (Google News/BBC/Al Jazeera) بدل ويكيبيديا التي تعيد صفحات تاريخية.
-        if (newsQuery) {
-            val news = runCatching { WebNews.search(query) }.getOrDefault(emptyList())
-            if (news.isNotEmpty()) return@coroutineScope news
+            val news = newsJob?.let {
+                TimeBox.await(it, minOf(TimeBox.remaining(deadline), NEWS_FAST_MS), emptyList())
+            }.orEmpty()
+            return@coroutineScope fastSearch(q, deadline, news)
         }
         val normalized = TextNorm.forMatch(q)
         val technical = TECH_WORDS.containsMatchIn(normalized)
@@ -268,11 +268,21 @@ object WebGrounding {
         val sites = async<List<WebSource>>(Dispatchers.IO) {
             runCatching { SiteRegistry.sources(q) }.getOrDefault(emptyList())
         }
+        // LION-SEARCH-QA: خلاصات الأخبار تعمل مع بقية القنوات لا قبلها — كان الإرجاع المبكر
+        // للعناوين وحدها يحرم مواعيد المباريات وحالة الأشخاص من مقتطفات المحركات الحقيقية.
+        val newsJob: Deferred<List<WebSource>>? = if (newsQuery) {
+            async<List<WebSource>>(Dispatchers.IO) {
+                runCatching { WebNews.search(query) }.getOrDefault(emptyList())
+            }
+        } else {
+            null
+        }
 
         // استيعاب المهام كلها ضمن ميزانية زمنية كلية: المهام التي لم تكتمل تُلغى
         // (لا تُنتظر حتى نهاية مهلتها الخاصة بعد انتهاء الميزانية).
         val budgetDeadline = System.currentTimeMillis() + SEARCH_BUDGET_MS
         val all = buildList {
+            newsJob?.let { addAll(awaitBudgeted(it, budgetDeadline, emptyList())) }
             addAll(awaitBudgeted(wikipedia, budgetDeadline, emptyList()))
             addAll(awaitBudgeted(web, budgetDeadline, emptyList()))
             addAll(awaitBudgeted(global, budgetDeadline, emptyList()))
@@ -284,7 +294,7 @@ object WebGrounding {
             addAll(awaitBudgeted(sites, budgetDeadline, emptyList()))
         }
         // تحرير خيوط المهام التي لم تكتمل بعد انتهاء الميزانية.
-        listOfNotNull(wikipedia, web, global, github, stack, xda, papers, mcp, sites)
+        listOfNotNull(newsJob, wikipedia, web, global, github, stack, xda, papers, mcp, sites)
             .forEach { if (!it.isCompleted) it.cancel() }
         if (all.isEmpty()) {
             runCatching { GlobalSearch.search(q) }.getOrDefault(emptyList())
@@ -297,18 +307,20 @@ object WebGrounding {
     }
 
     /**
-     * LION-PATH-SPLIT: نواة المسار العام السريع — ويكيبيديا + [searchWeb] (سلسلة Bing RSS ←
-     * Bing HTML ← DuckDuckGo) يعملان معاً بسقف [deadline] كلي عبر [TimeBox] (نطاق مستقل،
-     * فتعطّل محرك لا يعلّق الرد). بلا MCP ومواقع مستخدم وGitHub/StackOverflow وأبحاث:
-     * تلك قنوات مسارَي الميديا والمطوّر. عند صفر نتائج يُسأل ملخص DuckDuckGo الفوري فقط.
+     * LION-PATH-SPLIT: نواة المسار العام السريع — [news] (إن وُجد) + ويكيبيديا + [searchWeb]
+     * (سلسلة Bing RSS ← Bing HTML ← DuckDuckGo) مجتمعة بسقف [deadline] كلي عبر [TimeBox]
+     * (نطاق مستقل، فتعطّل محرك لا يعلّق الرد). دمج الأخبار مع المحركات هو ما يعطي جواباً
+     * صحيحاً لمواعيد المباريات وحالة الأشخاص: عناوين الخبر مع مقتطفات المحركات معاً.
+     * بلا MCP ومواقع مستخدم وGitHub/StackOverflow: تلك قنوات مسارَي الميديا والمطوّر.
+     * عند صفر نتائج يُسأل ملخص DuckDuckGo الفوري بميزانية صغيرة.
      */
-    private suspend fun fastSearch(q: String, deadline: Long): List<WebSource> {
+    private suspend fun fastSearch(q: String, deadline: Long, news: List<WebSource>): List<WebSource> {
         val lang = if (q.any { it in '\u0600'..'\u06FF' }) "ar" else "en"
         val wikiJob = TimeBox.start(emptyList<WebSource>()) { searchWikipedia(q, lang) }
         val webJob = TimeBox.start(emptyList<WebSource>()) { searchWeb(q) }
         val wiki = TimeBox.await(wikiJob, TimeBox.remaining(deadline), emptyList())
         val web = TimeBox.await(webJob, TimeBox.remaining(deadline), emptyList())
-        val found = wiki + web
+        val found = news + wiki + web
         if (found.isEmpty()) {
             // كل المحركات الأساسية سقطت (حجب/بلا شبكة): ملخص فوري بميزانية صغيرة لا يتجاوزها.
             val rescueJob = TimeBox.start(emptyList<WebSource>()) { searchDuckDuckGo(q) }

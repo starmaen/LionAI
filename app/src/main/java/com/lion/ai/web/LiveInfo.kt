@@ -75,6 +75,17 @@ internal object LiveInfo {
         "(?<![\\p{L}])(?:اكتب|ترجم|لخص|صغ|اشرح|عرف|write|translate|summari[sz]e|compose|draft|define|explain)(?![\\p{L}])"
     )
 
+    /**
+     * حالة الشخص الحي/المتوفى: «هل عادل إمام عايش ولا ميت؟» — حقائق تتغير ولا يُعرف جوابها
+     * من ذاكرة النموذج (شكوى المستخدم: «حتى معلومة بسيطة عن عادل إمام: عايش ولا ميت»).
+     * الحدّ من الطرفين يمنع التطابق داخل كلمة («مباراة/ممتاز» لا يبدأ بفعل الحالة).
+     */
+    private val PERSON_STATUS = Regex(
+        "(?<![\\p{L}])(?:عايش|عايشه|عاش|ميت|مات|توفي|توفى|وفاه|وفاة|موت|" +
+            "حي ولا ميت|عايش ولا ميت|passed away|is (?:he|she|they) (?:dead|alive)|still alive|died)(?![\\p{L}])",
+        RegexOption.IGNORE_CASE
+    )
+
     private fun hasTopic(n: String): Boolean =
         SPORTS.containsMatchIn(n) || POLITICS.containsMatchIn(n) || ARTS.containsMatchIn(n)
 
@@ -87,7 +98,8 @@ internal object LiveInfo {
         val creative = CREATIVE.containsMatchIn(n)
         // طلب كتابة/ترجمة/شرح بلا طلب حداثة أو خبر: نص عادي.
         if (creative && !news && !recent) return Kind.NONE
-        if (news) return Kind.NEWS
+        // حالة الشخص (عايش/مات/توفي): معلومة حيّة بحتة أياً كانت صياغة السؤال.
+        if (news || PERSON_STATUS.containsMatchIn(n)) return Kind.NEWS
         if (hasTopic(n) && (
                 recent || n.contains('؟') || n.contains('?') ||
                     TOPIC_QUESTION.containsMatchIn(n) ||

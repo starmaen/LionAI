@@ -137,9 +137,14 @@ object CentralBrain {
     ): Boolean {
         if (!WebGrounding.enabled(prefs)) return false
         if (WebGrounding.explicitlyRequested(prompt)) return true
+        // LION-SEARCH-QA: المعلومة الحيّة (أخبار/رياضة/مواعيد/نتائج/أسعار/طقس/حالة أشخاص)
+        // تُبحث في كل الأوضاع — قبل حماية «المعرفة المستقرة» وقبل حظر وضع الميديا. كانت هذه
+        // الأسئلة تُجاب من ذاكرة النموذج (شكوى: مواعيد أبطال أوروبا و«عادل إمام عايش ولا ميت؟»
+        // «كالمجهول»، وفي وضع الميديا كل سؤال حيّ بلا تأريض أصلاً).
+        if (com.lion.ai.web.LiveInfo.matches(prompt) || com.lion.ai.web.WebNews.isNewsQuery(prompt)) return true
         // LION-FAST-GROUNDING: سؤال معرفة عامة مستقرة («ما عاصمة سوريا؟») تُجاب من ذاكرة
         // النموذج مباشرة — كان يُدفع لدورة بحث كاملة (محركات + MCP) فيتأخر الجواب البسيط دقائق.
-        // الأخبار/الأسعار/النتائج والوقت الحي مستثناة ولا تصل هنا.
+        // الأخبار/الأسعار/النتائج والوقت الحي مستثناة ولا تصل هنا (أعلاه).
         if (WebGrounding.stableKnowledge(prompt)) return false
         // وضع الميديا للتوليد/التشغيل: التأريض المعرفي لا يضيف شيئاً إلا بطلب صريح (فوق).
         if (mode == ChatMode.MEDIA) return false

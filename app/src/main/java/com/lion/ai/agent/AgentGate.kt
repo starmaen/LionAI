@@ -159,13 +159,15 @@ internal object AgentGate {
     }
 
     /**
-     * سؤال أخبار/رياضة/سياسة/ثقافة في الدردشة العامة: يُجاب مباشرة من خلاصات حيّة تُجلب في الخلفية
-     * وتُحقن في الطلب (تأريض صامت)، بلا حلقة أدوات ولا خطة ولا «فهمت طلبك… أبدأ بالأدوات».
-     * يبقى المسار الوكيلي لمهام المشروع والاستئناف ووضع المطوّر والأسعار/الطقس فقط.
+     * سؤال معلومة حيّة (أخبار/رياضة/سياسة/ثقافة + أسعار/طقس/حاصل حالي): يُجاب مباشرة من
+     * تأريض صامت يُحقن في الطلب (أخبار RSS + مقتطفات محركات البحث)، بلا حلقة أدوات ولا خطة
+     * ولا «فهمت طلبك… أبدأ بالأدوات». كانت الأسعار والطقس والحاصل الحالي تُشغّل حلقة أدوات
+     * كاملة فتتأخر دقائق (شكوى المستخدم). يبقى المسار الوكيلي لمهام المشروع والاستئناف
+     * ووضع المطوّر.
      */
     fun answersLiveDirectly(prompt: String, chatMode: ChatMode, hasWork: Boolean): Boolean {
         if (chatMode == ChatMode.CODE || hasWork) return false
-        if (!com.lion.ai.web.LiveInfo.isNews(prompt)) return false
+        if (!com.lion.ai.web.LiveInfo.matches(prompt)) return false
         val lower = prompt.trim().lowercase()
         if (projectReference(lower, chatMode) || hasTarget(lower)) return false
         return !WriteIntent.isContinuation(prompt)
