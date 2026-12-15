@@ -1061,8 +1061,11 @@ object ToolAgent {
             kind: StopKind = if (complete) StopKind.COMPLETION_GUARD else StopKind.ERROR
         ): Result {
             val cards = if (presented.isEmpty()) "" else "\n\n" + presented.joinToString("\n") { FileDelivery.marker(it) }
-            val shown = if (!complete && lastSubstantive.isNotBlank() && !text.contains(lastSubstantive.take(60)))
+            val rawShown = if (!complete && lastSubstantive.isNotBlank() && !text.contains(lastSubstantive.take(60)))
                 text + "\n\n**آخر ما وصل من المزود:**\n" + lastSubstantive else text
+            // LION-ORCHESTRATOR: درع «لا وعود بلا تنفيذ» — إن خرجت الحلقة دون أي أداة منفّذة
+            // والرد وعود تنفيذية، يُنطق الفشل صراحةً بدل ادعاء التنفيذ (معيار القبول الأول).
+            val shown = Orchestrator.guardPromise(rawShown, used)
             memory.checkpoint(historyBuffer, if (complete) "" else current)
             if (complete) TaskRequestStore.clear(prefs, session?.chatId.orEmpty())
             if (complete) memory.checkpoint(historyBuffer + ChatTurn("user",current) + ChatTurn("assistant",shown), "")
@@ -1710,7 +1713,7 @@ object ToolAgent {
         if (parallel.size >= 2 && !(session != null && AgentInterrupt.isPending(session.chatId))) {
             runCatching {
                 kotlinx.coroutines.coroutineScope {
-                    parallel.map { c -> async(kotlinx.coroutines.Dispatchers.IO) { c to AiTools.execute(toolContext, c) } }
+                    parallel.map { c -> async(kotlinx.coroutines.Dispatchers.IO) { c to Orchestrator.runTool(toolContext, c) } }
                         .map { it.await() }
                 }
             }.getOrNull()?.forEach { (c, r) -> prefetched[c] = r }
@@ -1969,14 +1972,14 @@ object ToolAgent {
                                 false, executed = false
                             )
                         }
-                        else -> AiTools.execute(toolContext, call).also {
+                        else -> Orchestrator.runTool(toolContext, call).also {
                             // رفض قبل التنفيذ (وسائط/إذن): لا أثر له، فلا يُسجَّل «غير مؤكد» ولا يُمنع تكراره بعد التصحيح.
                             if (it.executed) memory.recordMutation(fingerprint, it.output, it.ok, call.name in LOCAL_FILE_MUTATIONS || serverRejected(it), path, remote = call.name.startsWith("github_"))
                             else memory.discardMutation(fingerprint)
                         }
                     }
                 }
-                else -> (prefetched[call] ?: AiTools.execute(toolContext, call)).also {
+                else -> (prefetched[call] ?: Orchestrator.runTool(toolContext, call)).also {
                     if (cacheable && it.ok) memory.recordRead(fingerprint, it.output, path)
                 }
             }

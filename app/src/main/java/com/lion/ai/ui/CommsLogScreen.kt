@@ -1,6 +1,7 @@
 package com.lion.ai.ui
 
 import android.content.SharedPreferences
+import com.lion.ai.agent.Orchestrator
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -98,6 +99,31 @@ fun CommsLogScreen(
             }
         } else {
             LazyColumn(modifier = Modifier.padding(padding).fillMaxSize()) {
+                // LION-ORCHESTRATOR: لوحة المراقبة المبسّطة أعلى السجل — إحصاء طبقة التنسيق
+                // (المسارات، الحالات، متوسط الزمن، أكثر أسباب الفشل) من سجل التتبّع.
+                val orch = Orchestrator.summary(prefs)
+                if (orch.total > 0 || orch.running > 0) {
+                    item(key = "orch-summary") {
+                        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
+                            Text(
+                                "📊 تنفيذ الطلبات: ${orch.total} مسجّل · ✅ ${orch.succeeded} · ❌ ${orch.failed}" +
+                                    " · ⏳ ${orch.running} قيد التنفيذ · ⏱ متوسط ${orch.avgLatencyMs / 1000.0}s",
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (orch.topFailures.isNotEmpty()) {
+                                Text(
+                                    "الأعطال المتكررة: " + orch.topFailures.joinToString(" · ") { "${it.first} ×${it.second}" },
+                                    color = Color(0xFFE08A8A),
+                                    fontSize = 11.sp
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            HorizontalDivider(color = Color(0xFF2A2A2A))
+                        }
+                    }
+                }
                 items(entries, key = { it.id }) { entry ->
                     Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
                         Text(
