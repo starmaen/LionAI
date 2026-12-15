@@ -3,7 +3,6 @@ package com.lion.ai.agent
 import android.content.SharedPreferences
 import com.lion.ai.core.TimeBox
 import com.lion.ai.tools.AiTools
-import com.lion.ai.tools.ToolCall
 import com.lion.ai.tools.ToolContext
 import com.lion.ai.tools.ToolGroup
 import com.lion.ai.tools.ToolResult

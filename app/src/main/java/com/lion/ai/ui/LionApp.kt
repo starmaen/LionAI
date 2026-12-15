@@ -2308,12 +2308,12 @@ fun LionApp() {
                 reply = reply.trimEnd() + "\n\n" + SearchPaths.MEDIA_MODE_HINT
             }
             // LION-ORCHESTRATOR: إغلاق آلة الحالة قبل عرض الرد النهائي — SUCCEEDED فقط حين
-            // بلغ الرد فعلاً؛ وسبب الفشل (رد فارغ/وعد بلا أداة/تعطّل المزود) يُسجّل في
-            // سجل التتبّع لقراءته من لوحة المراقبة.
+            // بلغ الرد فعلاً؛ وسبب الفشل (رد فارغ/تعطّل المزود/مهمة ناقصة) يُسجّل في
+            // سجل التتبّع لقراءته من لوحة المراقبة. (المتغيّرات من نطاق الحلقة الخارجية.)
             val traceFail = when {
                 reply.isBlank() -> "empty_reply"
-                agentResult?.stalled == true -> "promise_stall"
-                agentResult?.complete == false && agentResult?.tools?.isEmpty() == true -> "no_tool_executed"
+                agentStalled -> "promise_stall"
+                !agentComplete -> "agent_incomplete"
                 else -> ""
             }
             Orchestrator.finish(

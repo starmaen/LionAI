@@ -124,7 +124,7 @@ class OrchestratorTest {
 
     @Test
     fun timeout_result_is_explicit_failure_not_invented_answer() {
-        val r = Orchestrator.timeoutResult(com.lion.ai.tools.ToolCall("web_search", org.json.JSONObject()))
+        val r = Orchestrator.timeoutResult(com.lion.ai.agent.ToolCall("web_search", org.json.JSONObject()))
         assertFalse(r.ok)
         assertEquals("E_TIMEOUT", r.errorCode)
         assertTrue(r.output.contains("فشل"))
