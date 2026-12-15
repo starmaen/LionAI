@@ -61,6 +61,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -787,15 +788,16 @@ private fun AttachmentThumb(img: ImageAttachment) {
 internal fun LionComposer(
     attachment: Attachment?,
     imageAttachment: ImageAttachment?,
-    input: String,
-    onInputChange: (String) -> Unit,
+    // LION-INPUT-PERF: حالة الإدخال تُقرأ هنا مؤجلة (State) لا قيمة مجمدة من الأعلى،
+    // فتعيد الكتابة/الضغط تركيب هذا المكوّن فقط بدل شاشة المحادثة كلها —
+    // هذا هو إصلاح بطء سهم الإرسال والحاجة لضغطات متعددة.
+    inputState: MutableState<String>,
     providerLabel: String,
     providerModel: String,
     providerKind: HubCategory?,
     mode: ChatMode,
     loading: Boolean,
     autoRoute: Boolean,
-    canSend: Boolean,
     channelSummary: String = "",
     mediaAttachments: List<String> = emptyList(),
     onEditImage: (ImageAttachment) -> Unit,
@@ -815,6 +817,9 @@ internal fun LionComposer(
 ) {
     val file = attachment
     val image = imageAttachment
+    val input = inputState.value
+    // canSend تحسب هنا من القيم المقروءة داخل هذا المكوّن (كانت تُحسب من الأعلى فتعيد تركيب الشاشة كلها).
+    val canSend = input.isNotBlank() || file != null || image != null || mediaAttachments.isNotEmpty()
     val hasDraft = input.isNotBlank() || file != null || image != null
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -977,7 +982,7 @@ internal fun LionComposer(
                                 }
                                 BasicTextField(
                                     value = input,
-                                    onValueChange = onInputChange,
+                                    onValueChange = { inputState.value = it },
                                     textStyle = TextStyle(color = Color(0xFFE9E9E9), fontSize = 16.sp, lineHeight = 24.sp),
                                     cursorBrush = SolidColor(Gold),
                                     maxLines = 6,

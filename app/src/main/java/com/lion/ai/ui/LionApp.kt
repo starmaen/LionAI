@@ -369,7 +369,11 @@ fun LionApp() {
     var showScheduled by remember { mutableStateOf(false) }
     var showArchive by remember { mutableStateOf(false) }
     var messages by remember { mutableStateOf(listOf<Message>()) }
-    var input by remember { mutableStateOf("") }
+    // LION-INPUT-PERF: الحالة مؤجلة القراءة (MutableState) فتُحدّث كل ضغطة/حرف صندوق الكتابة
+    // فقط بدل إعادة تركيب شاشة المحادثة كاملة — هذا هو سبب «زر/سهم الإدخال البطيء الذي يحتاج
+    // ضغطات متعددة»: الكل يعيد التركيب مع كل ضغطة فتُفقد اللمسات في سقوط الإطارات.
+    val inputState = remember { mutableStateOf("") }
+    var input by inputState
     // ملاحظة مقاطعة تنتظر انتهاء توقف الوكيل لتُرسل بعده في المحادثة نفسها.
     var queuedAfterRun by remember { mutableStateOf<String?>(null) }
     var suppressUserBubble by remember { mutableStateOf(false) }
@@ -1471,7 +1475,10 @@ fun LionApp() {
             }
             // خوادم MCP تساند المزود تلقائياً (قراءة روابط الرسالة + استدعاء الذاكرة) لكل المزودات، مستقلة عن البحث.
             // مزود الويب يستلم ما قرأه الخادم داخل رسالته (الروابط فقط، بلا ذاكرة)، وAPI يستلمه مصادر مرقمة.
-            val mcpAssist = if (image == null) {
+            // LION-FAST-GROUNDING: مساعدة MCP (قراءة الروابط + الاسترجاع) كانت تعمل مع كل رسالة
+            // حتى بعد بحث ويب كامل يجلب مصادر MCP أصلاً — تكرار يضيف ثوانٍ بلا قيمة.
+            // تعمل الآن فقط إن لم يُجلب بحث كامل، أو إن تحوي الرسالة روابط يحتاج قراءتها.
+            val mcpAssist = if (image == null && (searchSources.isEmpty() || prompt.contains("http"))) {
                 withContext(Dispatchers.IO) {
                     runCatching { McpGrounding.assist(prompt, includeRecall = !answeringViaWeb) }
                         .getOrDefault(emptyList<WebSource>())
@@ -2453,7 +2460,9 @@ fun LionApp() {
         } else {
             messages
         }
-        val history = contextHistory(historySource, prefs, currentChat)
+        // LION-INPUT-PERF: بناء سياق المحادثة كان متزامناً على الخيط الرئيسي عند كل إرسال
+        // فيجمّد الإدخال مؤقتاً على المحادثات الطويلة. يُبنى الآن في الخلفية ويُنتظر عند الحاجة.
+        val historyDeferred = scope.async(Dispatchers.IO) { contextHistory(historySource, prefs, currentChat) }
 
         val chatId = currentChat
         val reply = replyingTo
@@ -2540,7 +2549,7 @@ fun LionApp() {
                 loadingChats[chatId] = false
                 toolStatus.remove(chatId)
                 val enriched = basePrompt + "\n\n" + block
-                runChat(chatId, enriched, history, null, ytUrl, ytmUrl, anghamiUrl, browserUrl,
+                runChat(chatId, enriched, historyDeferred.await(), null, ytUrl, ytmUrl, anghamiUrl, browserUrl,
                     SmartRouter.classify(enriched, false, 0, null))
             }
             return
@@ -2552,7 +2561,7 @@ fun LionApp() {
                 val route = planFor(TaskKind.GENERAL).firstOrNull()
                 if (route == null) {
                     loadingChats[chatId] = false
-                    runChat(chatId, prompt, history, image, ytUrl, ytmUrl, anghamiUrl, browserUrl, kind)
+                    runChat(chatId, prompt, historyDeferred.await(), image, ytUrl, ytmUrl, anghamiUrl, browserUrl, kind)
                     return@launch
                 }
                 if (contacts.isEmpty() && hasPermission(Manifest.permission.READ_CONTACTS)) {
@@ -2565,13 +2574,20 @@ fun LionApp() {
                 if (parsed != null) {
                     handleAction(chatId, parsed)
                 } else {
-                    runChat(chatId, prompt, history, image, ytUrl, ytmUrl, anghamiUrl, browserUrl, kind)
+                    runChat(chatId, prompt, historyDeferred.await(), image, ytUrl, ytmUrl, anghamiUrl, browserUrl, kind)
                 }
             }
             return
         }
 
-        runChat(chatId, prompt, history, image, ytUrl, ytmUrl, anghamiUrl, browserUrl, kind)
+        // حارس متزامن ضد الضغط المزدوج: نعلن التحميل فوراً قبل الاستئناف غير المتزامن،
+        // وإلا كان بإمكان ضغطة ثانية سريعة أن تُرسل الرسالة مرتين قبل أن يبدأ runChat.
+        loadingChats[chatId] = true
+        scope.launch {
+            val history = historyDeferred.await()
+            loadingChats[chatId] = false
+            runChat(chatId, prompt, history, image, ytUrl, ytmUrl, anghamiUrl, browserUrl, kind)
+        }
     }
 
     /** تعقيب/سؤال طارئ: يوقف الرد الجاري ثم يرسل المدخل الجديد كرسالة متابعة. */
@@ -3467,8 +3483,7 @@ fun LionApp() {
                 LionComposer(
                     attachment = attachment,
                     imageAttachment = imageAttachment,
-                    input = input,
-                    onInputChange = { input = it },
+                    inputState = inputState,
                     providerLabel = RoutePolicy.shortName(workingBackend),
                     providerModel = workingModel,
                     providerKind = workingKind,
@@ -3476,7 +3491,6 @@ fun LionApp() {
                     loading = loadingChats[currentChat] == true,
                     autoRoute = autoRoute,
                     mediaAttachments = attachedMedia,
-                    canSend = input.isNotBlank() || attachment != null || imageAttachment != null || attachedMedia.isNotEmpty(),
                     channelSummary = workingChannels,
                     onEditImage = { img ->
                         editorImage = img

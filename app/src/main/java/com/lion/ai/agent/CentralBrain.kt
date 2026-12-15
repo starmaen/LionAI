@@ -136,6 +136,13 @@ object CentralBrain {
         central: Boolean
     ): Boolean {
         if (!WebGrounding.enabled(prefs)) return false
+        if (WebGrounding.explicitlyRequested(prompt)) return true
+        // LION-FAST-GROUNDING: سؤال معرفة عامة مستقرة («ما عاصمة سوريا؟») تُجاب من ذاكرة
+        // النموذج مباشرة — كان يُدفع لدورة بحث كاملة (محركات + MCP) فيتأخر الجواب البسيط دقائق.
+        // الأخبار/الأسعار/النتائج والوقت الحي مستثناة ولا تصل هنا.
+        if (WebGrounding.stableKnowledge(prompt)) return false
+        // وضع الميديا للتوليد/التشغيل: التأريض المعرفي لا يضيف شيئاً إلا بطلب صريح (فوق).
+        if (mode == ChatMode.MEDIA) return false
         if (WebGrounding.shouldSearch(kind, prompt)) return true
         if (!central) return false
         return policy(kind, mode, true).requireSources

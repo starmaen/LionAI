@@ -95,7 +95,8 @@ ds = load_dataset("json", data_files={"train": a.train, "val": a.val})
 print(f"📚 أمثلة: تدريب {len(ds['train'])} · تحقق {len(ds['val'])}")
 if len(ds["train"]) < 100:
     print("⚠️ أقل من 100 مثال: سيتعلّم الأسلوب وصيغة الأدوات لكن قد يحفظها حرفياً (overfit). "
-          "وسّعها بـ distill.py قبل تدريب جدي.")
+          "وسّعها بـ distill.py قبل تدريب جدي، وإن كانت بياناتك من learned_to_dataset "
+          "فاستخدم --mix مع بيانات الأساس (replay) لمنع النسيان الكارثي الذي كان يتراجع به Lion-1.")
 
 # ─── بناء الإعدادات بما يدعمه إصدار TRL المثبّت (تحصين ضد تغيّر الأسماء) ───
 cfg_fields = set(SFTConfig.__dataclass_fields__.keys()) if hasattr(SFTConfig, "__dataclass_fields__") else set()
@@ -149,15 +150,13 @@ stats = trainer.train(resume_from_checkpoint=a.resume)
 trainer.save_model(a.out)
 tok.save_pretrained(a.out)
 
-loss = None
-for entry in reversed(stats.metrics.values() if isinstance(stats.metrics, dict) else []):
-    pass
-if isinstance(stats.metrics, dict):
-    loss = stats.metrics.get("train_loss")
+loss = stats.metrics.get("train_loss") if isinstance(stats.metrics, dict) else None
 print("\n==== نتيجة التدريب ====")
 print(f"المخرجات: {a.out}")
 if loss is not None:
     print(f"train_loss = {loss:.4f}" + (" (تشغيل تجريبي — ليس تدريباً حقيقياً)" if a.dry_run else ""))
-print("الخطوة التالية:")
+print("الخطوات التالية:")
 print("  python merge_export.py --base %s --lora %s" % (a.base, a.out))
 print("  python export_gguf.py --merged out/lion-1-merged      # ينتج lion-1-Q4_K_M.gguf")
+print("  # ⚠️ بوابة الانحدار قبل اعتماد أي نسخة جديدة — لا ترفعها قبل المقارنة بالأساس:")
+print("  python eval_lion.py regress --baseline http://127.0.0.1:8089/v1 --candidate http://127.0.0.1:8090/v1")
