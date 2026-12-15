@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -43,6 +44,35 @@ object WebGrounding {
             "Chrome/124.0 Mobile Safari/537.36 LionAI/1.6"
     private const val CONNECT_TIMEOUT_MS = 5_000
     private const val READ_TIMEOUT_MS = 7_000
+    // ميزانية كلية لجمع المصادر: كانت مهلات المحركات المتوازية تُستنى تباعاً فيصل
+    // السقّ الفعلي إلى ~40 ثانية إن تعطل أكثر من محرك. الآن لا يتجاوز الجمع هذه المهلة
+    // وما لم يكتمل يُلغى (لا ميزة تُفقد — فقط لا ننتظر محركاً تعطلنا).
+    private const val SEARCH_BUDGET_MS = 9_000
+
+    /** أسئلة المعرفة العامة المستقرة: مئات المواقع تعطي الجواب نفسه، والبحث هنا تأخير بلا قيمة. */
+    private val STABLE_KNOWLEDGE = Regex(
+        "(ما هو|ماهو|ما هي|ماهي|ماذا يعني|ما معنى|من هو|من هي|متى (تأسست|ولد|وُلد|توفي)|" +
+            "ما عاصمة|عاصمة|ما الفرق|تعريف|ما فائدة|كم عدد|كم عدد سنة|كم عاصمة|" +
+            "what is|what are|who is|who was|when did|when was|define|definition|capital of|how many)",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** ما يتغير بالوقت أو بالحدث: لا يُعفى من البحث أبداً. */
+    private val TIME_SENSITIVE = Regex(
+        "(الآن|الان|اليوم|الليلة|غدا|أمس|امس|أحدث|احدث|آخر تحديث|جديد|سعر|أسعار|اسعار|نسبة|نتيجة|نتائج|" +
+            "تصفية|ترتيب|بطولة|الدوري|مباراة|حاليا|الطقس|الحال|فوركس|دولار|بيتكوين|" +
+            "today|tonight|now|latest|current|recent|price|score|match|league|weather|live|breaking)",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** سؤال معرفة عامة مستقرة يمكن للنموذج الإجابة عنه من ذاكرته مباشرة بلا بحث. */
+    fun stableKnowledge(text: String): Boolean {
+        val t = text.trim()
+        if (t.length < 8 || t.length > 220) return false
+        if (t.contains("```") || t.contains(FILE_MARK)) return false
+        if (TIME_SENSITIVE.containsMatchIn(t)) return false
+        return STABLE_KNOWLEDGE.containsMatchIn(t)
+    }
     private const val MAX_SOURCES = 6
     private const val MAX_SNIPPET = 420
     private const val DEEP_EXCERPT_CHARS = 1_400
@@ -57,6 +87,10 @@ object WebGrounding {
         "ما هو", "ما هي", "ما معنى", "من هو", "من هي", "قل لي عن",
         "اشرح لي", "اشرح", "أريد معرفة", "اريد معرفة"
     )
+
+    /** ينتظر مهمة جلب مصادر ضمن ميزانية زمنية كلية؛ ما لم يكتمل قبل انتهائها تُستبدل بقيمة افتراضية. */
+    private suspend fun <T> awaitBudgeted(deferred: Deferred<T>, deadline: Long, default: T): T =
+        withTimeoutOrNull((deadline - System.currentTimeMillis()).coerceAtLeast(1L)) { deferred.await() } ?: default
 
     private val TECH_WORDS = Regex(
         "(كود|برمج|سكربت|دال[ةه]|دوال|خطا برمجي|compile|exception|stack ?trace|\\bbug\\b|debug|" +
@@ -205,17 +239,23 @@ object WebGrounding {
             runCatching { SiteRegistry.sources(q) }.getOrDefault(emptyList())
         }
 
+        // استيعاب المهام كلها ضمن ميزانية زمنية كلية: المهام التي لم تكتمل تُلغى
+        // (لا تُنتظر حتى نهاية مهلتها الخاصة بعد انتهاء الميزانية).
+        val budgetDeadline = System.currentTimeMillis() + SEARCH_BUDGET_MS
         val all = buildList {
-            addAll(wikipedia.await())
-            addAll(web.await())
-            addAll(global.await())
-            github?.await()?.let { addAll(it) }
-            stack?.await()?.let { addAll(it) }
-            xda?.await()?.let { addAll(it) }
-            papers?.await()?.let { addAll(it) }
-                        addAll(mcp.await())
-            addAll(sites.await())
+            addAll(awaitBudgeted(wikipedia, budgetDeadline, emptyList()))
+            addAll(awaitBudgeted(web, budgetDeadline, emptyList()))
+            addAll(awaitBudgeted(global, budgetDeadline, emptyList()))
+            github?.let { addAll(awaitBudgeted(it, budgetDeadline, emptyList())) }
+            stack?.let { addAll(awaitBudgeted(it, budgetDeadline, emptyList())) }
+            xda?.let { addAll(awaitBudgeted(it, budgetDeadline, emptyList())) }
+            papers?.let { addAll(awaitBudgeted(it, budgetDeadline, emptyList())) }
+            addAll(awaitBudgeted(mcp, budgetDeadline, emptyList()))
+            addAll(awaitBudgeted(sites, budgetDeadline, emptyList()))
         }
+        // تحرير خيوط المهام التي لم تكتمل بعد انتهاء الميزانية.
+        listOfNotNull(wikipedia, web, global, github, stack, xda, papers, mcp, sites)
+            .forEach { if (!it.isCompleted) it.cancel() }
         if (all.isEmpty()) {
             runCatching { GlobalSearch.search(q) }.getOrDefault(emptyList())
                 .ifEmpty { runCatching { searchDuckDuckGo(q) }.getOrDefault(emptyList()) }

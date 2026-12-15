@@ -65,8 +65,10 @@ object LlmClient {
     /** سقف زمني لمحاولة واحدة حسب نوع المهمة: البسيط سريع، والبرمجة تحتمل الانتظار. */
     internal fun attemptTimeoutMs(kind: TaskKind): Int = when (kind) {
         TaskKind.FAST -> 20_000
-        TaskKind.GENERAL, TaskKind.WRITING -> 60_000
-        TaskKind.FACTUAL -> 60_000
+        // LION-FAST-FAILOVER: كانت 60 ثانية لكل محاولة غير مثبتة، فكان المزود المعلّق
+        // يستهلك دقيقة قبل التبديل للبديل. 45 ثانية تكفي لأطول جواب عادي وتسرّع التبديل.
+        TaskKind.GENERAL, TaskKind.WRITING -> 45_000
+        TaskKind.FACTUAL -> 45_000
         TaskKind.REASONING -> 120_000
         TaskKind.VISION, TaskKind.IMAGE_EDIT -> 90_000
         TaskKind.CODE, TaskKind.DEV -> 180_000

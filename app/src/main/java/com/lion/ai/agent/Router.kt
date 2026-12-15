@@ -449,7 +449,9 @@ object SmartRouter {
         TaskKind.IMAGE_EDIT -> 60_000L
         TaskKind.DEV -> 180_000L
         TaskKind.LONG_DOC -> 150_000L
-        else -> 120_000L
+        // LION-FAST-FAILOVER: كانت 120 ثانية — سقف المهمة العامة. 90 ثانية كافية
+        // وتمنع «حلقة الانتظار الدقائق» التي وصلها المستخدم على أسئلة بسيطة.
+        else -> 90_000L
     }
 
     /**
