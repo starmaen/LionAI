@@ -132,6 +132,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Schedule
@@ -343,6 +344,20 @@ internal fun isProviderToolOrNetApology(answer: String): Boolean =
  */
 internal class CapturedSink {
     var handler: ((chatId: String, provider: String, role: String, text: String) -> Unit)? = null
+}
+
+
+/**
+ * LION-PREFLIGHT-BUDGET: مراحل التأريض (مواقع، MCP، أخبار، وسائط) كانت تُنتظر بالتسلسل بلا سقف كلي،
+ * فيتأخر وصول السؤال للمزود دقائق إن تعطل موقع أو خادم. الآن لكل مرحلة سقف؛ وما لم يكتمل يُهمَل
+ * (يُترك يُكمل في الخلفية دون أن يعطّل الرد) ويُستخدم الافتراضي. استعملنا async + await لأن الشبكة
+ * الحاجبة لا تتجاوب مع إلغاء الكوروتين المباشر.
+ */
+private suspend fun <T> budgetedIo(ms: Long, default: T, block: suspend () -> T): T {
+    val task = kotlinx.coroutines.CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob()).async {
+        runCatching { block() }.getOrDefault(default)
+    }
+    return withTimeoutOrNull(ms) { task.await() } ?: default.also { task.cancel() }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1457,7 +1472,7 @@ fun LionApp() {
             } else if (resourceDecision?.ground == true && WebGrounding.enabled(prefs)) {
                 // موارد فقط (بلا بحث ويب عام): أسرع، ومرتبطة بنوع السؤال، وكل مصدر يوسَم بأصله.
                 if (chatMode != ChatMode.CODE) toolStatus[chatId] = "🔎 أراجع المصادر المناسبة لسؤالك…"
-                withContext(Dispatchers.IO) {
+                budgetedIo(5_000L, emptyList<WebSource>()) {
                     kotlinx.coroutines.coroutineScope {
                         val siteJob = async {
                             runCatching { com.lion.ai.web.SiteRegistry.sources(prefs, prompt) }
@@ -1479,7 +1494,7 @@ fun LionApp() {
             // حتى بعد بحث ويب كامل يجلب مصادر MCP أصلاً — تكرار يضيف ثوانٍ بلا قيمة.
             // تعمل الآن فقط إن لم يُجلب بحث كامل، أو إن تحوي الرسالة روابط يحتاج قراءتها.
             val mcpAssist = if (image == null && (searchSources.isEmpty() || prompt.contains("http"))) {
-                withContext(Dispatchers.IO) {
+                budgetedIo(4_000L, emptyList<WebSource>()) {
                     runCatching { McpGrounding.assist(prompt, includeRecall = !answeringViaWeb) }
                         .getOrDefault(emptyList<WebSource>())
                 }
@@ -1504,7 +1519,9 @@ fun LionApp() {
             // سؤال خبر/رياضة/سياسة/ثقافة/فن يُجاب من خلاصات حيّة، فتُحقن مع المصدر والوقت وصورة الخبر
             // حتى لو لم يستدعِ المزود أداة بنفسه (كان يعتذر بأنه لا يملك وصولاً للأخبار).
             val liveWebBlock = if (answeringViaWeb && image == null && com.lion.ai.web.LiveInfo.isNews(prompt)) {
-                val live = runCatching { com.lion.ai.web.WebNews.search(prompt) }.getOrDefault(emptyList())
+                val live = budgetedIo(5_000L, emptyList<WebSource>()) {
+                    runCatching { com.lion.ai.web.WebNews.search(prompt) }.getOrDefault(emptyList<WebSource>())
+                }
                 if (live.isEmpty()) "" else
                     "\n\n" + com.lion.ai.web.WebNews.DIRECTIVE + "\n" + com.lion.ai.web.WebNews.formatForTool(live)
             } else ""
@@ -1517,7 +1534,7 @@ fun LionApp() {
                 com.lion.ai.media.MediaAutoBlock.shouldBuild(prompt)
             ) {
                 toolStatus[chatId] = "🔎 أبحث عن نتائج تشغيل من مواقعك ويوتيوب…"
-                withContext(Dispatchers.IO) {
+                budgetedIo(6_000L, com.lion.ai.media.MediaAutoBlock.Built.EMPTY) {
                     runCatching { com.lion.ai.media.MediaAutoBlock.buildFull(prefs, prompt) }
                         .getOrDefault(com.lion.ai.media.MediaAutoBlock.Built.EMPTY)
                 }

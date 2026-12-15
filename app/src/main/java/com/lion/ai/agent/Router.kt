@@ -444,14 +444,15 @@ object SmartRouter {
 
     /** أقصى مدة انتظار مناسبة لكل نوع، حتى لا يعلق سؤال بسيط في مزود بطيء. */
     fun timeoutMs(kind: TaskKind): Long = when (kind) {
-        TaskKind.FAST -> 35_000L
+        TaskKind.FAST -> 25_000L
         TaskKind.VISION -> 90_000L
         TaskKind.IMAGE_EDIT -> 60_000L
         TaskKind.DEV -> 180_000L
         TaskKind.LONG_DOC -> 150_000L
         // LION-FAST-FAILOVER: كانت 120 ثانية — سقف المهمة العامة. 90 ثانية كافية
         // وتمنع «حلقة الانتظار الدقائق» التي وصلها المستخدم على أسئلة بسيطة.
-        else -> 90_000L
+        // LION-PREFLIGHT-BUDGET: 60 ثانية للدردشة العامة؛ الأطول للكود والوثائق أعلاه.
+        else -> 60_000L
     }
 
     /**
