@@ -616,14 +616,20 @@ object ToolAgent {
                 "\n" + modeBlock.take(1_000) + AiTools.contextHint(contextText, prefs).take(2_000) +
                 "\n" + resumeRaw.takeLast(2_000) + "\n" + WebToolBridge.CONTEXT_END
             // مزودات الويب لا ترى قائمة أدوات الخوادم إلا من هنا: نمرّر فهرس MCP الحقيقي (مرة في أول رسالة فقط).
-            if (!readOnly && WebChatRuntime.handles(provider)) {
+            // LION-PATH-SPLIT: فقط حين تملك المحادثة مجموعة MCP فعلاً — إعلان خوادم بلا أداة
+            // (الوضع العام بلاها) يدفع المزود لاستدعاءات متعثّرة تُبطئ الجواب.
+            if (!readOnly && WebChatRuntime.handles(provider) && ToolGroup.MCP in effectiveGroups) {
                 val mcp = runCatching { com.lion.ai.tools.McpToolIndex.promptBlock(prefs) }.getOrDefault("")
                                 if (mcp.isNotBlank()) s += "\n" + WebToolBridge.MCP_START + "\n" + mcp.take(3_500) + "\n" + WebToolBridge.MCP_END
             }
             // فهرس مواقع المستخدم المفعّلة: يراه كل مزود (API وويب) فيعرف ما لدى المستخدم قبل البحث.
-            val siteIndex = runCatching {
-                com.lion.ai.web.SiteRegistry.indexBlock(com.lion.ai.web.SiteRegistry.load(prefs))
-            }.getOrDefault("")
+            // LION-PATH-SPLIT: خارج الوضع العام — الفهرس يحوّل السؤال العادي إلى بحث في مواقع
+            // المستخدم (مسار الميديا/الأخبار) ويبطئ المسار العام السريع؛ يُطلب site_search صراحة عند الحاجة.
+            val siteIndex = if (chatMode != ChatMode.GENERAL) {
+                runCatching {
+                    com.lion.ai.web.SiteRegistry.indexBlock(com.lion.ai.web.SiteRegistry.load(prefs))
+                }.getOrDefault("")
+            } else ""
             if (siteIndex.isNotBlank()) {
                 s += "\n" + WebToolBridge.SITE_START + "\n" + siteIndex + "\n" + WebToolBridge.SITE_END
             }

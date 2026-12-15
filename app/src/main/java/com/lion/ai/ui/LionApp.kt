@@ -243,6 +243,7 @@ import com.lion.ai.tools.LocalRag
 import com.lion.ai.tools.ServerRegistry
 import com.lion.ai.tools.ToolContext
 import com.lion.ai.tools.ToolGroup
+import com.lion.ai.web.SearchPaths
 import com.lion.ai.web.WebChatRuntime
 import com.lion.ai.web.WebGateway
 import com.lion.ai.tools.McpClient
@@ -1409,7 +1410,12 @@ fun LionApp() {
         }
         // أخبار/رياضة/سياسة/ثقافة في الدردشة العامة: جواب مباشر من تأريض حيّ صامت بدل حلقة أدوات ظاهرة.
         val liveDirect = AgentGate.answersLiveDirectly(prompt, chatMode, resumingTask)
-        val agentRequested = toolGroups.isNotEmpty() && !liveDirect &&
+        // LION-PATH-SPLIT: طلب البحث الصريح في الوضع العام يُجاب مباشرة من التأريض السريع
+        // ويُنسّقه المزود من المحركات الأساسية — بلا حلقة أدوات بطيئة (ما لم تُكشف أدوات محلية).
+        // مع إطفاء «البحث الموثّق» من الإعدادات لا يُجاب مباشرة (يبقى الأداة الوكيلة كما كانت).
+        val directSearch = WebGrounding.enabled(prefs) &&
+            SearchPaths.searchAnswersDirectly(chatMode, prompt, toolGroups, resumingTask)
+        val agentRequested = toolGroups.isNotEmpty() && !liveDirect && !directSearch &&
             shouldUseAgentForPrompt(prompt, resumingTask, chatMode)
         loadingChats[chatId] = true
         // صدى الفهم وسجل العمل للمطوّر فقط؛ في الدردشة العامة تعمل الأدوات في الخلفية ويظهر الجواب فقط.
@@ -1467,9 +1473,14 @@ fun LionApp() {
                 withContext(Dispatchers.IO) {
                     // مهام التطوير/الكود: قراءة كاملة للصفحة الأولى الموثوقة إضافة إلى المقتطفات.
                     val deep = kind == TaskKind.DEV || kind == TaskKind.CODE
-                    runCatching { WebGrounding.search(prompt, deep = deep) }.getOrDefault(emptyList<WebSource>())
+                    // LION-PATH-SPLIT: الوضع العام يبحث في المسار السريع (محركات أساسية فقط).
+                    val fast = SearchPaths.groundingFast(chatMode, deep)
+                    runCatching { WebGrounding.search(prompt, deep = deep, fast = fast) }
+                        .getOrDefault(emptyList<WebSource>())
                 }
-            } else if (resourceDecision?.ground == true && WebGrounding.enabled(prefs)) {
+            } else if (SearchPaths.resourcesGround(chatMode) &&
+                resourceDecision?.ground == true && WebGrounding.enabled(prefs)
+            ) {
                 // موارد فقط (بلا بحث ويب عام): أسرع، ومرتبطة بنوع السؤال، وكل مصدر يوسَم بأصله.
                 if (chatMode != ChatMode.CODE) toolStatus[chatId] = "🔎 أراجع المصادر المناسبة لسؤالك…"
                 budgetedIo(5_000L, emptyList<WebSource>()) {
@@ -1493,7 +1504,12 @@ fun LionApp() {
             // LION-FAST-GROUNDING: مساعدة MCP (قراءة الروابط + الاسترجاع) كانت تعمل مع كل رسالة
             // حتى بعد بحث ويب كامل يجلب مصادر MCP أصلاً — تكرار يضيف ثوانٍ بلا قيمة.
             // تعمل الآن فقط إن لم يُجلب بحث كامل، أو إن تحوي الرسالة روابط يحتاج قراءتها.
-            val mcpAssist = if (image == null && (searchSources.isEmpty() || prompt.contains("http"))) {
+            // LION-PATH-SPLIT: في الوضع العام لا تعمل المساعدة إلا لقراءة رابط صريح في الرسالة؛
+            // «استرجاع الذاكرة» حين يفشل البحث تأخير 4 ثوانٍ بلا قيمة في المسار السريع.
+            val mcpAssist = if (image == null && SearchPaths.mcpAssist(
+                    chatMode, hasLink = prompt.contains("http"), searchEmpty = searchSources.isEmpty()
+                )
+            ) {
                 budgetedIo(4_000L, emptyList<WebSource>()) {
                     runCatching { McpGrounding.assist(prompt, includeRecall = !answeringViaWeb) }
                         .getOrDefault(emptyList<WebSource>())
@@ -1529,7 +1545,9 @@ fun LionApp() {
             // تُجلب تلقائياً وتُحقن في طلب كل المزودات (API وويب والضعيف) بعلامة [[MEDIA:رابط]] —
             // كان المزود يعتذر عن التشغيل لأنه لا يستدعي media_search بنفسه ونتائج الويب لا تشغَّل.
             // مستقل عن «البحث الموثّق» بإعداده الخاص (media_auto_search، مفعّل افتراضياً).
-            val mediaBuilt = if (image == null && chatMode != ChatMode.CODE &&
+            // LION-PATH-SPLIT: هذه الكتلة مسار الميديا — لا تعمل من الوضع العام (تأخّر 6 ثوانٍ
+            // على سؤال عادي)، بل من وضع الميديا فقط؛ العام يحصل على إشارة انتقال بدلها.
+            val mediaBuilt = if (image == null && SearchPaths.mediaAuto(chatMode) &&
                 com.lion.ai.media.MediaAutoBlock.enabled(prefs) &&
                 com.lion.ai.media.MediaAutoBlock.shouldBuild(prompt)
             ) {
@@ -1594,13 +1612,17 @@ fun LionApp() {
             // وعي MCP لكل المزودين في المسار المباشر (بلا وكيل): يرى النموذج الخوادم المربوطة
             // وأدوارها فيعرف أن التأريض يغذّيه منها، ويطلب تفعيل وضع الأدوات عند حاجة تنفيذية.
             // في وضع الوكيل لا يُحقن: تعليمات الوكيل (AiTools) تحمل الكتلة الكاملة أصلاً.
-                        val mcpAwareness = if (!agentRequested) {
+            // LION-PATH-SPLIT: لا يُعرض إن لم تكن مجموعة MCP في هذه المحادثة (الوضع العام بلاها) —
+            // إعلان خوادم بلا أداة يدفع المزود لاستدعاءات متعثّرة تُبطئ الجواب.
+                        val mcpAwareness = if (!agentRequested && ToolGroup.MCP in toolGroups) {
                 runCatching { McpToolIndex.awarenessBlock(prefs) }.getOrDefault("")
             } else ""
             // LION-SITES-AWARE: فهرس مواقع المستخدم المفعّلة كان يُحقن في مسار الوكيل فقط
             // (ToolAgent)، فالمزود المباشر لا يعرف أن لديه مواقع/بث/أفلام أصلاً فيعتذر أو يخمّن.
             // الآن يراه كل مزود في رسالة النظام ويوجَّه إلى site_search/web_fetch.
-            val siteAwareness = if (!agentRequested) {
+            // LION-PATH-SPLIT: خارج الوضع العام — الفهرس يوجّه السؤال العادي إلى مواقع المستخدم
+            // (مسار الميديا/الأخبار) ويبطئ المسار العام السريع؛ صاحب الموقع يستدعيه بطلب صريح.
+            val siteAwareness = if (!agentRequested && SearchPaths.resourcesGround(chatMode)) {
                 runCatching {
                     com.lion.ai.web.SiteRegistry.indexBlock(com.lion.ai.web.SiteRegistry.load(prefs))
                 }.getOrDefault("")
@@ -2266,6 +2288,10 @@ fun LionApp() {
             // LION-MEDIA-CARDS: بطاقات التشغيل (يوتيوب أولاً + مواقعك) تظهر على الشاشة حتى لو لم يكتب المزود علامة.
             if (mediaBuilt.picks.isNotEmpty()) {
                 reply = com.lion.ai.media.MediaAutoBlock.ensureCards(reply, mediaBuilt.picks)
+            } else if (SearchPaths.mediaHint(chatMode, image != null, prompt, reply)) {
+                // LION-PATH-SPLIT: طلب تشغيل في الوضع العام بلا بطاقة ولا علامة وسائط:
+                // إشارة انتقال واضحة إلى وضع الميديا بدل كتلة بحث ثقيلة تُبطئ كل سؤال عام.
+                reply = reply.trimEnd() + "\n\n" + SearchPaths.MEDIA_MODE_HINT
             }
             val newMessage = Message(
                 reply,

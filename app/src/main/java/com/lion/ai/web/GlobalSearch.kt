@@ -2,12 +2,15 @@ package com.lion.ai.web
 
 import com.lion.ai.core.TimeBox
 import com.lion.ai.media.MediaBrowser
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -51,6 +54,15 @@ object GlobalSearch {
     /** مهلة قناة يوتيوب داخل البحث العام (واجهة youtubei عادةً 1–3 ثوانٍ). */
     private const val YOUTUBE_BUDGET_MS = 7_000L
 
+    /**
+     * LION-PATH-SPLIT: سقف الموجة الأولى في المسار العام السريع. القنوات تعمل معاً لكن
+     * انتظارها يُقتطع عند هذا الحدّ فتصل نتائج المحركات الأساسية في وقتها مهما تعطّل واحدٌ منها.
+     */
+    private const val FAST_FIRST_WAVE_MS = 6_000L
+
+    /** نطاق مستقل لقنوات المسار السريع: لا ينتظره coroutineScope فعدم اكتمال قناة لا يؤخّر الرد. */
+    private val FAST_SCOPE = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     /** أقصى حصة لمواقع المستخدم من النتائج النهائية (بالنسبة المئوية) كي لا تُغرق المحركات العامة ويوتيوب. */
     private const val SITES_MAX_SHARE_PERCENT = 60
 
@@ -62,12 +74,17 @@ object GlobalSearch {
      *  3) إن قلّت النتائج: موجة احتياط تسأل بقية القنوات والمواقع المفعّلة — فلا يُحجب أي مصدر أبداً.
      *  4) توازن نهائي: لا تتجاوز مواقع المستخدم [SITES_MAX_SHARE_PERCENT]% من النتائج.
      * يوتيوب قناة مستقلة بمهلتها؛ تعطّل موقع أو خادم لا يمسّها.
+     *
+     * مع fast=true (LION-PATH-SPLIT): المسار العام السريع — محركات البحث الأساسية والموسوعة
+     * والأخبار فقط (بلا يوتيوب ومواقع المستخدم ومصادر المطورين والمجتمع والأبحاث والمحركات
+     * الثانوية)، وموجة أولى مسقوفة بـ[FAST_FIRST_WAVE_MS]، والموجة الاحتياطية عند الصفر فقط.
      */
     suspend fun search(
         query: String,
         limit: Int = 10,
         includeNews: Boolean = false,
-        includeUserSites: Boolean = true
+        includeUserSites: Boolean = true,
+        fast: Boolean = false
     ): List<WebSource> = coroutineScope {
         val q = WebGrounding.buildQuery(query)
         if (q.isBlank()) return@coroutineScope emptyList()
@@ -75,9 +92,19 @@ object GlobalSearch {
         val plan = SearchRouter.plan(q)
 
         val channels = ArrayList<Channel>()
+        // LION-PATH-SPLIT: قنوات المسار السريع تُطلق في نطاق مستقل (مثل TimeBox) — لا ينتظره
+        // coroutineScope، فنعود بالنتائج عند انتهاء الميزانية ولو ظلّ محرك معلّقاً في الخلفية
+        // (يُلغى وحده بمهلته). غير السريع يبقى في النطاق الانتظاري كي لا يتغيّر سلوكه.
+        val fastScope = if (fast) FAST_SCOPE else null
         fun add(rank: Int, firstWave: Boolean, block: suspend () -> List<WebSource>) {
-            val job = async(Dispatchers.IO, start = CoroutineStart.LAZY) {
-                runCatching { block() }.getOrDefault(emptyList())
+            val job: Deferred<List<WebSource>> = if (fastScope != null) {
+                fastScope.async(start = CoroutineStart.LAZY) {
+                    runCatching { block() }.getOrDefault(emptyList())
+                }
+            } else {
+                async(Dispatchers.IO, start = CoroutineStart.LAZY) {
+                    runCatching { block() }.getOrDefault(emptyList())
+                }
             }
             channels.add(Channel(rank, firstWave, job))
         }
@@ -87,7 +114,8 @@ object GlobalSearch {
         val researchOn = plan.academic || ResearchKit.looksAcademic(q)
 
         // يوتيوب: قناة مستقلة للأغاني والأفلام والبث والفيديو، ترتيبها بين الأخبار والموسوعة.
-        if (plan.youtube) {
+        // LION-PATH-SPLIT: لا تدخل المسار العام السريع — طلب التشغيل من مسار الميديا.
+        if (plan.youtube && !fast) {
             add(1, true) {
                 val yt = TimeBox.start(emptyList<WebSource>()) {
                     MediaBrowser.search(q, 5).map { WebSource(it.title, it.url, it.channel, origin = "youtube") }
@@ -97,7 +125,7 @@ object GlobalSearch {
         }
         add(1, newsOn) { searchGoogleRss(q, lang) }
         add(2, newsOn) { searchBingNewsRss(q) }
-        add(3, true) { NewsHub.search(q, limit = 5) } // يحدد مجاله بنفسه ويعيد فارغاً إن لم يطابق.
+        if (!fast) add(3, true) { NewsHub.search(q, limit = 5) } // يحدد مجاله بنفسه ويعيد فارغاً إن لم يطابق.
         add(4, plan.encyclopedia) { searchWikipedia(q, lang) }
         add(5, true) { searchDuckDuckGoHtml(q) }
         add(6, true) { searchBingWeb(q) }
@@ -105,19 +133,24 @@ object GlobalSearch {
         add(8, false) { searchDuckDuckGoLite(q) }
         add(9, plan.encyclopedia) { searchDuckDuckGoInstant(q) }
         add(10, false) { searchWikipedia(q, if (lang == "ar") "en" else "ar") }
-        add(11, plan.community) { searchReddit(q) }
-        add(devRank, plan.dev) { searchHackerNews(q) }
-        add(devRank + 1, plan.dev) { searchStackOverflow(q) }
-        add(devRank + 2, plan.dev) { searchGitHub(q) }
-        add(if (plan.academic) 3 else 15, researchOn) {
-            if (researchOn) ResearchKit.webSources(q) else emptyList()
+        // LION-PATH-SPLIT: مجتمعات ومصادر المطورين والأبحاث والمحركات الثانوية — مسارا
+        // الميديا والمطوّر فقط، لا المسار العام السريع.
+        if (!fast) {
+            add(11, plan.community) { searchReddit(q) }
+            add(devRank, plan.dev) { searchHackerNews(q) }
+            add(devRank + 1, plan.dev) { searchStackOverflow(q) }
+            add(devRank + 2, plan.dev) { searchGitHub(q) }
+            add(if (plan.academic) 3 else 15, researchOn) {
+                if (researchOn) ResearchKit.webSources(q) else emptyList()
+            }
+            add(16, true) { EngineSearch.search("google", q, 4) }
+            listOf("yahoo", "yandex", "mojeek").forEach { id -> add(17, false) { EngineSearch.search(id, q, 4) } }
         }
-        add(16, true) { EngineSearch.search("google", q, 4) }
-        listOf("yahoo", "yandex", "mojeek").forEach { id -> add(17, false) { EngineSearch.search(id, q, 4) } }
 
         // مواقع المستخدم (LION-SITES-FIRST): تُطلق فوراً وبميزانية زمنية، واختيارها بحسب تصنيف السؤال
         // داخل SiteRegistry.sources. لا تُطلب حين يكون الاستعلام نفسه site: (كان يسبب دوراناً بلا نهاية).
-        val withSites = includeUserSites && !query.trimStart().startsWith("site:", ignoreCase = true)
+        // LION-PATH-SPLIT: مواقع المستخدم جزء من مسارَي الميديا والأخبار — لا تدخل المسار العام السريع.
+        val withSites = includeUserSites && !fast && !query.trimStart().startsWith("site:", ignoreCase = true)
         val userSites = if (withSites) {
             TimeBox.start(emptyList<WebSource>()) { SiteRegistry.sources(q) }
         } else {
@@ -125,14 +158,32 @@ object GlobalSearch {
         }
 
         val collected = ArrayList<Pair<Int, List<WebSource>>>()
-        channels.filter { it.firstWave }.forEach { c ->
-            c.job.start()
+        val firstWave = channels.filter { it.firstWave }
+        firstWave.forEach { c -> c.job.start() }
+        if (fast) {
+            // LION-PATH-SPLIT: موجة أولى مسقوفة — كل قناة تُنتظر بما تبقّى من الميزانية،
+            // والمكتملة تُؤخذ فوراً؛ فلا يعلّق محرك بطيء جواب المسار العام.
+            val deadline = System.currentTimeMillis() + FAST_FIRST_WAVE_MS
+            firstWave.forEach { c ->
+                val got = if (c.job.isCompleted) {
+                    c.job.await()
+                } else {
+                    val remaining = deadline - System.currentTimeMillis()
+                    if (remaining <= 0) emptyList()
+                    else withTimeoutOrNull(remaining) { c.job.await() } ?: emptyList()
+                }
+                collected.add(c.rank to got)
+            }
+        } else {
+            firstWave.forEach { c -> collected.add(c.rank to c.job.await()) }
         }
-        channels.filter { it.firstWave }.forEach { c -> collected.add(c.rank to c.job.await()) }
         val sitesFound = userSites?.let { TimeBox.await(it, USER_SITES_BUDGET_MS, emptyList()) }.orEmpty()
 
         fun merged(): List<WebSource> = sitesFound + collected.sortedBy { it.first }.flatMap { it.second }
-        if (dedupe(merged()).size < MIN_ENOUGH_RESULTS) {
+        // LION-PATH-SPLIT: في المسار السريع لا تُطلق موجة ثانية إلا عند غياب النتائج كلياً —
+        // كانت أي نتيجة ضعيفة (<4) تشغّل خمس قنوات إضافية فتُضاعف زمن جواب السؤال العادي.
+        val needFallback = if (fast) dedupe(merged()).isEmpty() else dedupe(merged()).size < MIN_ENOUGH_RESULTS
+        if (needFallback) {
             val rest = channels.filterNot { it.firstWave }
             rest.forEach { it.job.start() }
             rest.forEach { c -> collected.add(c.rank to c.job.await()) }
@@ -180,10 +231,14 @@ object GlobalSearch {
     suspend fun searchPublic(query: String, limit: Int = 8): List<WebSource> =
         search(query, limit, includeNews = false, includeUserSites = false)
 
-    /** بحث بمحرك محدد (google|bing|duckduckgo|yandex|yahoo|brave|mojeek)؛ "all"/فارغ = البحث الموحّد. */
-    suspend fun searchEngine(engine: String, query: String, limit: Int = 8): List<WebSource> {
+    /**
+     * بحث بمحرك محدد (google|bing|duckduckgo|yandex|yahoo|brave|mojeek)؛ "all"/فارغ = البحث الموحّد.
+     * مع fast=true يُمرَّر إلى المسار العام السريع (LION-PATH-SPLIT) — محرك واحد أو المحركات
+     * الأساسية بلا يوتيوب ومواقع المستخدم.
+     */
+    suspend fun searchEngine(engine: String, query: String, limit: Int = 8, fast: Boolean = false): List<WebSource> {
         val id = engine.trim().lowercase()
-        if (id.isEmpty() || id == "all") return search(query, limit)
+        if (id.isEmpty() || id == "all") return search(query, limit, fast = fast)
         val q = WebGrounding.buildQuery(query)
         if (q.isBlank()) return emptyList()
         val found = withContext(Dispatchers.IO) {
@@ -201,10 +256,19 @@ object GlobalSearch {
         if (found.isNotEmpty()) return found.take(limit.coerceIn(1, 20))
         val rescue = runCatching { SearchResilience.find(q, limit) }.getOrDefault(SearchResilience.Found(emptyList(), "none"))
         if (rescue.sources.isNotEmpty()) return rescue.sources
-        return search(query, limit).take(limit.coerceIn(1, 20))
+        return search(query, limit, fast = fast).take(limit.coerceIn(1, 20))
     }
 
-    suspend fun searchNews(query: String, limit: Int = 8, category: String = ""): List<WebSource> = coroutineScope {
+    /**
+     * أخبار من خلاصات RSS العالمية. مع fast=true (المسار العام): بلا مواقع المستخدم —
+     * خلاصات الأخبار الأساسية تكفي ولا تُضاف 8 ثوانٍ انتظار مواقع بطيئة (LION-PATH-SPLIT).
+     */
+    suspend fun searchNews(
+        query: String,
+        limit: Int = 8,
+        category: String = "",
+        fast: Boolean = false
+    ): List<WebSource> = coroutineScope {
         val q = WebGrounding.buildQuery(query)
         val lang = if (q.any { it in '\u0600'..'\u06FF' }) "ar" else "en"
         val effective = q.ifBlank { if (lang == "ar") "أخبار اليوم" else "world news" }
@@ -212,13 +276,22 @@ object GlobalSearch {
         val googleRss = async(Dispatchers.IO) { runCatching { searchGoogleRss(effective, lang) }.getOrDefault(emptyList()) }
         val bingNewsRss = async(Dispatchers.IO) { runCatching { searchBingNewsRss(effective) }.getOrDefault(emptyList()) }
         val webNews = async(Dispatchers.IO) { runCatching { WebNews.search(effective) }.getOrDefault(emptyList()) }
-        val hub = async(Dispatchers.IO) { runCatching { NewsHub.search(effective, category, limit) }.getOrDefault(emptyList()) }
+        // LION-PATH-SPLIT: NewsHub (حتى 9 ثوانٍ لعدة خلاصات) خارج المسار العام — خلاصات
+        // الأخبار الأساسية (Google/Bing RSS + WebNews) تكفي الجواب السريع.
+        val hub = async(Dispatchers.IO) {
+            if (fast) emptyList()
+            else runCatching { NewsHub.search(effective, category, limit) }.getOrDefault(emptyList())
+        }
         // مواقع المستخدم المفعّلة أولاً هنا أيضاً (أخبار/سياسة/رياضة…) ثم مصادر الأخبار العامة،
         // بميزانية زمنية (LION-TIMEBOX) كي لا يعلّق موقع بطيء جواب الأخبار.
-        val userSites = TimeBox.start(emptyList<WebSource>()) {
-            SiteRegistry.sources(effective, category.ifBlank { SiteRegistry.guessCategory(effective) })
+        val sitesFound: List<WebSource> = if (fast) {
+            emptyList()
+        } else {
+            val userSites = TimeBox.start(emptyList<WebSource>()) {
+                SiteRegistry.sources(effective, category.ifBlank { SiteRegistry.guessCategory(effective) })
+            }
+            TimeBox.await(userSites, USER_SITES_BUDGET_MS, emptyList())
         }
-        val sitesFound = TimeBox.await(userSites, USER_SITES_BUDGET_MS, emptyList())
         // خلاصات المجال المحدد أولاً (تقنية/علوم/برمجة…) ثم الأخبار العامة.
         val news = dedupe(sitesFound + hub.await() + googleRss.await() + bingNewsRss.await() + webNews.await())
             .take(limit.coerceIn(1, 15))

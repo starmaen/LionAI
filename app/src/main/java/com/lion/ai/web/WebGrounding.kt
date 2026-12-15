@@ -17,6 +17,7 @@ import java.util.Locale
 import com.lion.ai.agent.TaskKind
 import com.lion.ai.agent.TextNorm
 import com.lion.ai.agent.UserIntent
+import com.lion.ai.core.TimeBox
 import com.lion.ai.tools.LocalRag
 import com.lion.ai.tools.McpGrounding
 
@@ -48,6 +49,16 @@ object WebGrounding {
     // السقّ الفعلي إلى ~40 ثانية إن تعطل أكثر من محرك. الآن لا يتجاوز الجمع هذه المهلة
     // وما لم يكتمل يُلغى (لا ميزة تُفقد — فقط لا ننتظر محركاً تعطلنا).
     private const val SEARCH_BUDGET_MS = 9_000
+
+    /**
+     * LION-PATH-SPLIT: ميزانية المسار العام السريع. هذا سقف جدرّي حقيقي (يُنتظر عبر [TimeBox]
+     * بنطاق مستقل) لا مجرد مهلة قناة: سؤال عام يصل مقتطفاته من المحركات الأساسية خلال
+     * أربع ثوانٍ كحدّ أقصى ثم يُنسّقه المزود.
+     */
+    internal const val FAST_SEARCH_BUDGET_MS = 4_500L
+
+    /** مهلة الاستجابة الاحتياطية (ملخص DuckDuckGo الفوري) حين تفشل كل المحركات الأساسية. */
+    private const val FAST_RESCUE_MS = 2_500L
 
     /** أسئلة المعرفة العامة المستقرة: مئات المواقع تعطي الجواب نفسه، والبحث هنا تأخير بلا قيمة. */
     private val STABLE_KNOWLEDGE = Regex(
@@ -175,12 +186,31 @@ object WebGrounding {
      * مصدرين من النطاق نفسه لتنويع المصادر.
      * مع deep=true (مهام التطوير) يقرأ الصفحة الأولى الموثوقة كاملاً ويقتطع منها
      * المقاطع المرتبطة بالسؤال بدل الاكتفاء بمقتطف ~420 حرفاً.
+     *
+     * مع fast=true (المسار العام في [com.lion.ai.agent.ChatMode.GENERAL]): ويكيبيديا +
+     * سلسلة المحركات الأساسية فقط بميزانية [FAST_SEARCH_BUDGET_MS] — بلا خوادم MCP ولا
+     * مواقع مستخدم ولا GitHub/StackOverflow ولا أبحاث ولا قراءة عميقة (LION-PATH-SPLIT).
      */
-    suspend fun search(query: String, deep: Boolean = false): List<WebSource> = coroutineScope {
+    suspend fun search(query: String, deep: Boolean = false, fast: Boolean = false): List<WebSource> = coroutineScope {
         val q = buildQuery(query)
         if (q.isBlank()) return@coroutineScope emptyList()
+        val newsQuery = WebNews.isNewsQuery(query) || LiveInfo.isNews(query)
+        if (fast) {
+            // LION-PATH-SPLIT: خلاصات الأخبار أولاً (RSS السريع) ثم المحركات الأساسية،
+            // سقف كلي واحد لا يُتجاوز مهما تعطّل محرك.
+            val deadline = System.currentTimeMillis() + FAST_SEARCH_BUDGET_MS
+            if (newsQuery) {
+                val news = TimeBox.await(
+                    TimeBox.start(emptyList<WebSource>()) { WebNews.search(query) },
+                    TimeBox.remaining(deadline),
+                    emptyList()
+                )
+                if (news.isNotEmpty()) return@coroutineScope news
+            }
+            return@coroutineScope fastSearch(q, deadline)
+        }
         // الأخبار: خلاصات RSS حيّة (Google News/BBC/Al Jazeera) بدل ويكيبيديا التي تعيد صفحات تاريخية.
-        if (WebNews.isNewsQuery(query) || LiveInfo.isNews(query)) {
+        if (newsQuery) {
             val news = runCatching { WebNews.search(query) }.getOrDefault(emptyList())
             if (news.isNotEmpty()) return@coroutineScope news
         }
@@ -264,6 +294,27 @@ object WebGrounding {
             val ordered = if (deep) ranked + deepRead(ranked.firstOrNull(), q) else ranked
             finalizeSources(ordered)
         }
+    }
+
+    /**
+     * LION-PATH-SPLIT: نواة المسار العام السريع — ويكيبيديا + [searchWeb] (سلسلة Bing RSS ←
+     * Bing HTML ← DuckDuckGo) يعملان معاً بسقف [deadline] كلي عبر [TimeBox] (نطاق مستقل،
+     * فتعطّل محرك لا يعلّق الرد). بلا MCP ومواقع مستخدم وGitHub/StackOverflow وأبحاث:
+     * تلك قنوات مسارَي الميديا والمطوّر. عند صفر نتائج يُسأل ملخص DuckDuckGo الفوري فقط.
+     */
+    private suspend fun fastSearch(q: String, deadline: Long): List<WebSource> {
+        val lang = if (q.any { it in '\u0600'..'\u06FF' }) "ar" else "en"
+        val wikiJob = TimeBox.start(emptyList<WebSource>()) { searchWikipedia(q, lang) }
+        val webJob = TimeBox.start(emptyList<WebSource>()) { searchWeb(q) }
+        val wiki = TimeBox.await(wikiJob, TimeBox.remaining(deadline), emptyList())
+        val web = TimeBox.await(webJob, TimeBox.remaining(deadline), emptyList())
+        val found = wiki + web
+        if (found.isEmpty()) {
+            // كل المحركات الأساسية سقطت (حجب/بلا شبكة): ملخص فوري بميزانية صغيرة لا يتجاوزها.
+            val rescueJob = TimeBox.start(emptyList<WebSource>()) { searchDuckDuckGo(q) }
+            return TimeBox.await(rescueJob, FAST_RESCUE_MS, emptyList())
+        }
+        return finalizeSources(rank(found))
     }
 
     /** الترتيب النهائي: مصادر MCP أولاً (توثيق معتمد)، ثم سقف سياق موحّد على الجميع. */

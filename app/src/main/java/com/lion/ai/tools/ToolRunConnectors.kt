@@ -281,15 +281,22 @@ internal suspend fun AiTools.aiRunConnectors(
             }
             "web_search" -> {
                 val q = req(args, "query")
-                val base = GlobalSearch.searchEngine(args.optString("engine"), q).ifEmpty { WebGrounding.search(q) }
+                // LION-PATH-SPLIT: في الوضع العام تمرّ الأداة إلى المسار السريع (محركات أساسية
+                // بلا يوتيوب ومواقع مستخدم)، وفي الميديا/المطوّر يبقى البحث الكامل بقنواته.
+                val fast = com.lion.ai.web.SearchPaths.toolSearchFast(ctx.mode)
+                val base = GlobalSearch.searchEngine(args.optString("engine"), q, fast = fast)
+                    .ifEmpty { WebGrounding.search(q, fast = fast) }
                 // LION-RESOURCES: أداة البحث نفسها تستشير مواقع المستخدم وخوادم MCP المطابقة لمجال السؤال
                 // (من الفهرس لا من أمر صريح)، فلا يحتاج المزود أن يسمّي موقعاً أو خادماً ولا أن يختار أداة أخرى.
-                val decision = runCatching {
-                    com.lion.ai.web.ResourceRouter.decide(
-                        q, com.lion.ai.web.SiteRegistry.load(ctx.prefs),
-                        hasMcpFor = { runCatching { McpClient.servers(ctx.prefs).any { s -> s.enabled } }.getOrDefault(false) }
-                    )
-                }.getOrNull()
+                // LION-PATH-SPLIT: هذه الاستشارة جزء من مسارَي الميديا والمطوّر — خارج الوضع العام.
+                val decision = if (com.lion.ai.web.SearchPaths.toolResources(ctx.mode)) {
+                    runCatching {
+                        com.lion.ai.web.ResourceRouter.decide(
+                            q, com.lion.ai.web.SiteRegistry.load(ctx.prefs),
+                            hasMcpFor = { runCatching { McpClient.servers(ctx.prefs).any { s -> s.enabled } }.getOrDefault(false) }
+                        )
+                    }.getOrNull()
+                } else null
                 val extra = if (decision?.ground == true) {
                     kotlinx.coroutines.coroutineScope {
                         val sites = async {
@@ -361,7 +368,11 @@ internal suspend fun AiTools.aiRunConnectors(
             "site_search" -> com.lion.ai.web.SiteRegistry.search(ctx.prefs, req(args, "query"), args.optString("category"))
             "news_search" -> {
                 val q = args.optString("query").ifBlank { "أخبار اليوم" }
-                val results = GlobalSearch.searchNews(q, category = args.optString("category"))
+                val results = GlobalSearch.searchNews(
+                    q,
+                    category = args.optString("category"),
+                    fast = com.lion.ai.web.SearchPaths.toolSearchFast(ctx.mode)
+                )
                 if (results.isEmpty()) "لا أخبار حالية." else results.joinToString("\n\n") {
                     "• ${it.title}\n${it.url}\n${it.snippet.take(240)}"
                 }
