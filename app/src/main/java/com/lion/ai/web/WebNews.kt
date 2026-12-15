@@ -30,9 +30,11 @@ object WebNews {
             "لخّص أهمها حسب الموضوع مع ذكر المصدر والوقت وأرقام [n]، وأرفق صورة الخبر إن وُجدت علامة 🖼 بصيغة ![وصف](الرابط) في سطر مستقل، وإن لم تجد استعمل أداة web_images على رابط الخبر. " +
             "لا تقل إنك لا تملك وصولاً للويب أو للأخبار، فالبيانات أمامك."
 
+    // LION-RELEVANCE: حدود كلمة — «اخبرني/الخبرة/خبراء» لم تعد تُعدّ طلب أخبار فتُبحث في Google News.
     private val NEWS_INTENT = Regex(
-        "(اخبار|خبر|عاجل|مستجدات|احداث|ماذا حدث|ما الجديد|headlines|\\bnews\\b|breaking|" +
-            "what happened|مباراه|مباريات|ترتيب الدوري)"
+        QueryGate.whole("اخبار|خبر|عاجل|مستجدات|احداث|ماذا حدث|ما الجديد") + "|" +
+            QueryGate.lead("مباراه|مباريات|ترتيب الدوري") + "|" +
+            QueryGate.latin("headlines|news|breaking|what happened")
     )
     private val POLITICS = Regex("(سياس|رئيس|حكوم|انتخاب|حرب|وزير|برلمان|politic|election|president|\\bwar\\b|government)")
     private val TECH = Regex("(تقن|تكنولوج|ذكاء اصطناعي|هاتف|ابل|جوجل|اندرويد|\\btech|\\bai\\b|apple|google|openai|software|phone)")

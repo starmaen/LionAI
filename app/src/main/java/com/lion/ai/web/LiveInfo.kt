@@ -19,31 +19,33 @@ import com.lion.ai.agent.TextNorm
 internal object LiveInfo {
     enum class Kind { NONE, NEWS, FACT }
 
+    // LION-RELEVANCE: كل الأنماط العربية بحدود كلمة (QueryGate.whole/lead) — كانت تُطابَق داخل الكلمات
+    // فتجعل «اخبرني/الخبرة/تاخرت/الانترنت/رقمه» أسئلة أخبار وحداثة وتُطلق بحثاً لا علاقة له بالسؤال.
     private val NEWS_WORDS = Regex(
-        "(اخبار|خبر|عاجل|مستجدات|تطورات|احداث|ماذا حدث|ماذا يحدث|ما الجديد|ايش صار|شو صار|headlines|\\bnews\\b|breaking|" +
-            "what happened|what is happening|what's happening|latest on|update on)"
+        QueryGate.whole("اخبار|خبر|عاجل|مستجدات|تطورات|احداث|ماذا حدث|ماذا يحدث|ما الجديد|ايش صار|شو صار") + "|" +
+            QueryGate.latin("headlines|news|breaking|what happened|what is happening|what's happening|latest on|update on")
     )
 
     private val SPORTS = Regex(
-        "(رياضه|رياضيه|كره القدم|كوره|كره السله|مباراه|مباريات|دوري|كاس العالم|كاس|بطوله|بطولات|ابطال|لاعب|لاعبين|مدرب المنتخب|انتقالات|ترتيب الفرق|ترتيب الدوري|" +
-            "sport|football|soccer|\\bnba\\b|\\bnfl\\b|\\bufc\\b|\\bf1\\b|tennis|cricket|fixture|standings|transfer|" +
-            "champions league|europa league|conference league|uefa|bundesliga|serie a|ligue 1|" +
-            "premier league|world cup|la liga|score of|final score)"
+        QueryGate.lead("رياضه|رياضيه|كره القدم|كوره|كره السله|مباراه|مباريات|بطوله|بطولات|ابطال|لاعب|لاعبين|مدرب المنتخب|انتقالات|ترتيب الفرق|ترتيب الدوري") + "|" +
+            QueryGate.whole("دوري|دوريات|كاس") + "|" +
+            QueryGate.latin("sport|football|soccer|nba|nfl|ufc|f1|tennis|cricket|fixture|standings|transfer|champions league|europa league|conference league|uefa|bundesliga|serie a|ligue 1|premier league|world cup|la liga|score of|final score")
     )
 
     private val POLITICS = Regex(
-        "(سياس|الرئيس|رئيس الوزراء|رئيس الجمهوريه|رئيس الحكومه|حكومه|انتخاب|حرب|وزير الخارجيه|برلمان|قمه|عقوبات|مفاوضات|وقف اطلاق|هدنه|احتجاج|مظاهرات|" +
-            "politic|election|president|prime minister|government|sanction|summit|ceasefire|negotiation|protest|parliament)"
+        QueryGate.lead("سياس|الرئيس|رئيس الوزراء|رئيس الجمهوريه|رئيس الحكومه|حكومه|انتخاب|حرب|وزير الخارجيه|برلمان|قمه|عقوبات|مفاوضات|وقف اطلاق|هدنه|احتجاج|مظاهرات") + "|" +
+            QueryGate.latin("politic[a-z]*|election|president|prime minister|government|sanction|summit|ceasefire|negotiation|protest|parliament")
     )
 
     private val ARTS = Regex(
-        "(ثقاف|الفنون|فنان|فنانه|مسلسل|فيلم|افلام|سينما|مهرجان|جايز[هة]|اوسكار|معرض فني|معرض كتاب|روايه|حفل|البوم|مشاهير|" +
-            "culture|film|movie|cinema|festival|award|oscar|album|concert|box office|celebrity|exhibition|theatre|theater)"
+        QueryGate.lead("ثقاف|الفنون|فنان|فنانه|مسلسل|فيلم|افلام|سينما|مهرجان|جايز[هة]|اوسكار|معرض فني|معرض كتاب|روايه|حفل|البوم|مشاهير") + "|" +
+            QueryGate.latin("culture|film|movie|cinema|festival|award|oscar|album|concert|box office|celebrity|exhibition|theatre|theater")
     )
 
+    // «ذهب/عمله» حُذفتا: «ذهبت إلى السوق» و«عمله الجديد» ليستا سؤال أسعار («سعر الذهب» يغطيها «سعر»).
     private val ECON_WEATHER = Regex(
-        "(سعر|اسعار|دولار|يورو|ذهب|نفط|بتكوين|بورصه|اسهم|عمله|سعر الصرف|طقس|درجه الحراره|الجو|ارصاد|" +
-            "\\bprice|exchange rate|stock|bitcoin|crypto|weather|forecast|temperature)"
+        QueryGate.whole("سعر|اسعار|دولار|يورو|نفط|بتكوين|بورصه|اسهم|سعر الصرف|اسعار الصرف|طقس|درجه الحراره|الجو|ارصاد") + "|" +
+            QueryGate.latin("price|exchange rate|stock|bitcoin|crypto|weather|forecast|temperature")
     )
 
     /** «من هو الحالي…» و«هل ما زال…»: حقائق تتغير. */
@@ -54,14 +56,14 @@ internal object LiveInfo {
     )
 
     private val RECENCY = Regex(
-        "(اليوم|الان|حاليا|هذا الاسبوع|هذه الايام|الاخير|الاخيره|اخر|احدث|البارحه|امس|الليله|مؤخرا|" +
-            "currently|right now|today|tonight|yesterday|this week|recent|latest|newest|live)"
+        QueryGate.whole("اليوم|الان|حاليا|هذا الاسبوع|هذه الايام|الاخير|الاخيره|اخر|احدث|البارحه|امس|الليله|مؤخرا") + "|" +
+            QueryGate.latin("currently|right now|today|tonight|yesterday|this week|recent(?:ly)?|latest|newest|live")
     )
 
     /** كلمات «بيانات حيّة» تتغير مع الزمن: جداول ومواعيد ونتائج وترتيب. */
     private val DATA_WORDS = Regex(
-        "(جدول|جداول|مواعيد|موعد|نتائج|نتيجه|ترتيب|هدافين|تشكيله|تشكيل|برنامج المباريات|" +
-            "schedule|fixtures?|results?|\\btable\\b|scores?|line-?ups?|kick-?off|matchday|matches)"
+        QueryGate.lead("جدول|جداول|مواعيد|موعد|نتائج|نتيجه|ترتيب|هدافين|تشكيله|تشكيل|برنامج المباريات") + "|" +
+            QueryGate.latin("schedule|fixtures?|results?|table|scores?|line-?ups?|kick-?off|matchday|matches")
     )
 
     /** أفعال طلب بيانات («قدّم/اعرض/اعطني/هات/ابحث…») بلا علامة استفهام. */
