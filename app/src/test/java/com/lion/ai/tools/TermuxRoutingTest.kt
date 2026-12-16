@@ -63,6 +63,10 @@ class TermuxRoutingTest {
         val text = McpCatalog.describe()
         assertTrue("yandex" in text)
         assertTrue("xda-forums" in text)
-        assertTrue(McpCatalog.byId("duckduckgo") != null)
+        // يبقى DuckDuckGo مركز بحث مباشراً، أما خادم MCP المكرر فمحذوف عمداً.
+        assertTrue("duckduckgo" in text)
+        assertTrue(SearchHubs.byId("duckduckgo") != null)
+        assertNull(McpCatalog.byId("duckduckgo"))
+        assertTrue(McpCatalog.deprecatedReason("duckduckgo") != null)
     }
 }
