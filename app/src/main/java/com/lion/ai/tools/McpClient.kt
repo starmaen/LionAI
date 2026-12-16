@@ -75,6 +75,33 @@ object McpClient {
         return current
     }
 
+        /**
+     * تعديل خادم موجود دون حذفه وإعادة إضافته: يحافظ على المعرّف ويحدّث ما مُرّر فقط
+     * (الاسم/الرابط/التوكن/التفعيل)، ثم يصفّر حالة الاتصال والفهرس ويُعيد الإحماء إن بقي مفعّلاً.
+     * الحقول الفارغة أو غير الممرّرة تبقى بقيمها السابقة. يعيد null إن لم يوجد الخادم.
+     */
+    fun updateServer(
+        prefs: SharedPreferences,
+        id: String,
+        name: String? = null,
+        url: String? = null,
+        token: String? = null,
+        enabled: Boolean? = null
+    ): McpServer? {
+        val current = servers(prefs)
+        val existing = current.firstOrNull { it.id == id } ?: return null
+        val updated = existing.copy(
+            name = name?.trim()?.takeIf { it.isNotBlank() } ?: existing.name,
+            url = url?.trim()?.takeIf { it.isNotBlank() } ?: existing.url,
+            token = token?.takeIf { it.isNotBlank() } ?: existing.token,
+            enabled = enabled ?: existing.enabled
+        )
+        saveServers(prefs, current.map { if (it.id == id) updated else it })
+        resetState(id)
+        if (updated.enabled) McpLink.warmAsync(prefs, updated)
+        return updated
+    }
+
     /** يرى المزوّد التغيير فوراً بعد الحذف/التعديل بدل عرض أدوات خادم لم يعد موجوداً. */
     fun disableServer(prefs: SharedPreferences, id: String): List<McpServer> {
         val current = servers(prefs).map { if (it.id == id) it.copy(enabled = false) else it }

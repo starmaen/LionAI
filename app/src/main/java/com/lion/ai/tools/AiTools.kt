@@ -530,6 +530,7 @@ object AiTools {
         Def("mcp_find", ToolGroup.MCP, """{"query":"نتائج مباريات اليوم","domain":"sports","limit":5}""", "بحث انتقائي محلي في فهرس أدوات المجال المختص (news/sports/media/live/search/code/docs/automation/data/maps/memory/security/comms/ai). يعيد أفضل الأدوات مع مخططها؛ لا ينفذ الأداة ولا يرسل السؤال للخادم"),
         Def("mcp_groups", ToolGroup.MCP, """{"domain":"sports","query":"مباراة اليوم"}""", "مجموعات خوادم MCP بالمجال: كم خادم في كل مجال وأيها مختص بهذا السؤال، ومن لا خادم له — لتستدعي مجموعة واحدة بدل مسح كل الخوادم"),
         Def("mcp_add_server", ToolGroup.MCP, """{"id":"files","name":"Filesystem MCP","url":"http://127.0.0.1:3001/mcp","token":"","enabled":true}""", "إضافة خادم MCP عبر Streamable HTTP", true),
+                Def("mcp_update_server", ToolGroup.MCP, """{"id":"files","name":"Filesystem MCP","url":"http://127.0.0.1:3001/mcp","token":"","enabled":true}""", "تعديل خادم MCP موجود (الاسم/الرابط/التوكن/التفعيل) مع الحفاظ على معرّفه", true),
         Def("mcp_remove_server", ToolGroup.MCP, """{"id":"files"}""", "حذف خادم MCP", true),
         Def("mcp_list_tools", ToolGroup.MCP, """{"server":"files","tool":"read_file"}""", "سرد أدوات خادم MCP؛ أرسل tool اختيارياً لعرض مخطط أداة واحدة كاملاً"),
         Def("mcp_call", ToolGroup.MCP, """{"server":"files","tool":"read_file","args":{"path":"README.md"}}""", "استدعاء أداة من خادم MCP", true),
@@ -1470,6 +1471,7 @@ object AiTools {
         "shell_which" to listOf("name"),
         "android_install_run" to listOf("apk"),
         "mcp_add_server" to listOf("name", "url"),
+                "mcp_update_server" to listOf("id"),
         "mcp_remove_server" to listOf("id"),
         "mcp_list_tools" to listOf("server"),
         "mcp_call" to listOf("server", "tool"),
@@ -2436,6 +2438,46 @@ object AiTools {
                     onSuccess = { "✅ أُضيف خادم MCP ${server.id} وتحقّقتُ منه فعلياً: $it" },
                     onFailure = {
                         "⚠️ أُضيف خادم MCP ${server.id} لكن فحص الاتصال فشل: ${it.message.orEmpty().take(200)}. " +
+                            "راجع الرابط/التوكن ثم mcp_ping."
+                    }
+                )
+            }
+                        "mcp_update_server" -> {
+                val ref = req(args, "id").trim()
+                val existing = McpClient.find(ctx.prefs, ref)
+                    ?: throw IllegalArgumentException("لا خادم MCP بالمعرّف «$ref». استخدم mcp_servers لعرض المعرّفات المتاحة.")
+                val urlRef = args.optString("url").trim()
+                if (urlRef.isNotBlank()) {
+                    McpCatalog.deprecatedReason(urlRef)?.let { reason ->
+                        throw IllegalArgumentException(
+                            "الخادم «$urlRef» حُذف من دليل LionAI لأنه لا يقدّم خدمة حقيقية للتطبيق: $reason " +
+                                "اختر خادماً بديلاً من mcp_catalog أو أبقِ الرابط الحالي."
+                        )
+                    }
+                }
+                val newUrl = when {
+                    urlRef.isBlank() -> null
+                    McpCatalog.isCatalogRef(urlRef) -> McpCatalog.resolveServer(
+                        existing.id, args.optString("name").ifBlank { existing.name }, urlRef,
+                        args.optString("token"), args.optBoolean("enabled", existing.enabled)
+                    )?.url ?: throw IllegalArgumentException(
+                        "الخادم «$urlRef» من الدليل خادم محلي (أوامر npx): يُدار من قسم «خوادم MCP المحلية» في إعدادات المطوّر."
+                    )
+                    else -> urlRef
+                }
+                val updated = McpClient.updateServer(
+                    prefs = ctx.prefs,
+                    id = existing.id,
+                    name = args.optString("name"),
+                    url = newUrl,
+                    token = args.optString("token"),
+                    enabled = if (args.has("enabled")) args.optBoolean("enabled", existing.enabled) else null
+                ) ?: throw IllegalArgumentException("تعذّر تعديل الخادم «${existing.id}».")
+                if (!updated.enabled) "✅ عُدِّل خادم MCP ${updated.id} (معطّل)."
+                else runCatching { withMcpAuth(ctx, updated.id) { McpClient.ping(ctx.prefs, updated.id) } }.fold(
+                    onSuccess = { "✅ عُدِّل خادم MCP ${updated.id} وتحقّقتُ منه فعلياً: $it" },
+                    onFailure = {
+                        "⚠️ عُدِّل خادم MCP ${updated.id} لكن فحص الاتصال فشل: ${it.message.orEmpty().take(200)}. " +
                             "راجع الرابط/التوكن ثم mcp_ping."
                     }
                 )

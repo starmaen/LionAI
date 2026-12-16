@@ -211,6 +211,7 @@
  "mcp_ping",
  "mcp_remove_server",
  "mcp_servers",
+ "mcp_update_server",
  "media_capabilities",
  "media_convert",
  "media_do",
