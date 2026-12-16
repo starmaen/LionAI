@@ -1363,10 +1363,20 @@ fun LionApp() {
                     WebChatRuntime.handles(it.provider) || LlmClient.supportsVision(it.provider, it.model)
                 }.ifEmpty { routes }
             }
+            if (!manual) {
+                // مزود مختلف أولاً (القنوات البديلة لنفس المزود بعدها)، والمبرَّد بعد فشل حديث في الآخر.
+                val first = routes.distinctBy { it.provider }
+                routes = (first + routes.filterNot { it in first }).sortedBy { QuotaGuard.isCooling(it.provider) }
+            }
             var reply = ""
             var used: Route? = null
-            for (route in routes) {
+            var seconds = 0L
+            for ((index, route) in routes.withIndex()) {
                 val started = System.currentTimeMillis()
+                // التلقائي: مهلة قصيرة للمحاولة حتى لا يعلّق مزود واحد الرد؛ اليدوي وآخر بديل بالمهلة الكاملة.
+                val timeout = if (manual || index == routes.lastIndex) SmartRouter.timeoutMs(kind).toInt()
+                    else LlmClient.attemptTimeoutMs(kind)
+                toolStatus[chatId] = "⏳ " + RoutePolicy.shortName(route.provider)
                 val answer = withContext(Dispatchers.IO) {
                     LlmClient.ask(
                         message = prompt,
@@ -1377,7 +1387,7 @@ fun LionApp() {
                         accountId = accountId(),
                         image = image,
                         systemPrompt = "",
-                        readTimeoutMs = SmartRouter.timeoutMs(kind).toInt(),
+                        readTimeoutMs = timeout,
                         chatModeHint = ChatMode.DIRECT,
                         via = route.via,
                         chatId = chatId
@@ -1388,6 +1398,7 @@ fun LionApp() {
                 SmartRouter.record(route, ok, System.currentTimeMillis() - started)
                 if (ok) {
                     used = route
+                    seconds = (System.currentTimeMillis() - started) / 1000
                     LlmClient.recordSuccess(route.provider, route.model)
                     LastRoute.set(prefs, chatId, route)
                     if (!manual) ProviderStick.set(prefs, chatId, route.provider, route.model)
@@ -1398,7 +1409,7 @@ fun LionApp() {
             if (reply.isBlank()) reply = "⚠️ لم يصل رد من المزود."
             toolStatus.remove(chatId)
             livePartial.remove(chatId)
-            val via = used?.let { if (manual) SmartRouter.label(it, null) else "Lion AI" }
+            val via = used?.let { (if (manual) SmartRouter.label(it, null) else "Lion AI") + " · " + seconds + "ث" }
             val message = Message(reply, false, via = via)
             val replaced = replaceIndex != null && replaceInChat(chatId, replaceIndex, message)
             if (!replaced) appendToChat(chatId, message)
