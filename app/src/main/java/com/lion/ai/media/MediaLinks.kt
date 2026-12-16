@@ -259,8 +259,10 @@ function onYouTubeIframeAPIReady(){
             "🔴 البث المباشر للمباريات والقنوات والاحداث: ابحث في مواقع المستخدم المفعّلة بـ site_search " +
             "(category=sports للمباريات، category=movies للأفلام) ثم اكتب [[MEDIA:رابط صفحة البث]] في سطر مستقل — " +
             "يستخرج التطبيق رابط البث الحقيقي (HLS/DASH) من الصفحة ويشغّله حيّاً في شاشة التلفزيون مثل اليوتيوب. " +
+            "وللقنوات المجانية: iptv_search، ولصفحة بث بعينها: live_play (يستخرج البث ويؤكده قبل العرض). " +
             "للبحث عن رابط وسائط: media_search (يجرب مواقع المستخدم المضافة أولاً ثم يوتيوب). " +
-            "لتنزيل صوت: media_fetch what=audio. لتحويل/ضغط/قص فيديو: media_convert. " +
+            "لصورة: web_images أو image_generate، ولتعديل صورة image_edit، وللصوت والفيديو: media_fetch وmedia_convert " +
+            "وmedia_extract_audio وvideo_trim وvideo_read، ولعرض صوت [[AUDIO:رابط]]. " +
             "لمعلومات أي وسيط: media_info. لكل عمليات الوسائط هناك media_do الموجّه. " +
             "لا تعتذر عن تشغيل وسيط أو بث مباشر."
 }
