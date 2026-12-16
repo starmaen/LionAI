@@ -84,9 +84,6 @@ object McpDomains {
      */
     private val PLAYBACK = setOf(McpDomain.MEDIA, McpDomain.STREAMING)
 
-    /** مجالات تُستدعى بالقراءة العامة أيضاً (التوثيق التقني يخدم التطوير والشرح معاً). */
-    private val DEV = setOf(McpDomain.CODE, McpDomain.DOCS)
-
     // ── الكلمات المفتاحية: عربية (مطبَّعة: أ→ا، ة→ه، ى→ي، بلا تشكيل) وإنجليزية ──
     private fun rx(vararg parts: String) = Regex(parts.joinToString("|"), RegexOption.IGNORE_CASE)
 
