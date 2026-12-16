@@ -48,4 +48,20 @@ class MediaModeTest {
         assertFalse(AgentGate.shouldUseAgent("مرحبا", false, ChatMode.MEDIA))
         assertFalse(AgentGate.shouldUseAgent("ما هو العدل؟", false, ChatMode.MEDIA))
     }
+
+    @Test fun mediaEditingToolsLiveInMediaGroupNotInFilesGroup() {
+        // LION-MEDIA-LINK: تعديل الصورة والفيديو وقراءتهما ضمن الوسائط نفسها، فيراها مزوّد
+        // وضع الوسائط (حتى مزوّد function-calling المقيّد) من دون فتح مجموعات الملفات.
+        val edits = listOf("image_edit", "image_read", "image_info", "video_trim", "video_read")
+        edits.forEach { name ->
+            assertEquals("$name يجب أن يكون في مجموعة الوسائط", ToolGroup.MEDIA, com.lion.ai.tools.AiTools.byName.getValue(name).group)
+        }
+        val p = ContextProfiles.of(ChatMode.MEDIA, FakePrefs(), "عدّل الصورة وقصّ الفيديو")
+        assertTrue(ToolGroup.MEDIA in p.groups)
+        assertFalse(ToolGroup.FILES in p.groups)
+        // وصف الوسائط يوجّه إلى كل فروع الوسائط لا إلى يوتيوب وحده.
+        listOf("live_play", "iptv_search", "image_edit", "video_trim", "media_convert", "site_search", "[[AUDIO:").forEach {
+            assertTrue("ناقص من تعليمات الوسائط: $it", p.promptSuffix.contains(it))
+        }
+    }
 }

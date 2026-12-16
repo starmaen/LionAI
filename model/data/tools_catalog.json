@@ -701,7 +701,7 @@
  },
  {
   "name": "image_info",
-  "group": "files",
+  "group": "media",
   "args": {
    "path": "uploads/photo.jpg"
   },
@@ -711,7 +711,7 @@
  },
  {
   "name": "video_read",
-  "group": "files",
+  "group": "media",
   "args": {
    "path": "uploads/clip.mp4",
    "frames": 5,
@@ -725,7 +725,7 @@
  },
  {
   "name": "image_edit",
-  "group": "files",
+  "group": "media",
   "args": {
    "path": "uploads/photo.jpg",
    "ops": [
@@ -779,7 +779,7 @@
  },
  {
   "name": "video_trim",
-  "group": "files",
+  "group": "media",
   "args": {
    "path": "uploads/clip.mp4",
    "start_ms": 0,
@@ -954,7 +954,7 @@
  },
  {
   "name": "image_read",
-  "group": "files",
+  "group": "media",
   "args": {
    "path": "uploads/screenshot.png",
    "mode": "auto",

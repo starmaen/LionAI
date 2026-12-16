@@ -12,8 +12,10 @@ import java.util.Locale
  *
  * القاعدة الآن: كل خادم ينتمي إلى مجال واحد أو أكثر ([McpDomain])، وكل سؤال يُصنَّف محلياً
  * إلى مجاله، ثم لا يُعرض على المزوّد إلا **خادم المجال المختص** (وسقف ثلاثة خوادم).
- * ما لا خادم له (الميديا والبث المباشر مثلاً) لا يُعرض له شيء إطلاقاً، لأن للتطبيق مساراً
- * داخلياً أسرع منه (MediaAutoBlock ومواقع المستخدم)، فلا يدفع المزوّد ثمن بحث لا يجد شيئاً.
+ * LION-MEDIA-LINK: طلب الوسائط/البث لا يُعرض له خادم توثيق أو بحث عام أو أخبار، لكنه يعرض
+ * خوادم الوسائط/البث المختصة وحدها (مثل jina للصور ولقطة الشاشة، أو أي خادم وسائط/بث/تلفزيون
+ * أضافه المستخدم) فيبقى خيار «الوسائط» مربوطاً بها فعلاً، ويكمل المسار الداخلي (MediaAutoBlock
+ * ويوتيوب ومواقع المستخدم وIPTV) التشغيل. لا خادم مختص بهذا المجال = لا كتلة إطلاقاً.
  *
  * هذا الملف نقي: بلا أندرويد وبلا شبكة — قابل للاختبار مباشرة، ومكانه الوحيد لاتخاذ القرار
  * حتى لا يتفرّق التوجيه بين الشاشات والوكيل والتأريض.
@@ -124,13 +126,19 @@ object McpDomains {
     private val MEDIA_WORDS = rx(
         "صوره", "صور", "صوره شخصيه", "رسم", "ارسم", "وليد صوره", "توليد صوره", "فيديو", "مقطع",
         "اغنيه", "اغاني", "فيلم", "مسلسل", "مشاهده", "تحميل فيديو", "مونتاج", "تصميم شعاري",
+        "سينما", "تلفزيون", "تلفزيونيه", "مسرحيه", "كرتون", "انمي", "انيمي", "صوت", "صوتيه",
+        "موسيقي", "يوتيوب", "بودكاست", "تحويل", "قص الفيديو", "قص المقطع", "قص مقطع",
+        "تعديل الصوره", "تحرير",
         "\\bimage\\b", "\\bphoto\\b", "\\bpicture\\b", "\\bvideo\\b", "\\bsong\\b", "\\bmovie\\b",
-        "\\bfilm\\b", "\\bclip\\b", "thumbnail", "\\blogo\\b", "\\bposter\\b"
+        "\\bfilm\\b", "\\bclip\\b", "thumbnail", "\\blogo\\b", "\\bposter\\b", "\\bcinema\\b",
+        "\\banime\\b", "\\bcartoon\\b", "\\baudio\\b", "\\bmp3\\b", "\\byoutube\\b", "\\btv\\b",
+        "\\btelevision\\b", "\\bpodcast\\b", "\\bedit(ing)?\\b", "\\bconvert\\b"
     )
 
     private val STREAM_WORDS = rx(
-        "بث مباشر", "بث مباشره", "بث اليوم", "بثوث", "قنوات", "قناه", "مباشر الان", "يوتيوب مباشر",
-        "\\blive\\b", "\\bstream(ing)?\\b", "twitch", "\\bchannel\\b", "\\bepg\\b", "\\bhls\\b"
+        "بث مباشر", "بث مباشره", "بث اليوم", "بثوث", "بث حي", "قنوات", "قناه", "مباشر الان", "يوتيوب مباشر",
+        "تلفزيون مباشر", "\\blive\\b", "\\bstream(ing)?\\b", "twitch", "\\bchannel\\b", "\\bepg\\b", "\\bhls\\b",
+        "iptv", "\\blive ?tv\\b", "\\bm3u\\b", "\\bstreaming\\b"
     )
 
     private val AUTOMATION_WORDS = rx(
@@ -238,8 +246,12 @@ object McpDomains {
             found.add(McpDomain.SPORTS)
         }
         if (listOf("news", "akhbar", "rss", "headline").any { it in probe }) found.add(McpDomain.NEWS)
-        if (listOf("stream", "iptv", "twitch", "youtube").any { it in probe }) found.add(McpDomain.STREAMING)
-        if (listOf("media", "image", "photo", "video", "gallery").any { it in probe }) found.add(McpDomain.MEDIA)
+        if (listOf("stream", "iptv", "twitch", "youtube", "channel", "epg", "hls", "m3u", "live-tv", "livetv", "tv").any { it in probe }) {
+            found.add(McpDomain.STREAMING)
+        }
+        if (listOf("media", "image", "photo", "video", "gallery", "cinema", "movie", "film", "anime", "music", "song", "audio", "podcast").any { it in probe }) {
+            found.add(McpDomain.MEDIA)
+        }
         if (listOf("automation", "workflow", "scheduler", "cron", "n8n", "zapier").any { it in probe }) {
             found.add(McpDomain.AUTOMATION)
         }
@@ -278,7 +290,11 @@ object McpDomains {
         return found
     }
 
-    /** هل يعرض المجال خادمه للمزوّد؟ الميديا والبث أقل: للتطبيق مسار داخلي أسرع. */
+    /**
+     * هل السؤال طلب وسائط/بث خالص (صور/صوت/فيديو/أفلام/قنوات)؟ عندها تُعرض خوادم
+     * الوسائط/البث المختصة وحدها، ولا يُجرى لها تأريض تلقائي كي لا ينتظر المستخدم بحثاً
+     * لا يعيد رابط تشغيل — المسار الداخلي (يوتيوب ومواقع المستخدم وIPTV) يتولّى التشغيل.
+     */
     fun playbackOnly(domains: Set<McpDomain>): Boolean =
         domains.isNotEmpty() && domains.all { it in PLAYBACK }
 
@@ -287,7 +303,8 @@ object McpDomains {
      *  1) المجالات المطلوبة = [detect]، أو [DEFAULT] لسؤال عام.
      *  2) خادم مختص: مجالاته تتقاطع مع المطلوب (المطابقة الأقوى أولاً، ثم الأدق مجالاً).
      *  3) لا مختص ومجال السؤال يقبل البحث (أخبار/رياضة/مال/بحث) ← خادم بحث ويب واحد بديل.
-     *  4) طلب تشغيل (ميديا/بث) ← لا خادم إطلاقاً: المسار الداخلي هو المختص.
+     *  4) طلب وسائط/بث خالص ← خوادم الوسائط/البث المختصة فقط (بلا توثيق/رياضة/بحث عام/أخبار)،
+     *     ولا خادم لها إن لم يكن أي منها مفعّلاً؛ المسار الداخلي يكمل التشغيل.
      *  5) سقف [MAX_SERVERS].
      */
     fun plan(
@@ -300,13 +317,28 @@ object McpDomains {
         if (live.isEmpty()) return McpPlan(emptySet(), emptyList(), "لا خوادم MCP مفعّلة.")
         val detected = detect(text)
         val wanted = if (detected.isEmpty()) DEFAULT else detected
+        val domainMap = live.associate { it.id to ofServer(it.id, it.name, it.url) }
         if (playbackOnly(detected)) {
+            // LION-MEDIA-LINK: لا خادم توثيق/بحث عام/أخبار في طلب وسائط، لكن خادم الوسائط أو
+            // البث المختص (jina للصور ولقطة الشاشة، أو خادم سينما/تلفزيون/IPTV أضافه المستخدم)
+            // يبقى مربوطاً بخيار الوسائط بدل حجبه كلياً.
+            val mediaServers = live
+                .filter { domainMap[it.id].orEmpty().any { d -> d in detected } }
+                .sortedWith(compareBy<McpServer> { latencyOf(it.id) }.thenBy { it.id })
+            if (mediaServers.isEmpty()) {
+                return McpPlan(
+                    detected, emptyList(),
+                    "طلب وسائط/بث: لا خادم MCP وسائط أو بث مفعّل — المسار الداخلي (يوتيوب ومواقع المستخدم وIPTV) هو المختص، فلا تُعرض خوادم."
+                )
+            }
+            val chosen = mediaServers.take(max.coerceIn(1, MAX_SERVERS))
+            val labels = wanted.joinToString("، ") { d -> d.icon + " " + d.label }
             return McpPlan(
-                detected, emptyList(),
-                "طلب تشغيل وسائط: لا خادم MCP مختص (المسار الداخلي للميديا والبث هو المختص)، فلا تُعرض خوادم."
+                detected, chosen,
+                "مجال السؤال: $labels — خوادم الوسائط/البث المختصة فقط (${chosen.joinToString("، ") { it.id }})، " +
+                    "والمسار الداخلي (يوتيوب ومواقع المستخدم وIPTV) يكمل التشغيل."
             )
         }
-        val domainMap = live.associate { it.id to ofServer(it.id, it.name, it.url) }
         val scored = live.mapNotNull { server ->
             val domains = domainMap[server.id].orEmpty()
             val hits = domains.count { it in wanted }

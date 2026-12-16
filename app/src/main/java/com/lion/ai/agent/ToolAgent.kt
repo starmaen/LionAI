@@ -278,6 +278,8 @@ object ToolAgent {
         "code_doctor", "file_delete", "file_tree", "todo_write", "task_complete",
         "mcp_call", "mcp_find", "mcp_list_tools", "mcp_servers",
         "web_search", "news_search", "web_fetch", "web_images", "image_generate", "image_read",
+        // LION-MEDIA-LINK: تعديل الصورة وقص الفيديو من مجموعة MEDIA — يجب أن يريا المزود المقيّد أيضاً.
+        "image_edit", "video_trim", "video_read",
                 "site_add", "site_list", "site_remove", "site_toggle", "site_search",
         "media_present", "media_search", "media_fetch", "media_download", "media_library", "media_do",
         // LION-LIVE: حلّ البث المباشر والقنوات يجب أن يبقى متاحاً للمزود المقيّد أيضاً.

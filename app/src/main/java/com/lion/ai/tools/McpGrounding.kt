@@ -181,6 +181,12 @@ object McpGrounding {
         // يجرب خوادم التوثيق كلها (زمن + طلبات بلا فائدة)، وكان طلب التشغيل يستهلك مهلة
         // التأريض كاملة (9 ثوانٍ) بحثاً عن مقالة لا تشغّل شيئاً.
         val plan = McpToolIndex.planFor(prefs, q, max = GROUNDING_MAX_SERVERS)
+        // LION-MEDIA-LINK: طلب الوسائط/البث لا يُؤرَّض تلقائياً من خادم بحث (يبطئ الجواب بلا
+        // رابط تشغيل)؛ خادم الوسائط المختص يبقى معروضاً للمزوّد في promptBlock ويستدعيه هو.
+        if (McpToolIndex.domainRouting(prefs) && McpDomains.playbackOnly(plan.domains)) {
+            lastStatus = plan.note
+            return emptyList()
+        }
         if (plan.isEmpty) {
             lastStatus = plan.note
             return emptyList()

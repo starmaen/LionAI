@@ -89,10 +89,50 @@ class McpDomainsTest {
     }
 
     @Test
-    fun playbackRequestExposesNoServerAtAll() {
+    fun playbackRequestExposesOnlyMediaServersNotGeneralOrDocs() {
+        // LION-MEDIA-LINK: خادم الوسائط المختص (jina: بحث صور ولقطة شاشة) يبقى مربوطاً بطلب
+        // الوسائط، ولا يُعرض معه أي خادم توثيق أو رياضة أو بحث عام أو أخبار.
         val plan = McpDomains.plan(catalog, "شغّل أغنية لعبد الحليم حافظ")
-        assertTrue("طلب التشغيل يجب ألا يعرض أي خادم", plan.isEmpty)
-        assertTrue(plan.note.contains("طلب تشغيل"))
+        assertEquals(setOf(McpDomain.MEDIA), plan.domains)
+        assertEquals(listOf("jina"), plan.servers.map { it.id })
+        assertTrue(plan.servers.none { it.id in listOf("livescore", "sportscores", "newsroom", "context7", "javadocs", "mslearn", "parallel", "keenable") })
+        assertTrue(plan.note.contains("خوادم الوسائط"))
+    }
+
+    @Test
+    fun imageRequestLinksMediaServer() {
+        val plan = McpDomains.plan(catalog, "اعرض لي صورة لبرج إيفل")
+        assertTrue(McpDomain.MEDIA in plan.domains)
+        assertEquals(listOf("jina"), plan.servers.map { it.id })
+    }
+
+    @Test
+    fun liveRequestLinksAddedStreamingServerOnly() {
+        val custom = catalog + srv("my_iptv", "https://example.com/live-tv/mcp", "قنواتي")
+        val plan = McpDomains.plan(custom, "بث مباشر لقناة الجزيرة")
+        assertTrue(McpDomain.STREAMING in plan.domains)
+        assertTrue(plan.servers.any { it.id == "my_iptv" })
+        assertTrue(plan.servers.none { it.id in setOf("jina", "livescore", "parallel", "context7") })
+    }
+
+    @Test
+    fun liveRequestWithoutStreamingServerStaysEmpty() {
+        val plan = McpDomains.plan(catalog, "بث مباشر لقناة الجزيرة")
+        assertTrue("لا خادم بث مفعّل = لا تُعرض خوادم غير مختصة", plan.isEmpty)
+        assertTrue(plan.note.contains("لا خادم"))
+    }
+
+    @Test
+    fun mediaDetectionCoversYouTubeCinemaTvAndAudio() {
+        assertTrue(McpDomain.MEDIA in McpDomains.detect("شغّل يوتيوب أغنية"))
+        assertTrue(McpDomain.MEDIA in McpDomains.detect("قناة تلفزيونية سينما"))
+        assertTrue(McpDomain.MEDIA in McpDomains.detect("حوّل ملف صوت mp3"))
+    }
+
+    @Test
+    fun addedCinemaAndTvServerIsClassifiedAsMedia() {
+        val domains = McpDomains.ofServer("my_cinema", "سينما وتلفزيون", "https://cinema.example/mcp")
+        assertTrue("خادم سينما/تلفزيون يجب أن يُصنّف وسائط: $domains", McpDomain.MEDIA in domains)
     }
 
     @Test
