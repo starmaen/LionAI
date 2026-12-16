@@ -423,7 +423,8 @@ object LocalAIProxy {
             } else IncomingContent("", null)
             val userText = incoming.text
             val userImage = incoming.image
-            val systemPrompt = systemParts.joinToString("\n\n").ifBlank { LLM_SYSTEM_PROMPT }
+            val direct = chatModeHeader.trim().equals(ChatMode.DIRECT.id, ignoreCase = true)
+            val systemPrompt = systemParts.joinToString("\n\n").ifBlank { if (direct) "" else LLM_SYSTEM_PROMPT }
             val chatMode = chatModeOf(chatModeHeader, systemPrompt, prefs)
             val taskKind = SmartRouter.classify(userText, userImage != null, 0, null)
             val answerMode = AnswerMode.read(prefs)

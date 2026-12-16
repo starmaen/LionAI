@@ -12,7 +12,7 @@ import org.junit.Test
 /** وضع «الميديا»: خيار محادثة ثالث بوصول كامل للوسائط والويب بلا أدوات الملفات/الصدفة. */
 class MediaModeTest {
     @Test fun mediaIsAThirdChatModeAndRoundTripsById() {
-        assertEquals(listOf("general", "code", "media"), ChatMode.entries.map { it.id })
+        assertEquals(listOf("direct", "general", "code", "media"), ChatMode.entries.map { it.id })
         assertEquals(ChatMode.MEDIA, ChatMode.fromId("media"))
         assertEquals(ChatMode.GENERAL, ChatMode.fromId("unknown"))
     }

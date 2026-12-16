@@ -59,7 +59,7 @@ class LiveInfoTest {
     }
 
     @Test fun gateOpensToolsInEveryModeForLiveInfo() {
-        for (mode in ChatMode.values()) {
+        for (mode in ChatMode.values().filter { it != ChatMode.DIRECT }) {
             live.forEach { assertTrue("$mode: $it", AgentGate.shouldUseAgent(it, false, mode)) }
             listOf("مرحبا", "ما هي عاصمة فرنسا؟", "ما هو العدل؟", "اكتب لي رسالة شكر لصديقي").forEach {
                 assertFalse("$mode: $it", AgentGate.shouldUseAgent(it, false, mode))

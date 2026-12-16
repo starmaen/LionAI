@@ -167,7 +167,7 @@ object OpenCodeLocal {
         }
         val body = JSONObject()
             .put("model", JSONObject().put("providerID", providerId).put("modelID", modelId))
-            .put("system", systemPrompt)
+            .apply { if (systemPrompt.isNotBlank()) put("system", systemPrompt) }
             .put("parts", parts)
         val response = postMessage(key, body)
         val texts = mutableListOf<String>()
