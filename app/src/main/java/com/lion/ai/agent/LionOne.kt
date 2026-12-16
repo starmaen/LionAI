@@ -187,11 +187,13 @@ internal object LionOne {
      * تعليمات طلب النموذج، فيعرف الوكيل ما هو متاح فعلاً ويستدعي mcp_call بوسائط صحيحة من أول محاولة
      * بدل التخمين أو استهلاك جولة كاملة على mcp_list_tools. فارغة إن لم يوجد خادم مفعّل.
      */
-    fun mcpBlock(systemPrompt: String): String {
+    fun mcpBlock(systemPrompt: String, question: String = ""): String {
         // تعليمات الوكيل تحمل كتلة MCP أصلاً (AiTools) — لا نكررها في السياق.
-        if (systemPrompt.contains("خوادم MCP المتصلة")) return ""
+        // (يُقبل العنوانان القديم والجديد: LION-MCP-DOMAINS غيّر نص العنوان إلى «المختصة بهذا الطلب».)
+        if (systemPrompt.contains("خوادم MCP المتصلة") || systemPrompt.contains("خوادم MCP المختصة")) return ""
         val prefs = ContextHolder.peek()?.let { SecurePrefs.get(it) } ?: return ""
-                return runCatching { com.lion.ai.tools.McpToolIndex.promptBlock(prefs) }.getOrDefault("")
+        // السؤال يُمرَّر ليُحقن خادم مجاله وحده بدل كل الخوادم المفعّلة.
+        return runCatching { com.lion.ai.tools.McpToolIndex.promptBlock(prefs, question) }.getOrDefault("")
     }
 
     /**
@@ -495,7 +497,7 @@ internal fun LlmClient.callLionOneTools(
 ): LlmClient.ToolReply {
         val task = LionOne.task(model, message)
     val system = LionOne.systemFor(systemPrompt, task) + LionLearn.contextFor(message) +
-        LionOne.factsBlock(message) + LionOne.retrievalBlock(message) + LionOne.mcpBlock(systemPrompt) +
+        LionOne.factsBlock(message) + LionOne.retrievalBlock(message) + LionOne.mcpBlock(systemPrompt, message) +
         runCatching { com.lion.ai.knowledge.LionResearch.block(message, allowLive = false) }.getOrDefault("")
     // لا نغادر مسار الأدوات عند تفعيل تفضيل المزودات البعيدة: نجرّب الأدوات الأصلية على كل
     // المسارات بالترتيب (البوابة أولاً حين تكون مفضّلة) ونعيد أول رد يحمل tool_calls حقيقية.

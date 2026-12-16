@@ -69,7 +69,8 @@ class McpAspectPolicyTest {
 
     @Test fun docsServerDoesNotServeFixTask() {
         // خادم توثيق مقيّد لا يُعدّ مناسباً لمهمة إصلاح خطأ — وهذا سبب إعادة الترتيب.
-        assertFalse(McpAspectPolicy.serves("svelte", setOf(McpAspect.FIX)))
+        // (svelte/tanstack حُذفا من الدليل؛ البديل الحي: mslearn مقيّد بالتوثيق وحده.)
+        assertFalse(McpAspectPolicy.serves("mslearn", setOf(McpAspect.REVIEW)))
         assertTrue(McpAspectPolicy.serves("context7", setOf(McpAspect.FIX)))
     }
 
@@ -80,8 +81,10 @@ class McpAspectPolicyTest {
     }
 
     @Test fun genericSearchServersServeEverything() {
-        assertTrue(McpAspectPolicy.serves("exa", setOf(McpAspect.BUILD)))
-        assertTrue(McpAspectPolicy.serves("tavily", setOf(McpAspect.REVIEW)))
+        // بعد حذف exa/tavily المدفوعين، خوادم البحث الحيّة هي jina/parallel/keenable.
+        assertTrue(McpAspectPolicy.serves("jina", setOf(McpAspect.BUILD)))
+        assertTrue(McpAspectPolicy.serves("parallel", setOf(McpAspect.REVIEW)))
+        assertTrue(McpAspectPolicy.serves("keenable", setOf(McpAspect.SEARCH)))
     }
 
     @Test fun reviewServerServesReviewNotDocs() {

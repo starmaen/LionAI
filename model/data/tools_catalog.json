@@ -3947,10 +3947,22 @@
   "name": "mcp_find",
   "group": "mcp",
   "args": {
-   "query": "ابحث عن أدوات تحليل الأخبار والطقس",
+   "query": "نتائج مباريات اليوم",
+   "domain": "sports",
    "limit": 5
   },
-  "description": "بحث انتقائي محلي في فهرس أدوات كل خوادم MCP المفعّلة، يعيد أفضل الأدوات مع مخططها ووسائطها؛ لا ينفذ الأداة ولا يرسل السؤال للخادم",
+  "description": "بحث انتقائي محلي في فهرس أدوات المجال المختص (news/sports/media/live/search/code/docs/automation/data/maps/memory/security/comms/ai). يعيد أفضل الأدوات مع مخططها؛ لا ينفذ الأداة ولا يرسل السؤال للخادم",
+  "write": false,
+  "connector": null
+ },
+ {
+  "name": "mcp_groups",
+  "group": "mcp",
+  "args": {
+   "domain": "sports",
+   "query": "مباراة اليوم"
+  },
+  "description": "مجموعات خوادم MCP بالمجال: كم خادم في كل مجال وأيها مختص بهذا السؤال، ومن لا خادم له — لتستدعي مجموعة واحدة بدل مسح كل الخوادم",
   "write": false,
   "connector": null
  },

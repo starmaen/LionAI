@@ -108,7 +108,20 @@ object McpToolIndex {
     }
 
     /** دور الخادم المعروف (قراءة/بحث/تحليل/إنشاء) ليختار المزود الخادم المناسب للمهمة من أول نظرة. */
-    internal fun roleOf(serverId: String): String? = when (serverId.trim().lowercase()) {
+    internal fun roleOf(serverId: String): String? =
+        roleByDomain(serverId) ?: roleByKnownId(serverId)
+
+    /** الدور من مجال الخادم في الدليل — يغطي كل خادم جديد بلا تعديل هذا الملف. */
+    private fun roleByDomain(serverId: String): String? {
+        val domains = McpCatalog.byId(serverId)?.domains?.takeIf { it.isNotEmpty() } ?: return null
+        return "خادم " + domains.joinToString(" و") { it.label }
+    }
+
+    private fun roleByKnownId(serverId: String): String? = when (serverId.trim().lowercase()) {
+        "livescore", "sportscores" -> "نتائج ومباريات وإحصاءات رياضية حيّة"
+        "newsroom" -> "أخبار موثّقة بمصادرها"
+        "jina" -> "قراءة الصفحات وبحث الويب والصور ولقطة الشاشة"
+        "keenable", "parallel" -> "بحث الويب وجلب الصفحات"
         "fetch", "fetch-node" -> "قراءة صفحات الويب من الروابط"
         "filesystem" -> "قراءة الملفات وإنشاؤها (الكتابة بإذن)"
         "git" -> "قراءة المستودع وتاريخه وفروقه"
@@ -214,12 +227,26 @@ object McpToolIndex {
      * بحث محلي سريع في فهرس tools/list لكل الخوادم المفعّلة؛ لا يرسل السؤال إلى أي خادم.
      * يعيد الأدوات الأقرب للمهمة مع المخطط الكامل كي يستدعي الوكيل mcp_call بلا تخمين.
      */
-    fun search(prefs: SharedPreferences, query: String, limit: Int = 5): List<ToolMatch> {
-        val servers = runCatching { McpClient.servers(prefs) }.getOrDefault(emptyList())
+    fun search(
+        prefs: SharedPreferences,
+        query: String,
+        limit: Int = 5,
+        domain: McpDomain? = null
+    ): List<ToolMatch> {
+        val all = runCatching { McpClient.servers(prefs) }.getOrDefault(emptyList())
             .filter { it.enabled }
-        val byId = servers.associateBy { it.id }
         val q = query.trim()
-        if (q.length < 2 || byId.isEmpty()) return emptyList()
+        if (q.length < 2 || all.isEmpty()) return emptyList()
+        // LION-MCP-DOMAINS: البحث لا يمسح كل الخوادم — يُقيَّد بخادم المجال المختص.
+        // مجال صريح ← خوادم ذلك المجال وحدها؛ بلا مجال ← ما اختاره المخطط لهذا السؤال.
+        val scoped = if (domain != null) {
+            all.filter { domain in McpDomains.ofServer(it.id, it.name, it.url) }
+        } else if (domainRouting(prefs)) {
+            planFor(prefs, query).servers
+        } else all
+        // مجال مختص لا خادم له (ميديا/بث/أتمتة): لا نتائج صادقة أفضل من نتائج خادم عام لا علاقة له.
+        if (scoped.isEmpty()) return emptyList()
+        val byId = scoped.associateBy { it.id }
         // تحديث الخلفية متوازٍ وغير حاجب. اللقطات الموجودة تُستخدم فوراً، والطلب التالي يرى التحديث.
         refreshAsync(prefs)
         val tokens = tokens(q)
@@ -252,6 +279,10 @@ object McpToolIndex {
                     // دون أن تلغي وزن الكلمات الأصلية أو تجعل استدعاء الخادم آلياً.
                     for (token in related) {
                         if (normalized.any { it.contains(token) }) score += 2
+                    }
+                    // خادم المجال المطلوب صراحةً يُقدَّم على غيره داخل الفهرس نفسه.
+                    if (domain != null && domain in McpDomains.ofServer(serverId, server.name, server.url)) {
+                        score += 4
                     }
                     if (score < 2) null else ToolMatch(serverId, server.name, entry, score)
                 }
@@ -342,23 +373,52 @@ object McpToolIndex {
     private fun oneLine(text: String, max: Int): String =
         text.replace(Regex("\\s+"), " ").trim().take(max)
 
-    /** كتلة تعليمات للمزوّد: خوادم MCP المفعّلة وأدواتها الحقيقية. فارغة إن لم يوجد خادم مفعّل. */
-    fun promptBlock(prefs: SharedPreferences): String {
-        val servers = runCatching { McpClient.servers(prefs) }.getOrDefault(emptyList()).filter { it.enabled }
-        if (servers.isEmpty()) return ""
+    /**
+     * LION-MCP-DOMAINS: خوادم المزوّد لهذا السؤال.
+     *
+     * قبل: `promptBlock` كانت تُحقن كل خادم مفعّل في كل سؤال، فيرى المزوّد تسع خوادم توثيق
+     * وأربعة بحث في سؤال عن مباراة، ويستهلك رموزاً وجولات بلا فائدة.
+     * بعد: [McpDomains.plan] يختار خادم مجال السؤال وحده (بسقف ثلاثة)، وإن لم يكن للمجال خادم
+     * فلا كتلة إطلاقاً ([McpPlan.isEmpty]) — وهذا مقصود: مسار الميديا/البث الداخلي أسرع.
+     * إيقاف التوجيه من الإعدادات ([PREF_DOMAIN_ROUTING] = false) يعيد السلوك القديم (كل الخوادم).
+     */
+    fun planFor(prefs: SharedPreferences, query: String, max: Int = McpDomains.MAX_SERVERS): McpPlan {
+        val all = runCatching { McpClient.servers(prefs) }.getOrDefault(emptyList())
+        if (!domainRouting(prefs)) {
+            val live = all.filter { it.enabled }
+            return McpPlan(emptySet(), live, "توجيه المجالات متوقف من الإعدادات: كل الخوادم المفعّلة معروضة.")
+        }
+        return McpDomains.plan(all, query, max)
+    }
+
+    /** مفتاح توجيه المجالات (مفعّل افتراضياً): خادم المجال المختص وحده يُعرض للمزوّد. */
+    const val PREF_DOMAIN_ROUTING = "mcp_domain_routing"
+
+    fun domainRouting(prefs: SharedPreferences): Boolean =
+        prefs.getBoolean(PREF_DOMAIN_ROUTING, true)
+
+    /**
+     * كتلة تعليمات للمزوّد: **خادم مجال السؤال** وأدواته الحقيقية فقط.
+     * فارغة إن لم يكن في المجال خادم — لا كتلة أصلاً، فلا حشو ولا استدعاءات متعثّرة.
+     */
+    fun promptBlock(prefs: SharedPreferences, query: String = ""): String {
+        val plan = planFor(prefs, query)
+        if (plan.isEmpty) return ""
+        val servers = plan.servers
         refreshAsync(prefs)
         val sb = StringBuilder()
-        sb.append("\n\n=== خوادم MCP المتصلة ===\n")
-        sb.append("أدوات حقيقية على خوادم خارجية/محلية؛ عند الحاجة ابحث أولاً بـ mcp_find(query,limit) لاختيار أداة مناسبة من الفهرس الكامل، ")
-        sb.append("ثم استدعها بـ mcp_call بالصيغة {\"server\":\"<المعرّف>\",\"tool\":\"<الأداة>\",\"args\":{...}}. ")
+        sb.append("\n\n=== خوادم MCP المختصة بهذا الطلب ===\n")
+        sb.append("🗂️ ").append(plan.note).append('\n')
+        sb.append("هذه هي الخوادم المختارة لهذا السؤال فقط؛ بقية الخوادم موجودة ولا تُستدعى هنا. ")
+        sb.append("للبحث داخل الأدوات استعمل mcp_find(query,domain) ثم استدعِ الأداة بـ ")
+        sb.append("mcp_call بالصيغة {\"server\":\"<المعرّف>\",\"tool\":\"<الأداة>\",\"args\":{...}}. ")
         sb.append("الحقل الذي يليه * إلزامي؛ لا تخمّن وسائط غير مذكورة (mcp_list_tools يعرض التفاصيل). ")
         sb.append("استعملها للبحث والتوثيق وإثراء العمل بدل التخمين، ولا ترسل إليها أسراراً.\n")
-        sb.append("قاعدة الاستخدام التلقائي (لا تنتظر أن يذكر المستخدم MCP): للقراءة (رابط/ملف/مستودع) استعمل خادم القراءة قبل التخمين؛ ")
-        sb.append("للبحث استعمل خوادم البحث والتوثيق؛ للتحليل المعقد فكّك المشكلة بخادم التفكير/الذاكرة؛ ")
-        sb.append("ولإنشاء محتوى أو حفظه (ملف/ذاكرة) استعمل أدوات الكتابة بعد إذن المستخدم.\n")
+        sb.append("قاعدة الاستخدام: خادم القراءة قبل التخمين، وخادم البحث للمعلومة الحيّة، ")
+        sb.append("وأدوات الكتابة بعد إذن المستخدم فقط. لا تفحص خوادم خارج هذه القائمة ولا تدّعِ أدواتها.\n")
         for (server in servers) {
             if (sb.length > MAX_BLOCK_CHARS) {
-                sb.append("… بقية الخوادم عبر mcp_servers\n")
+                sb.append("… بقية خوادم المجال عبر mcp_groups\n")
                 break
             }
             val snap = snapshots[server.id]
@@ -373,6 +433,8 @@ object McpToolIndex {
                         sb.append(" — يخدم: ")
                             .append(serves.joinToString("/") { McpAspectPolicy.label(it) })
                     }
+                    sb.append(' ')
+                    appendDomainTag(sb, server.id, server.name, server.url)
                     sb.append('\n')
                     snap.tools.take(MAX_TOOLS_PER_SERVER).forEach { e ->
                         sb.append("- ").append(e.name).append('(').append(e.params).append(')')
@@ -394,28 +456,36 @@ object McpToolIndex {
         return sb.toString()
     }
 
+    /** وسم المجال بجانب اسم الخادم: «🗂️ ⚽ رياضة». */
+    private fun appendDomainTag(sb: StringBuilder, id: String, name: String, url: String) {
+        val domains = McpDomains.ofServer(id, name, url)
+        if (domains.isNotEmpty()) sb.append("— 🗂️ ").append(McpDomains.labelOf(domains))
+    }
+
     private const val MAX_AWARENESS_CHARS = 1_200
 
     /**
      * كتلة وعي مختصرة لكل المزودين في المحادثة العادية (بلا حلقة أدوات):
-     * تخبر النموذج بالخوادم المربوطة وأدوارها فقط — بلا قائمة أدوات ولا صيغة استدعاء،
+     * تخبر النموذج بالخادم المختص بهذا السؤال وأدواره فقط — بلا قائمة أدوات ولا صيغة استدعاء،
      * لأن استدعاء mcp_call في هذا المسار غير متاح؛ التأريض التلقائي (McpGrounding) هو
      * الذي يقرأ من هذه الخوادم ويغذّي الرد بالمصادر. إن طلب المستخدم عملاً يحتاج أدوات
      * فعلاً، يوجّه النموذج المستخدم إلى تفعيل وضع الأدوات بدل ادّعاء التنفيذ.
-     * فارغة إن لم يوجد خادم مفعّل — فلا حشو في التعليمات.
+     * فارغة إن لم يكن للمجال خادم — فلا حشو في التعليمات.
      */
-    fun awarenessBlock(prefs: SharedPreferences): String {
-        val servers = runCatching { McpClient.servers(prefs) }.getOrDefault(emptyList()).filter { it.enabled }
-        if (servers.isEmpty()) return ""
+    fun awarenessBlock(prefs: SharedPreferences, query: String = ""): String {
+        val plan = planFor(prefs, query)
+        if (plan.isEmpty) return ""
         val sb = StringBuilder()
-        sb.append("\n\n=== خوادم MCP المتصلة ===\n")
-        sb.append("التطبيق مربوط بخوادم MCP؛ خوادم البحث والتوثيق الملائمة تُستخدم للتأريض التلقائي وتصل المراجع مع المصادر. ")
-        sb.append("في دورة الأدوات اختر الخدمة المناسبة بـ mcp_find ثم استدعِ الأداة الملائمة فقط بـ mcp_call؛ لا تفحص كل الخوادم عشوائياً. ")
+        sb.append("\n\n=== خوادم MCP المختصة بهذا الطلب ===\n")
+        sb.append("التطبيق مربوط بخوادم MCP، وهذا الطلب يخدمه: ").append(plan.note).append(' ')
+        sb.append("خادم البحث/التوثيق المختص يُستخدم للتأريض التلقائي وتصل المراجع مع المصادر. ")
+        sb.append("في دورة الأدوات اختر الخدمة المناسبة بـ mcp_find ثم استدعِ الأداة الملائمة فقط بـ mcp_call؛ ")
+        sb.append("لا تفحص كل الخوادم عشوائياً. ")
         sb.append("هذه الخوادم جزء من عدّتك: لا تطلب من المستخدم تفعيل أدوات أو إذناً باستخدامها ولا أن يسمّي لك الأداة؛ ")
         sb.append("إن احتاج الطلب استدعاءً فعلياً لها فسيفتح التطبيق وضع الأدوات تلقائياً ويتيحها لك لتختار منها ما يناسب.\n")
-        for (server in servers) {
+        for (server in plan.servers) {
             if (sb.length > MAX_AWARENESS_CHARS) {
-                sb.append("… خوادم أخرى موجودة\n")
+                sb.append("… خوادم أخرى في المجال عبر mcp_groups\n")
                 break
             }
             sb.append('[').append(server.id).append("] ").append(server.name)
@@ -423,6 +493,8 @@ object McpToolIndex {
             McpAspectPolicy.aspectsOf(server.id)?.let { serves ->
                 sb.append(" — يخدم: ").append(serves.joinToString("/") { McpAspectPolicy.label(it) })
             }
+            sb.append(' ')
+            appendDomainTag(sb, server.id, server.name, server.url)
             sb.append('\n')
         }
         return sb.toString()

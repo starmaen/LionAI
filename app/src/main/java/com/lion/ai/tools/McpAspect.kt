@@ -79,8 +79,6 @@ object McpAspectPolicy {
         "aws" to setOf(McpAspect.DOCS, McpAspect.FIX, McpAspect.BUILD),
         "javadocs" to setOf(McpAspect.DOCS, McpAspect.FIX, McpAspect.BUILD),
         "cloudflare" to setOf(McpAspect.DOCS, McpAspect.BUILD),
-        "svelte" to setOf(McpAspect.DOCS),
-        "tanstack" to setOf(McpAspect.DOCS),
         "sequential-thinking" to setOf(McpAspect.ANALYSIS, McpAspect.REVIEW),
         "memory" to setOf(McpAspect.ANALYSIS, McpAspect.REVIEW),
         "sqlite" to setOf(McpAspect.ANALYSIS),
@@ -88,7 +86,8 @@ object McpAspectPolicy {
         "filesystem" to setOf(McpAspect.REVIEW, McpAspect.FIX)
     )
 
-    private val GENERIC_SEARCH = setOf("exa", "tavily", "parallel", "keenable", "jina", "brave")
+    /** خوادم بحث عامة تخدم أي صيغة (بعد حذف exa/tavily/brave من الدليل). */
+    private val GENERIC_SEARCH = setOf("jina", "parallel", "keenable")
 
     /**
      * الصيغ المطلوبة. فارغة تعني «سؤال عادي» — نبقي السلوك السابق (بلا تضييق)

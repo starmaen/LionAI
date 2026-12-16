@@ -73,6 +73,6 @@ object SearchHubs {
             if (hub.note.isNotBlank()) append("  (").append(hub.note).append(')')
             append('\n')
         }
-        append("للبحث المنظّم بنتائج نظيفة فضّل خوادم الدليل أعلاه (brave، exa، tavily، jina، duckduckgo).")
+        append("للبحث المنظّم عبر MCP فضّل خوادم المجال search النشطة في الدليل (jina، parallel، keenable)، أو استخدم أداة web_search المدمجة.")
     }
 }
