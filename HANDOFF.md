@@ -672,3 +672,27 @@ Orchestrator/Router مع Tool Registry وState Machine (لا تعديلات مت
 - **ملاحظات:** مزوّد fallback والقراءات المتوازية بقيا كما هما (RoutePolicy/ToolAgent)؛
   الوعد المبكر أثناء الحلقة يعالجه `promiseNudges` القائم، و`guardPromise` يغطّي الخروج
   النهائي. تتبّع بلا إغلاق يُغلق `superseded` عند طلب المحادثة التالي.
+
+## جولة 2026-12-16: خوادم MCP بالمجال — LION-MCP-DOMAINS
+**الطلب:** «خوادم MCP كثيرة… هل يمكن تصنيفها: ميديا، أتمتة، رياضة، بث مباشر، أخبار… وكل مجموعة
+لها استدعاؤها، وبدل أن يستدعي المزوّد كافة الخوادم والأدوات يستدعي فقط الخادم المختص كل في مجاله؟
+وأيضاً حذف أي خوادم لا تقدّم فعلاً خدمات حقيقية للتطبيق. راجع أولاً ونفّذ الإصلاحات.»
+- **جديد:** `tools/McpDomain.kt` (نقي، قابل للاختبار) — `McpDomain` (١٥ مجالاً) و`McpDomains`:
+  `detect` (كشف مجال السؤال عربي/إنجليزي)، `ofServer` (مجال الخادم من الدليل أو من اسمه/رابطه)،
+  `plan` (خادم المجال وحده بسقف ٣، بديل بحث واحد لمجال بلا خادم، **صفر خوادم** لطلب التشغيل،
+  خادم بحث + ذاكرة للسؤال العام)، `groups`/`emptyDomains`، و`latencyOf` لترتيب الأسرع أولاً.
+- **توصيل:** `McpToolIndex.planFor/promptBlock(prefs, query)/awarenessBlock(prefs, query)/search(domain)`
+  + مفتاح `mcp_domain_routing`؛ `AiTools.spec` تمرّر نص الطلب، و`mcp_find` يقبل `domain` صريحاً،
+  وأداة جديدة `mcp_groups`؛ `mcp_servers` يعرض المجال وتنبيه المحذوف؛ `mcp_add_server` يرفض
+  المعرّفات المحذوفة بسببها؛ `McpGrounding.sources` تُرشَّح بالخطة (max=4) وتصمت لطلب التشغيل؛
+  `RemoteMcpSection` دليل مصنّف بالمجالات + قسم «لا تقدّم خدمة حقيقية» بزر حذف؛
+  `DevToolsScreen` مفتاح التوجيه وسطر حالة المجالات؛ `ToolAgent`/`LionOne`/`LionApp` تمرّر الطلب.
+- **حذف موثّق** (`McpCatalog.DEPRECATED`، ١٩ خادماً): emem, e2b, semgrep, socket, stripe, mapbox,
+  datagouv, huggingface, exa, tavily, gitmcp, tanstack, svelte, brave, duckduckgo, fetch,
+  filesystem, git (+openagents سابقاً). السبب لكل واحد في الدليل والوثيقة.
+- **إضافة مفحوصة فعلياً (بلا مفتاح):** `livescore` (16 أداة/1537ms)، `sportscores` (8/265ms)،
+  `newsroom` (14/694ms)، `fx` (9/676ms)، `metals` (4/180ms). الدليل الآن 14 بعيداً + 3 محلية.
+  تغطية المجالات المطلوبة: رياضة ✅، أخبار ✅، مال ✅، ميديا وبث ❌ (المسار الداخلي هو المختص).
+- **اختبار:** `McpDomainsTest.kt` (20 اختباراً) + تحديث `McpCatalogTest`/`McpToolIndexTest`/
+  `McpAspectPolicyTest`. تقرير الفحص: `docs/mcp_servers_report_2026-12-16.json`
+  (14 يعمل، 1 يحتاج توكن، 1 متخطّى). الوثيقة: `docs/MCP_DOMAINS_AR.md`.

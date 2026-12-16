@@ -142,6 +142,54 @@ class McpToolIndexTest {
         assertFalse(McpToolIndex.readOnlyOf("read_file", true, destructive = true))
     }
 
+    @Test fun promptBlockExposesOnlyTheDomainServer() {
+        // LION-MCP-DOMAINS: خادمان في مجالين مختلفين، وسؤال رياضي — يظهر خادم الرياضة وحده.
+        val prefs = FakePrefs()
+        prefs.edit().putString(
+            "mcp_servers_v1",
+            """[
+              {"id":"sportscores","name":"Sports","url":"https://sports.example/mcp","enabled":true},
+              {"id":"context7","name":"Docs","url":"https://mcp.context7.com/mcp","enabled":true}
+            ]"""
+        ).commit()
+        McpToolIndex.update("sportscores", JSONArray("""[{"name":"get_live_scores","description":"Live scores"}]"""))
+        McpToolIndex.update("context7", JSONArray("""[{"name":"query-docs","description":"Docs"}]"""))
+        val block = McpToolIndex.promptBlock(prefs, "ما نتيجة مباراة اليوم؟")
+        assertTrue(block, block.contains("[sportscores]"))
+        assertFalse("خادم التوثيق لا يُعرض في سؤال رياضي", block.contains("[context7]"))
+        McpToolIndex.clear("sportscores")
+        McpToolIndex.clear("context7")
+    }
+
+    @Test fun promptBlockIsSilentForPlaybackWithoutMatchingServer() {
+        // طلب تشغيل لا خادم MCP له: كتلة فارغة تماماً بدل إعلان خوادم لا تعطي رابطاً قابلاً للتشغيل.
+        val prefs = FakePrefs()
+        prefs.edit().putString(
+            "mcp_servers_v1",
+            """[{"id":"context7","name":"Docs","url":"https://mcp.context7.com/mcp","enabled":true}]"""
+        ).commit()
+        McpToolIndex.update("context7", JSONArray("""[{"name":"query-docs","description":"Docs"}]"""))
+        assertEquals("", McpToolIndex.promptBlock(prefs, "شغّل لي أغنية"))
+        McpToolIndex.clear("context7")
+    }
+
+    @Test fun domainRoutingCanBeSwitchedOff() {
+        val prefs = FakePrefs()
+        prefs.edit().putString(
+            "mcp_servers_v1",
+            """[
+              {"id":"sportscores","name":"Sports","url":"https://sports.example/mcp","enabled":true},
+              {"id":"context7","name":"Docs","url":"https://mcp.context7.com/mcp","enabled":true}
+            ]"""
+        ).putBoolean(McpToolIndex.PREF_DOMAIN_ROUTING, false).commit()
+        McpToolIndex.update("sportscores", JSONArray("""[{"name":"get_live_scores","description":"Live scores"}]"""))
+        McpToolIndex.update("context7", JSONArray("""[{"name":"query-docs","description":"Docs"}]"""))
+        val block = McpToolIndex.promptBlock(prefs, "ما نتيجة مباراة اليوم؟")
+        assertTrue("الإيقاف يعيد عرض كل الخوادم", block.contains("[sportscores]") && block.contains("[context7]"))
+        McpToolIndex.clear("sportscores")
+        McpToolIndex.clear("context7")
+    }
+
     @Test fun awarenessBlockIsEmptyWithoutServers() {
         assertEquals("", McpToolIndex.awarenessBlock(FakePrefs()))
     }
@@ -152,8 +200,9 @@ class McpToolIndexTest {
             "mcp_servers_v1",
             """[{"id":"fetch","name":"Fetch","url":"https://mcp.example/fetch","enabled":true}]"""
         ).commit()
+        // LION-MCP-DOMAINS: العنوان صار «المختصة بهذا الطلب» لأن الكتلة تعرض خادم المجال وحده.
         val block = McpToolIndex.awarenessBlock(prefs)
-        assertTrue(block, block.contains("خوادم MCP المتصلة"))
+        assertTrue(block, block.contains("خوادم MCP المختصة"))
         assertTrue(block, block.contains("[fetch]"))
         assertTrue(block, block.contains("قراءة صفحات الويب"))
         // كتلة الوعي للمسار المباشر: بلا صيغة استدعاء أدوات — الاستدعاء متاح في وضع الوكيل فقط.

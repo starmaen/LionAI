@@ -61,6 +61,8 @@ import com.lion.ai.providers.ModelCatalog
 import com.lion.ai.providers.PROVIDERS
 import com.lion.ai.providers.ProviderGroup
 import com.lion.ai.providers.listModels
+import com.lion.ai.tools.McpClient
+import com.lion.ai.tools.McpDomains
 import com.lion.ai.tools.McpGrounding
 import com.lion.ai.tools.McpToolIndex
 import com.lion.ai.providers.providerInfo
@@ -664,6 +666,8 @@ private fun ToolManagerTab(
     var backend by remember { mutableStateOf(prefs.getString("local_proxy_backend", "").orEmpty()) }
     var toolsEverywhere by remember { mutableStateOf(prefs.getBoolean("tools_everywhere", true)) }
     var mcpGrounding by remember { mutableStateOf(prefs.getBoolean(McpGrounding.PREF_ENABLED, true)) }
+    // LION-MCP-DOMAINS: مفتاح توجيه المجالات — خادم مجال السؤال وحده يُعرض للمزوّد.
+    var mcpDomains by remember { mutableStateOf(prefs.getBoolean(McpToolIndex.PREF_DOMAIN_ROUTING, true)) }
     var toolReport by remember { mutableStateOf("") }
     var providerReport by remember { mutableStateOf("") }
     var working by remember { mutableStateOf(false) }
@@ -705,6 +709,27 @@ private fun ToolManagerTab(
         Text(
             "يجلب توثيق المكتبات والمستودعات تلقائياً كمرجع معتمد للمزود. يُرسل نص السؤال فقط " +
                 "إلى الخوادم المفعّلة، ويُوقَف أيضاً بإيقاف «بحث الويب» أو تعطيل الخادم نفسه.",
+            color = T_MUTED,
+            fontSize = 11.sp
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Switch(checked = mcpDomains, onCheckedChange = {
+                mcpDomains = it
+                prefs.edit().putBoolean(McpToolIndex.PREF_DOMAIN_ROUTING, it).apply()
+            }, colors = SwitchDefaults.colors())
+            Spacer(Modifier.width(8.dp))
+            Text("توجيه خوادم MCP بالمجال (أسرع)", color = Color.White)
+        }
+        Text(
+            "كل خادم مصنّف بمجال (أخبار، رياضة، بحث، توثيق…)، ولا يُعرض على المزوّد إلا خادم مجال السؤال " +
+                "بدل كل الخوادم وكل أدواتها — يقلّل الرموز والجولات ويسرّع البحث. المجالات التي لا خادم لها " +
+                "(الميديا والبث المباشر) يخدمها المسار الداخلي للتطبيق. أوقف المفتاح للعودة إلى عرض كل الخوادم.",
+            color = T_MUTED,
+            fontSize = 11.sp
+        )
+        Text(
+            "خوادم المجالات: " + McpDomains.groups(McpClient.servers(prefs))
+                .joinToString(" · ") { (d, list) -> "${d.icon} ${d.label}(${list.size})" },
             color = T_MUTED,
             fontSize = 11.sp
         )

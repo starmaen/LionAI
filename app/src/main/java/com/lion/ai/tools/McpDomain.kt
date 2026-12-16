@@ -1,0 +1,401 @@
+package com.lion.ai.tools
+
+import java.util.Locale
+
+/**
+ * LION-MCP-DOMAINS: تصنيف خوادم MCP إلى مجالات، واستدعاء خادم المجال وحده.
+ *
+ * المشكلة التي يحلّها: كان المزوّد يرى *كل* الخوادم المفعّلة وكل أدواتها في تعليمات كل سؤال
+ * (`McpToolIndex.promptBlock`)، فيصير كل خادم مرشّحاً لكل مهمة: تعليمات أطول، رموز أكثر،
+ * وجولات استدعاء على خوادم لا علاقة لها بالسؤال (خادم توثيق AWS في سؤال عن مباراة، وخادم
+ * أخبار في سؤال عن Gradle). النتيجة: بحث أبطأ وإنتاجية أقل.
+ *
+ * القاعدة الآن: كل خادم ينتمي إلى مجال واحد أو أكثر ([McpDomain])، وكل سؤال يُصنَّف محلياً
+ * إلى مجاله، ثم لا يُعرض على المزوّد إلا **خادم المجال المختص** (وسقف ثلاثة خوادم).
+ * ما لا خادم له (الميديا والبث المباشر مثلاً) لا يُعرض له شيء إطلاقاً، لأن للتطبيق مساراً
+ * داخلياً أسرع منه (MediaAutoBlock ومواقع المستخدم)، فلا يدفع المزوّد ثمن بحث لا يجد شيئاً.
+ *
+ * هذا الملف نقي: بلا أندرويد وبلا شبكة — قابل للاختبار مباشرة، ومكانه الوحيد لاتخاذ القرار
+ * حتى لا يتفرّق التوجيه بين الشاشات والوكيل والتأريض.
+ */
+enum class McpDomain(
+    val id: String,
+    val label: String,
+    val icon: String,
+    /**
+     * هل يمكن لخادم بحث ويب عام أن يخدم أسئلة هذا المجال؟
+     * صح للأخبار والرياضة والمال (سؤالها بحث في النهاية)، وخطأ للميديا والبث (طلبها تشغيل
+     * رابط لا مقالة) وللأتمتة والبيانات (طلبها تنفيذ لا نص).
+     */
+    val webSearchable: Boolean = false
+) {
+    CODE("code", "تطوير وكود", "🛠️", webSearchable = true),
+    DOCS("docs", "توثيق ومراجع", "📘", webSearchable = true),
+    SEARCH("search", "بحث ويب", "🔎", webSearchable = true),
+    NEWS("news", "أخبار", "📰", webSearchable = true),
+    SPORTS("sports", "رياضة", "⚽", webSearchable = true),
+    FINANCE("finance", "مال وأسعار", "💹", webSearchable = true),
+    MEDIA("media", "صور وميديا", "🎬"),
+    STREAMING("live", "بث مباشر", "📡"),
+    AUTOMATION("automation", "أتمتة ومهام", "🤖"),
+    DATA("data", "بيانات وتحليل", "📊"),
+    MAPS("maps", "خرائط وأماكن", "🗺️", webSearchable = true),
+    MEMORY("memory", "ذاكرة", "🧠"),
+    SECURITY("security", "أمن وثغرات", "🛡️"),
+    COMMS("comms", "اتصالات ورسائل", "💬"),
+    AI("ai", "نماذج ذكاء اصطناعي", "✨", webSearchable = true);
+
+    companion object {
+        fun fromId(id: String?): McpDomain? =
+            entries.firstOrNull { it.id == id?.trim()?.lowercase(Locale.ROOT) }
+    }
+}
+
+/**
+ * خطة استدعاء خوادم MCP لسؤال واحد.
+ *
+ * @param domains المجالات المكتشفة من نص السؤال (فارغة = سؤال عام بلا مجال).
+ * @param servers الخوادم المختارة بالترتيب (المختص أولاً)، ولا تتجاوز السقف.
+ * @param note سبب الاختيار أو سبب عدم وجود خادم — يُحقن في تعليمات المزوّد ليصمت عن الخوادم
+ *   التي لم تُعرض بدل أن يخمّنها أو يدّعي عدم امتلاك أدوات.
+ * @param fallbackToSearch هل الخوادم المختارة خادم بحث عام بديل عن مجال لا خادم له.
+ */
+data class McpPlan(
+    val domains: Set<McpDomain>,
+    val servers: List<McpServer>,
+    val note: String,
+    val fallbackToSearch: Boolean = false
+) {
+    val isEmpty: Boolean get() = servers.isEmpty()
+}
+
+object McpDomains {
+
+    /** سقف الخوادم المعروضة للمزوّد في سؤال واحد. ثلاثة تكفي: مجال + بديل + احتياط. */
+    const val MAX_SERVERS = 3
+
+    /** مجالات السؤال العام: بحث واحد وذاكرة. لا نعرض تسع خوادم توثيق على سؤال «من هو ابن خلدون». */
+    private val DEFAULT = setOf(McpDomain.SEARCH, McpDomain.MEMORY)
+
+    /**
+     * مجالات تُقابَل بالمسار الداخلي أولاً: طلب التشغيل/المشاهدة لا يجد في خوادم MCP رابطاً
+     * قابلاً للتشغيل (MediaAutoBlock ويوتيوب همّا المسار الفعلي)، فإخفاء الخوادم هنا يوفر
+     * جولة كاملة من البحث بلا نتيجة.
+     */
+    private val PLAYBACK = setOf(McpDomain.MEDIA, McpDomain.STREAMING)
+
+    /** مجالات تُستدعى بالقراءة العامة أيضاً (التوثيق التقني يخدم التطوير والشرح معاً). */
+    private val DEV = setOf(McpDomain.CODE, McpDomain.DOCS)
+
+    // ── الكلمات المفتاحية: عربية (مطبَّعة: أ→ا، ة→ه، ى→ي، بلا تشكيل) وإنجليزية ──
+    private fun rx(vararg parts: String) = Regex(parts.joinToString("|"), RegexOption.IGNORE_CASE)
+
+    private val CODE_WORDS = rx(
+        "كود", "برمج", "برمجه", "خطا", "اخطاء", "اصلاح", "اصلح", "بناء", "ابني", "ترقيه",
+        "تبعيات", "تبعيه", "فشل", "يتعطل", "لا يعمل", "مستودع", "فرع", "دمج", "مراجعه الكود",
+        "\\bcode\\b", "\\bbug\\b", "\\berror\\b", "exception", "stack ?trace", "\\bfix\\b",
+        "\\bbuild\\b", "gradle", "kotlin", "android", "compile", "\\brepo\\b", "git\\b", "\\bpr\\b",
+        "refactor", "\\bci\\b", "apk", "\\bdex\\b", "proguard"
+    )
+
+    private val DOCS_WORDS = rx(
+        "توثيق", "وثائق", "مرجع", "دليل", "مكتبه", "اصدار", "تثبيت", "اعداد", "اعتماديه",
+        "\\bdocs?\\b", "documentation", "\\bapi\\b", "reference", "how to", "\\binstall\\b",
+        "\\bversion\\b", "library", "framework", "\\bsdk\\b"
+    )
+
+    private val NEWS_WORDS = rx(
+        "خبر", "اخبار", "اخباري", "صحافه", "عاجل", "تطورات", "اخر الاخبار", "مستجدات",
+        "\\bnews\\b", "headlines?", "breaking", "\\blatest news\\b", "current events", "\\brss\\b"
+    )
+
+    private val SPORTS_WORDS = rx(
+        "رياضه", "رياضي", "مباراه", "مباريات", "مباراه اليوم", "دوري", "ملعب", "هداف", "ترتيب الدوري",
+        "منتخب", "لاعب", "هدف", "كاس", "ابطال", "\\bmatch\\b", "\\bfixtures?\\b", "\\bleague\\b",
+        "\\bscores?\\b", "\\bstandings?\\b", "football", "soccer", "\\bnba\\b", "\\bnfl\\b",
+        "premier league", "champions league", "\\bgoal\\b", "lineup"
+    )
+
+    private val FINANCE_WORDS = rx(
+        "سعر", "اسعار", "ذهب", "فضه", "معادن", "عيار", "بورصه", "سهم", "اسهم",
+        "عمله", "عملات", "عملات رقميه", "بيتكوين", "صرف", "دولار", "ليره", "تحويل عمل",
+        "استثمار", "تضخم", "فائده", "\\bprice\\b", "\\bstocks?\\b", "\\bmarket\\b", "\\bfinance\\b",
+        "\\bcrypto\\b", "bitcoin", "\\busd\\b", "\\bticker\\b", "\\bfx\\b",
+        "\\bgold\\b", "\\bsilver\\b", "exchange rate", "\\bforex\\b", "\\bkarat\\b"
+    )
+
+    private val MEDIA_WORDS = rx(
+        "صوره", "صور", "صوره شخصيه", "رسم", "ارسم", "وليد صوره", "توليد صوره", "فيديو", "مقطع",
+        "اغنيه", "اغاني", "فيلم", "مسلسل", "مشاهده", "تحميل فيديو", "مونتاج", "تصميم شعاري",
+        "\\bimage\\b", "\\bphoto\\b", "\\bpicture\\b", "\\bvideo\\b", "\\bsong\\b", "\\bmovie\\b",
+        "\\bfilm\\b", "\\bclip\\b", "thumbnail", "\\blogo\\b", "\\bposter\\b"
+    )
+
+    private val STREAM_WORDS = rx(
+        "بث مباشر", "بث مباشره", "بث اليوم", "بثوث", "قنوات", "قناه", "مباشر الان", "يوتيوب مباشر",
+        "\\blive\\b", "\\bstream(ing)?\\b", "twitch", "\\bchannel\\b", "\\bepg\\b", "\\bhls\\b"
+    )
+
+    private val AUTOMATION_WORDS = rx(
+        "اتمته", "اوتوماتيك", "مجدول", "جدوله", "كل يوم", "كرر", "تشغيل تلقائي", "سكربت", "مهمه متكرره",
+        "\\bautomation\\b", "\\bautomate\\b", "\\bschedul(e|er)\\b", "\\bcron\\b", "\\bworkflow\\b",
+        "\\bwebhook\\b", "\\bzapier\\b", "\\bn8n\\b", "\\bpipeline\\b"
+    )
+
+    private val DATA_WORDS = rx(
+        "بيانات", "قاعده بيانات", "استعلام", "جدول بيانات", "احصائ", "تحليل بيانات", "تقارير",
+        "\\bsql\\b", "\\bquery\\b", "\\bdatabase\\b", "\\bdataset\\b", "\\bcsv\\b", "\\bspreadsheet\\b",
+        "\\banalytics\\b", "\\bexcel\\b"
+    )
+
+    private val MAPS_WORDS = rx(
+        "خريطه", "خرائط", "موقع", "عنوان", "مكان", "مسافه", "اقرب", "احداثيات", "طريق",
+        "\\bmaps?\\b", "geocod", "\\bplaces?\\b", "\\blocation\\b", "\\baddress\\b", "\\bdistance\\b",
+        "\\bnearby\\b", "directions"
+    )
+
+    private val MEMORY_WORDS = rx(
+        "تذكر", "تتذكر", "ذاكره", "احفظ", "لا تنس", "سابقا", "قلت لك", "مشروعي",
+        "\\bremember\\b", "\\bmemory\\b", "\\brecall\\b", "\\bearlier\\b"
+    )
+
+    private val SECURITY_WORDS = rx(
+        "امان", "ثغره", "ثغرات", "اختراق", "تسريب", "مفتاح مسرب", "صلاحيات", "تشفير",
+        "\\bsecurity\\b", "vulnerab", "\\bcve\\b", "\\bsast\\b", "\\bexploit\\b", "\\bsecrets?\\b"
+    )
+
+    private val COMMS_WORDS = rx(
+        "واتساب", "تلجرام", "تلغرام", "رساله", "رسائل", "بريد", "ايميل", "اتصال", "اشعار",
+        "\\bwhatsapp\\b", "\\btelegram\\b", "\\bslack\\b", "\\bemail\\b", "\\bgmail\\b", "\\bsms\\b",
+        "\\bmessage\\b", "\\bnotification\\b"
+    )
+
+    private val AI_WORDS = rx(
+        "نموذج", "نماذج", "ذكاء اصطناعي", "تعلم الي", "تدريب", "استدلال", "توكن",
+        "\\bllm\\b", "\\bmodel\\b", "hugging ?face", "inference", "\\bfinetune\\b", "\\bembedding\\b",
+        "\\bprompt\\b", "\\bai\\b"
+    )
+
+    /** تطبيع مطابق لـ TextNorm.forMatch (طول محفوظ، بلا تشكيل) حتى تتطابق البصمات العربية. */
+    internal fun norm(text: String): String {
+        val sb = StringBuilder(text.length)
+        for (c in text) {
+            sb.append(
+                when (c) {
+                    'أ', 'إ', 'آ', 'ٱ' -> 'ا'
+                    'ة' -> 'ه'
+                    'ى' -> 'ي'
+                    '\u0640' -> ' '
+                    else -> c.lowercaseChar()
+                }
+            )
+        }
+        return sb.toString()
+            .filterNot { it in '\u064B'..'\u065F' }
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    /**
+     * المجالات التي يطلبها نص السؤال. فارغة تعني «سؤال عام» — وهذا قرار مقصود:
+     * لا نوسّع إلى كل المجالات، بل نستعمل [DEFAULT] في [plan]، فلا يتضخّم الطلب.
+     */
+    fun detect(text: String): Set<McpDomain> {
+        if (text.isBlank()) return emptySet()
+        val t = norm(text)
+        val out = LinkedHashSet<McpDomain>()
+        if (NEWS_WORDS.containsMatchIn(t)) out.add(McpDomain.NEWS)
+        if (SPORTS_WORDS.containsMatchIn(t)) out.add(McpDomain.SPORTS)
+        if (FINANCE_WORDS.containsMatchIn(t)) out.add(McpDomain.FINANCE)
+        if (STREAM_WORDS.containsMatchIn(t)) out.add(McpDomain.STREAMING)
+        if (MEDIA_WORDS.containsMatchIn(t)) out.add(McpDomain.MEDIA)
+        if (AUTOMATION_WORDS.containsMatchIn(t)) out.add(McpDomain.AUTOMATION)
+        if (CODE_WORDS.containsMatchIn(t)) out.add(McpDomain.CODE)
+        if (DOCS_WORDS.containsMatchIn(t)) out.add(McpDomain.DOCS)
+        if (DATA_WORDS.containsMatchIn(t)) out.add(McpDomain.DATA)
+        if (MAPS_WORDS.containsMatchIn(t)) out.add(McpDomain.MAPS)
+        if (MEMORY_WORDS.containsMatchIn(t)) out.add(McpDomain.MEMORY)
+        if (SECURITY_WORDS.containsMatchIn(t)) out.add(McpDomain.SECURITY)
+        if (COMMS_WORDS.containsMatchIn(t)) out.add(McpDomain.COMMS)
+        if (AI_WORDS.containsMatchIn(t)) out.add(McpDomain.AI)
+        if (SEARCH_TRIGGER.containsMatchIn(t)) out.add(McpDomain.SEARCH)
+        return out
+    }
+
+    private val SEARCH_TRIGGER = rx(
+        "ابحث", "بحث", "فتش", "جوجل", "\\bsearch\\b", "\\bgoogle\\b", "\\bfind\\b", "\\blookup\\b"
+    )
+
+    /**
+     * مجالات خادم معروف. يُقرأ من دليل [McpCatalog] عند وجوده، وإلا يُستنتج من الاسم/الرابط
+     * (خادم مضاف يدوياً) — فلا يبقى أي خادم «بلا مجال» يُعرض على كل سؤال.
+     */
+    fun ofServer(serverId: String, name: String = "", url: String = ""): Set<McpDomain> {
+        val id = serverId.trim().lowercase(Locale.ROOT)
+        McpCatalog.byId(id)?.let { if (it.domains.isNotEmpty()) return it.domains }
+        val probe = norm("$id $name $url")
+        val found = LinkedHashSet<McpDomain>()
+        // جذور الكلمات: الأدوات تسمّي خوادمها «livescore/sportscore/espn» بلا فاصل،
+        // وحدود الكلمات وحدها تفوتها («livescore» ليست «live score»).
+        if (listOf("livescore", "score", "sport", "fixture", "football", "soccer", "espn", "league").any { it in probe }) {
+            found.add(McpDomain.SPORTS)
+        }
+        if (listOf("news", "akhbar", "rss", "headline").any { it in probe }) found.add(McpDomain.NEWS)
+        if (listOf("stream", "iptv", "twitch", "youtube").any { it in probe }) found.add(McpDomain.STREAMING)
+        if (listOf("media", "image", "photo", "video", "gallery").any { it in probe }) found.add(McpDomain.MEDIA)
+        if (listOf("automation", "workflow", "scheduler", "cron", "n8n", "zapier").any { it in probe }) {
+            found.add(McpDomain.AUTOMATION)
+        }
+        if (listOf("search", "serp", "brave", "exa", "tavily", "jina", "parallel", "keenable").any { it in probe }) {
+            found.add(McpDomain.SEARCH)
+        }
+        if (listOf("docs", "javadoc", "learn", "context7", "deepwiki", "reference").any { it in probe }) {
+            found.add(McpDomain.DOCS)
+        }
+        if (listOf("github", "gitlab", "repo", "code", "build", "gradle").any { it in probe }) found.add(McpDomain.CODE)
+        if (listOf("map", "geo", "place", "location").any { it in probe }) found.add(McpDomain.MAPS)
+        if (listOf("memory", "recall", "knowledge").any { it in probe }) found.add(McpDomain.MEMORY)
+        if (listOf("security", "vuln", "sast", "cve").any { it in probe }) found.add(McpDomain.SECURITY)
+        if (listOf("whatsapp", "telegram", "slack", "gmail", "mail", "sms").any { it in probe }) {
+            found.add(McpDomain.COMMS)
+        }
+        if (listOf("finance", "stock", "crypto", "price").any { it in probe }) found.add(McpDomain.FINANCE)
+        if (listOf("sql", "database", "dataset", "data").any { it in probe }) found.add(McpDomain.DATA)
+        if (NEWS_WORDS.containsMatchIn(probe)) found.add(McpDomain.NEWS)
+        if (SPORTS_WORDS.containsMatchIn(probe)) found.add(McpDomain.SPORTS)
+        if (FINANCE_WORDS.containsMatchIn(probe)) found.add(McpDomain.FINANCE)
+        if (STREAM_WORDS.containsMatchIn(probe)) found.add(McpDomain.STREAMING)
+        if (MEDIA_WORDS.containsMatchIn(probe)) found.add(McpDomain.MEDIA)
+        if (AUTOMATION_WORDS.containsMatchIn(probe) || "automation" in probe || "n8n" in probe) {
+            found.add(McpDomain.AUTOMATION)
+        }
+        if (CODE_WORDS.containsMatchIn(probe) || "mcp" in probe && "github" in probe) found.add(McpDomain.CODE)
+        if (DOCS_WORDS.containsMatchIn(probe) || "docs" in probe) found.add(McpDomain.DOCS)
+        if (MAPS_WORDS.containsMatchIn(probe)) found.add(McpDomain.MAPS)
+        if (MEMORY_WORDS.containsMatchIn(probe) || "memory" in probe) found.add(McpDomain.MEMORY)
+        if (SECURITY_WORDS.containsMatchIn(probe) || "security" in probe) found.add(McpDomain.SECURITY)
+        if (COMMS_WORDS.containsMatchIn(probe)) found.add(McpDomain.COMMS)
+        if (AI_WORDS.containsMatchIn(probe) && "huggingface" in probe) found.add(McpDomain.AI)
+        if (SEARCH_TRIGGER.containsMatchIn(probe) || "search" in probe) found.add(McpDomain.SEARCH)
+        if (found.isEmpty()) found.add(McpDomain.SEARCH)
+        return found
+    }
+
+    /** هل يعرض المجال خادمه للمزوّد؟ الميديا والبث أقل: للتطبيق مسار داخلي أسرع. */
+    fun playbackOnly(domains: Set<McpDomain>): Boolean =
+        domains.isNotEmpty() && domains.all { it in PLAYBACK }
+
+    /**
+     * خطة سؤال واحد — القرار المركزي:
+     *  1) المجالات المطلوبة = [detect]، أو [DEFAULT] لسؤال عام.
+     *  2) خادم مختص: مجالاته تتقاطع مع المطلوب (المطابقة الأقوى أولاً، ثم الأدق مجالاً).
+     *  3) لا مختص ومجال السؤال يقبل البحث (أخبار/رياضة/مال/بحث) ← خادم بحث ويب واحد بديل.
+     *  4) طلب تشغيل (ميديا/بث) ← لا خادم إطلاقاً: المسار الداخلي هو المختص.
+     *  5) سقف [MAX_SERVERS].
+     */
+    fun plan(
+        servers: List<McpServer>,
+        text: String,
+        max: Int = MAX_SERVERS,
+        includeDisabled: Boolean = false
+    ): McpPlan {
+        val live = servers.filter { includeDisabled || it.enabled }
+        if (live.isEmpty()) return McpPlan(emptySet(), emptyList(), "لا خوادم MCP مفعّلة.")
+        val detected = detect(text)
+        val wanted = if (detected.isEmpty()) DEFAULT else detected
+        if (playbackOnly(detected)) {
+            return McpPlan(
+                detected, emptyList(),
+                "طلب تشغيل وسائط: لا خادم MCP مختص (المسار الداخلي للميديا والبث هو المختص)، فلا تُعرض خوادم."
+            )
+        }
+        val domainMap = live.associate { it.id to ofServer(it.id, it.name, it.url) }
+        val scored = live.mapNotNull { server ->
+            val domains = domainMap[server.id].orEmpty()
+            val hits = domains.count { it in wanted }
+            if (hits == 0) null else Triple(server, domains, hits)
+        }
+        // الأقوى مطابقة أولاً (عدد المجالات المشتركة)، ثم الخادم الأدق (أقل مجالات = أخصّ)،
+        // ثم الأولوية المقاسة، ثم المعرّف ليكون الترتيب ثابتاً وقابلاً للاختبار.
+        val dedicated = scored
+            .sortedWith(
+                compareByDescending<Triple<McpServer, Set<McpDomain>, Int>> { it.third }
+                    .thenBy { it.second.size }
+                    .thenBy { searchPriority(it.first.id) }
+                    .thenBy { latencyOf(it.first.id) }
+                    .thenBy { it.first.id }
+            )
+            .map { it.first }
+            .distinctBy { it.id }
+
+        if (dedicated.isNotEmpty()) {
+            // سؤال بلا مجال: خادم بحث واحد + ذاكرة واحدة (لا ثلاثة خوادم بحث متكافئة على سؤال عام).
+            val capped: List<McpServer> = if (detected.isEmpty()) {
+                val out = mutableListOf<McpServer>()
+                // خادم البحث الأنسب = الأسرع (لا الأكثر مجالات): jina يخدم البحث والميديا معاً،
+                // فكان ترتيب «أدق خادم» يؤخّره عن غيره في سؤال عام بلا سبب.
+                dedicated.filter { McpDomain.SEARCH in domainMap[it.id].orEmpty() }
+                    .minWithOrNull(compareBy({ searchPriority(it.id) }, { latencyOf(it.id) }, { it.id }))
+                    ?.let { out.add(it) }
+                dedicated.firstOrNull { McpDomain.MEMORY in domainMap[it.id].orEmpty() }?.let { out.add(it) }
+                if (out.isEmpty()) out.add(dedicated.first())
+                out
+            } else dedicated
+            val chosen = capped.take(max.coerceIn(1, MAX_SERVERS))
+            val labels = wanted.joinToString("، ") { d -> d.icon + " " + d.label }
+            val note = if (detected.isEmpty()) {
+                "سؤال عام بلا مجال محدّد: عُرض خادم الذاكرة/البحث الأساسي فقط ($labels)."
+            } else {
+                "مجال السؤال: $labels — عُرض خادم هذا المجال فقط (${chosen.joinToString("، ") { it.id }})."
+            }
+            return McpPlan(detected, chosen, note)
+        }
+
+        // لا خادم للمجال: إن كان المجال يقبل البحث نستعمل خادم بحث عام واحد بدل «لا شيء».
+        if (wanted.any { it.webSearchable }) {
+            val fallback = live.filter { McpDomain.SEARCH in domainMap[it.id].orEmpty() }
+                .sortedWith(compareBy({ searchPriority(it.id) }, { it.id }))
+            if (fallback.isNotEmpty()) {
+                return McpPlan(
+                    detected, fallback.take(1),
+                    "لا خادم مختص لمجال (${wanted.joinToString("، ") { it.label }}): استُعمل خادم بحث ويب عام واحد (${fallback.first().id}).",
+                    fallbackToSearch = true
+                )
+            }
+        }
+        return McpPlan(
+            detected, emptyList(),
+            "لا خادم MCP يخدم مجال (${wanted.joinToString("، ") { it.label }}): أكمل بأدوات التطبيق بدل استدعاء خوادم لا علاقة لها."
+        )
+    }
+
+    /** الزمن المقاس للخادم من الدليل (0/غير معروف ← آخر الترتيب): الأسرع يُقدَّم. */
+    private fun latencyOf(id: String): Int =
+        McpCatalog.byId(id)?.latencyMs?.takeIf { it > 0 } ?: 9_999
+
+    /** ترتيب خوادم البحث: الأسرع والأخف أولاً (قياس فعلي 2026-12-16: jina 164ms، parallel 257ms). */
+    private fun searchPriority(id: String): Int = when (id.trim().lowercase(Locale.ROOT)) {
+        "jina" -> 0
+        "parallel" -> 1
+        "keenable" -> 2
+        else -> 9
+    }
+
+    /** سطر واحد للعرض في الواجهة/سطر الحالة: «📰 أخبار · ⚽ رياضة». */
+    fun labelOf(domains: Set<McpDomain>): String =
+        domains.sortedBy { it.ordinal }.joinToString(" · ") { it.icon + " " + it.label }
+
+    /** ملخص لكل مجال: خوادمه المفعّلة — أساس أداة mcp_groups وشاشة الإعدادات. */
+    fun groups(servers: List<McpServer>): List<Pair<McpDomain, List<McpServer>>> =
+        McpDomain.entries.mapNotNull { domain ->
+            val list = servers.filter { it.enabled && domain in ofServer(it.id, it.name, it.url) }
+                .sortedBy { searchPriority(it.id) * 1000 + it.id.hashCode().mod(1000) }
+            if (list.isEmpty()) null else domain to list
+        }
+
+    /** مجالات بلا خادم — تُعرض صراحة حتى يعرف المستخدم أين المسار الداخلي هو المختص. */
+    fun emptyDomains(servers: List<McpServer>): List<McpDomain> {
+        val covered = servers.flatMap { ofServer(it.id, it.name, it.url) }.toSet()
+        return McpDomain.entries.filter { it !in covered }
+    }
+}

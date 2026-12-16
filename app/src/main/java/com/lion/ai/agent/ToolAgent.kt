@@ -619,7 +619,10 @@ object ToolAgent {
             // LION-PATH-SPLIT: فقط حين تملك المحادثة مجموعة MCP فعلاً — إعلان خوادم بلا أداة
             // (الوضع العام بلاها) يدفع المزود لاستدعاءات متعثّرة تُبطئ الجواب.
             if (!readOnly && WebChatRuntime.handles(provider) && ToolGroup.MCP in effectiveGroups) {
-                val mcp = runCatching { com.lion.ai.tools.McpToolIndex.promptBlock(prefs) }.getOrDefault("")
+                // LION-MCP-DOMAINS: يُمرَّر طلب المستخدم فيُعرض خادم مجاله وحده لا كل الخوادم.
+                val mcp = runCatching {
+                    com.lion.ai.tools.McpToolIndex.promptBlock(prefs, prompt)
+                }.getOrDefault("")
                                 if (mcp.isNotBlank()) s += "\n" + WebToolBridge.MCP_START + "\n" + mcp.take(3_500) + "\n" + WebToolBridge.MCP_END
             }
             // فهرس مواقع المستخدم المفعّلة: يراه كل مزود (API وويب) فيعرف ما لدى المستخدم قبل البحث.

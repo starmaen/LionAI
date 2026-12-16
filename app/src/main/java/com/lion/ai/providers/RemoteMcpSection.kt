@@ -120,71 +120,98 @@ fun RemoteMcpSection() {
             "تعمل على خوادم خارجية فلا تستهلك ذاكرة الهاتف. أضف الخادم، ضع التوكن إن لزم، ثم افحصه.",
             color = RG_MUTED, fontSize = 11.sp
         )
-        McpCatalog.REMOTE_ENTRIES.forEach { entry ->
-            val server = added.firstOrNull { it.id == entry.id }
-            val isAdded = server != null
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    (if (isAdded) "🟢 " else "⚪ ") + entry.name +
-                        (if (entry.needsToken) " · يتطلب توكن" else " · بلا توكن"),
-                    color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
-                )
-                Text(entry.description, color = RG_MUTED, fontSize = 10.sp, maxLines = 4)
-                Text(entry.target, color = RG_MUTED, fontSize = 9.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
-                if (entry.needsToken || (isAdded && server!!.token.isNotBlank())) {
-                    OutlinedTextField(
-                        value = tokens[entry.id] ?: "",
-                        onValueChange = { tokens[entry.id] = it.trim() },
-                        singleLine = true,
-                        label = { Text(if (isAdded && server!!.token.isNotBlank()) "توكن جديد (المحفوظ مخفي)" else "التوكن") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        colors = colors,
-                        modifier = Modifier.fillMaxWidth()
+        // LION-MCP-DOMAINS: الدليل مصنّف بالمجالات — كل خادم يظهر تحت مجاله،
+        // فيعرف المستخدم أي خادم يخدم أي طلب قبل إضافته بدل قائمة مسطّحة.
+        McpCatalog.grouped().forEach { (domain, entries) ->
+            val remote = entries.filter { it.remote }
+            if (remote.isEmpty()) return@forEach
+            Text(
+                domain.icon + " " + domain.label + " — " + remote.size + " خادم",
+                color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold
+            )
+            remote.forEach { entry ->
+                val server = added.firstOrNull { it.id == entry.id }
+                val isAdded = server != null
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        (if (isAdded) "🟢 " else "⚪ ") + entry.name +
+                            (if (entry.needsToken) " · يتطلب توكن" else " · بلا توكن"),
+                        color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
                     )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (!isAdded) {
-                        Button(
-                            enabled = !busy && (!entry.needsToken || !tokens[entry.id].isNullOrBlank()),
-                            onClick = {
-                                run(entry.id) {
-                                    val resolved = McpCatalog.resolveServer(entry.id, entry.name, entry.id, tokens[entry.id].orEmpty(), true)
-                                        ?: error("تعذّر تجهيز الخادم")
-                                    McpClient.addServer(prefs, resolved)
-                                    tokens.remove(entry.id)
-                                    pingWithAuth(entry.id)
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = RG_GOLD)
-                        ) { Text("إضافة", color = Color(0xFF0D0D0D), fontSize = 11.sp) }
-                    } else {
-                        Button(
-                            enabled = !busy,
-                            onClick = { run(entry.id) { pingWithAuth(entry.id) } },
-                            colors = ButtonDefaults.buttonColors(containerColor = RG_GOLD)
-                        ) { Text("فحص", color = Color(0xFF0D0D0D), fontSize = 11.sp) }
-                        Spacer(Modifier.width(4.dp))
-                        if (!tokens[entry.id].isNullOrBlank()) {
+                    Text(entry.description, color = RG_MUTED, fontSize = 10.sp, maxLines = 4)
+                    Text(entry.target, color = RG_MUTED, fontSize = 9.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
+                    if (entry.needsToken || (isAdded && server!!.token.isNotBlank())) {
+                        OutlinedTextField(
+                            value = tokens[entry.id] ?: "",
+                            onValueChange = { tokens[entry.id] = it.trim() },
+                            singleLine = true,
+                            label = { Text(if (isAdded && server!!.token.isNotBlank()) "توكن جديد (المحفوظ مخفي)" else "التوكن") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            colors = colors,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (!isAdded) {
                             Button(
-                                enabled = !busy,
+                                enabled = !busy && (!entry.needsToken || !tokens[entry.id].isNullOrBlank()),
                                 onClick = {
                                     run(entry.id) {
-                                        McpClient.addServer(prefs, server!!.copy(token = tokens[entry.id].orEmpty()))
+                                        val resolved = McpCatalog.resolveServer(entry.id, entry.name, entry.id, tokens[entry.id].orEmpty(), true)
+                                            ?: error("تعذّر تجهيز الخادم")
+                                        McpClient.addServer(prefs, resolved)
                                         tokens.remove(entry.id)
-                                        "✅ حُفظ التوكن. اضغط «فحص»."
+                                        pingWithAuth(entry.id)
                                     }
                                 },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A2A))
-                            ) { Text("حفظ التوكن", color = RG_GOLD, fontSize = 11.sp) }
+                                colors = ButtonDefaults.buttonColors(containerColor = RG_GOLD)
+                            ) { Text("إضافة", color = Color(0xFF0D0D0D), fontSize = 11.sp) }
+                        } else {
+                            Button(
+                                enabled = !busy,
+                                onClick = { run(entry.id) { pingWithAuth(entry.id) } },
+                                colors = ButtonDefaults.buttonColors(containerColor = RG_GOLD)
+                            ) { Text("فحص", color = Color(0xFF0D0D0D), fontSize = 11.sp) }
+                            Spacer(Modifier.width(4.dp))
+                            if (!tokens[entry.id].isNullOrBlank()) {
+                                Button(
+                                    enabled = !busy,
+                                    onClick = {
+                                        run(entry.id) {
+                                            McpClient.addServer(prefs, server!!.copy(token = tokens[entry.id].orEmpty()))
+                                            tokens.remove(entry.id)
+                                            "✅ حُفظ التوكن. اضغط «فحص»."
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A2A))
+                                ) { Text("حفظ التوكن", color = RG_GOLD, fontSize = 11.sp) }
+                            }
+                            TextButton(
+                                enabled = !busy,
+                                onClick = { run(entry.id) { if (McpClient.removeServer(prefs, entry.id)) "✅ حُذف." else "❌ غير موجود." } }
+                            ) { Text("حذف", color = RG_GOLD, fontSize = 11.sp) }
                         }
-                        TextButton(
-                            enabled = !busy,
-                            onClick = { run(entry.id) { if (McpClient.removeServer(prefs, entry.id)) "✅ حُذف." else "❌ غير موجود." } }
-                        ) { Text("حذف", color = RG_GOLD, fontSize = 11.sp) }
+                    }
+                    status[entry.id]?.takeIf { it.isNotBlank() }?.let {
+                        Text(it, color = if (it.startsWith("✅")) RG_GOLD else RG_MUTED, fontSize = 11.sp)
                     }
                 }
-                status[entry.id]?.takeIf { it.isNotBlank() }?.let {
-                    Text(it, color = if (it.startsWith("✅")) RG_GOLD else RG_MUTED, fontSize = 11.sp)
+            }
+        }
+        val deprecated = added.filter { McpCatalog.deprecatedReason(it.id) != null }
+        if (deprecated.isNotEmpty()) {
+            Text(
+                "⛔ خوادم لا تقدّم خدمة حقيقية (محذوفة من الدليل) — احذفها:",
+                color = Color(0xFFFFB4A9), fontSize = 12.sp, fontWeight = FontWeight.SemiBold
+            )
+            deprecated.forEach { s ->
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(s.name + " (" + s.id + ")", color = Color.White, fontSize = 11.sp)
+                    Text(McpCatalog.deprecatedReason(s.id).orEmpty(), color = RG_MUTED, fontSize = 10.sp)
+                    TextButton(
+                        enabled = !busy,
+                        onClick = { run(s.id) { if (McpClient.removeServer(prefs, s.id)) "✅ حُذف." else "❌ غير موجود." } }
+                    ) { Text("حذف", color = RG_GOLD, fontSize = 11.sp) }
                 }
             }
         }

@@ -1725,7 +1725,8 @@ fun LionApp() {
             // LION-PATH-SPLIT: لا يُعرض إن لم تكن مجموعة MCP في هذه المحادثة (الوضع العام بلاها) —
             // إعلان خوادم بلا أداة يدفع المزود لاستدعاءات متعثّرة تُبطئ الجواب.
                         val mcpAwareness = if (!agentRequested && ToolGroup.MCP in toolGroups) {
-                runCatching { McpToolIndex.awarenessBlock(prefs) }.getOrDefault("")
+                // LION-MCP-DOMAINS: وعي مختصر بخادم مجال السؤال وحده (لا كل الخوادم).
+                runCatching { McpToolIndex.awarenessBlock(prefs, prompt) }.getOrDefault("")
             } else ""
             // LION-SITES-AWARE: فهرس مواقع المستخدم المفعّلة كان يُحقن في مسار الوكيل فقط
             // (ToolAgent)، فالمزود المباشر لا يعرف أن لديه مواقع/بث/أفلام أصلاً فيعتذر أو يخمّن.

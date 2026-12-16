@@ -41,6 +41,8 @@ object McpGrounding {
 
     private const val TAG = "McpGrounding"
     private const val TOTAL_TIMEOUT_MS = 9_000L
+    /** التأريض يحتاج مجالاً أوسع من تعليمات المزوّد: خادم توثيق + خادم بحث معاً. */
+    private const val GROUNDING_MAX_SERVERS = 4
     private const val COOLDOWN_MS = 2 * 60 * 1000L
     private const val TOOLS_TTL_MS = 10 * 60 * 1000L
     private const val EXCERPT_CHARS = 1_400
@@ -95,24 +97,24 @@ object McpGrounding {
             "(\\baws\\b|amazon|\\bs3\\b|\\bec2\\b|dynamodb|cloudfront|cloudformation|bedrock|\\biam\\b|" +
                 "\\bsqs\\b|\\bsns\\b|\\bcdk\\b|amplify|route ?53|sagemaker|\\beks\\b|\\becs\\b)"
         ),
-        "javadocs" to Regex("(java|kotlin|maven|javadoc|jvm|scala|gradle|android)"),
-        "svelte" to Regex("(svelte|sveltekit)"),
-        "tanstack" to Regex("(tanstack|react[- ]?query|usequery|react[- ]?router|tanstack[- ]?table|tanstack[- ]?form|queryclient)")
+        "javadocs" to Regex("(java|kotlin|maven|javadoc|jvm|scala|gradle|android)")
+        // حُذف svelte وtanstack من الدليل (توثيق JS لتطبيق Kotlin) فلا بوابة لهما بعد اليوم.
     )
 
     /** بوابة مجال خادم توثيق متخصص، أو null إن لم يكن مقيّداً بمجال. */
     internal fun docGate(id: String): Regex? = DOC_SERVERS[id]
 
-    /** خوادم بحث ويب عامة: يُستخدم أول مفعّل منها فقط حتى لا تتضاعف الطلبات. */
-    private val SEARCH_SERVERS = listOf("exa", "tavily", "parallel", "keenable", "jina")
+    /**
+     * خوادم بحث ويب عامة (كلها بلا مفتاح بعد حذف exa/tavily المدفوعين): يُستخدم أول مفعّل
+     * منها فقط حتى لا تتضاعف الطلبات، وترتيبها بالأسرع أولاً (قياس 2026-12-16).
+     */
+    private val SEARCH_SERVERS = listOf("jina", "parallel", "keenable")
 
     private val ORIGINS = mapOf(
         "mslearn" to "https://learn.microsoft.com",
         "cloudflare" to "https://developers.cloudflare.com",
         "aws" to "https://docs.aws.amazon.com",
-        "javadocs" to "https://www.javadocs.dev",
-        "svelte" to "https://svelte.dev",
-        "tanstack" to "https://tanstack.com"
+        "javadocs" to "https://www.javadocs.dev"
     )
 
     private val SEARCH_NAME = Regex("(search|query|ask)", RegexOption.IGNORE_CASE)
@@ -169,10 +171,24 @@ object McpGrounding {
         // سؤال الإصلاح/البناء يُرسل مركّزاً إلى الخوادم؛ غيره يبقى على النص الكامل حتى لا نفقد سياقاً.
         val send = McpAspectPolicy.focusQuery(q, aspects)
         val now = System.currentTimeMillis()
-        val servers = runCatching { McpClient.servers(prefs) }.getOrDefault(emptyList())
+        val all = runCatching { McpClient.servers(prefs) }.getOrDefault(emptyList())
             .filter { it.enabled && now - (cooldown[it.id] ?: 0L) > COOLDOWN_MS }
-        if (servers.isEmpty()) {
+        if (all.isEmpty()) {
             lastStatus = "لا خوادم MCP مفعّلة أو كلها في فترة تبريد"
+            return emptyList()
+        }
+        // LION-MCP-DOMAINS: خوادم مجال السؤال وحدها تُرشَّح للتأريض. قبل ذلك كان سؤال المباراة
+        // يجرب خوادم التوثيق كلها (زمن + طلبات بلا فائدة)، وكان طلب التشغيل يستهلك مهلة
+        // التأريض كاملة (9 ثوانٍ) بحثاً عن مقالة لا تشغّل شيئاً.
+        val plan = McpToolIndex.planFor(prefs, q, max = GROUNDING_MAX_SERVERS)
+        if (plan.isEmpty) {
+            lastStatus = plan.note
+            return emptyList()
+        }
+        val scopeIds = plan.servers.map { it.id }.toSet()
+        val servers = if (McpToolIndex.domainRouting(prefs)) all.filter { it.id in scopeIds } else all
+        if (servers.isEmpty()) {
+            lastStatus = "لا خادم مختص بهذا المجال — " + plan.note
             return emptyList()
         }
         val byId = servers.associateBy { it.id }

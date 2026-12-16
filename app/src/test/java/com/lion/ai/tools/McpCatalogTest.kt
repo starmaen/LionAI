@@ -6,7 +6,13 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** دليل MCP المدمج: معرّفات فريدة، روابط بعيدة صالحة، وحل المعرّف عند الإضافة. */
+/**
+ * دليل MCP المدمج: معرّفات فريدة، روابط بعيدة صالحة، وحل المعرّف عند الإضافة.
+ *
+ * LION-MCP-DOMAINS (2026-12-16): حُذفت من الدليل الخوادم التي لا تقدّم خدمة حقيقية للتطبيق
+ * (نقطة نهاية ميتة، أو تسجيل دخول إلزامي، أو تكرار وظيفة مدمجة) بعد فحص فعلي لكل نقطة نهاية.
+ * الاختبارات هنا تحمي الحدّ: ما حُذف لا يعود بلا قرار، وما بقي له مجال معروف.
+ */
 class McpCatalogTest {
 
     @Test
@@ -32,11 +38,19 @@ class McpCatalogTest {
     }
 
     @Test
+    fun everyEntryDeclaresItsDomain() {
+        for (entry in McpCatalog.ALL) {
+            assertTrue("الخادم ${entry.id} بلا مجال — لن يعرف التوجيه متى يستدعيه", entry.domains.isNotEmpty())
+        }
+    }
+
+    @Test
     fun githubEndpointIsOfficial() {
         val github = McpCatalog.byId("github")
         assertTrue(github != null)
         assertEquals("https://api.githubcopilot.com/mcp", github!!.target)
         assertTrue("github يتطلب توكناً", github.needsToken)
+        assertTrue(McpDomain.CODE in github.domains)
     }
 
     @Test
@@ -50,7 +64,7 @@ class McpCatalogTest {
         assertTrue(McpCatalog.isCatalogRef("github"))
         assertTrue(McpCatalog.isCatalogRef("Context7"))
         assertFalse(McpCatalog.isCatalogRef("https://api.githubcopilot.com/mcp"))
-        assertFalse(McpCatalog.isCatalogRef("npx -y @modelcontextprotocol/server-filesystem"))
+        assertFalse(McpCatalog.isCatalogRef("npx -y @modelcontextprotocol/server-memory"))
         assertFalse(McpCatalog.isCatalogRef("http://127.0.0.1:3001/mcp"))
         assertFalse(McpCatalog.isCatalogRef("not_in_catalog"))
     }
@@ -73,23 +87,8 @@ class McpCatalogTest {
 
     @Test
     fun resolveServerReturnsNullForLocalEntries() {
-        assertNull(McpCatalog.resolveServer("fs", "fs", "filesystem", "", true))
-    }
-
-    @Test
-    fun gitmcpEndpointIsFreeAndVerified() {
-        val gitmcp = McpCatalog.byId("gitmcp")
-        assertTrue(gitmcp != null)
-        assertEquals("https://gitmcp.io/docs", gitmcp!!.target)
-        assertFalse("gitmcp مجاني بلا توكن", gitmcp.needsToken)
-    }
-
-    @Test
-    fun huggingfaceEndpointIsPresent() {
-        val hf = McpCatalog.byId("huggingface")
-        assertTrue(hf != null)
-        assertEquals("https://huggingface.co/mcp", hf!!.target)
-        assertFalse(hf.needsToken)
+        // memory خادم محلي (npx) فلا يُضاف كخادم بعيد.
+        assertNull(McpCatalog.resolveServer("mem", "mem", "memory", "", true))
     }
 
     @Test
@@ -98,57 +97,43 @@ class McpCatalogTest {
         assertTrue(cf != null)
         assertEquals("https://docs.mcp.cloudflare.com/mcp", cf!!.target)
         assertFalse(cf.needsToken)
+        assertTrue(McpDomain.DOCS in cf.domains)
     }
 
     @Test
-    fun exaRequiresToken() {
-        val exa = McpCatalog.byId("exa")
-        assertTrue(exa != null)
-        assertEquals("https://mcp.exa.ai/mcp", exa!!.target)
-        assertTrue("exa يتطلب مفتاح API", exa.needsToken)
+    fun searchServersAreKeylessAndFast() {
+        for (id in listOf("jina", "parallel", "keenable")) {
+            val entry = McpCatalog.byId(id)
+            assertTrue("$id موجود", entry != null)
+            assertFalse("$id بلا مفتاح", entry!!.needsToken)
+            assertTrue("$id خادم بحث", McpDomain.SEARCH in entry.domains)
+        }
     }
 
-        @Test
-    fun researchAndSecurityServersArePresentAndRequireTokens() {
-        val expected = mapOf(
-            "tavily" to "https://mcp.tavily.com/mcp/",
-            "semgrep" to "https://mcp.semgrep.dev/mcp",
-            "e2b" to "https://mcp.e2b.dev/mcp"
+    @Test
+    fun officialReferenceLocalServersRemainMinimal() {
+        // بعد الحذف: ما بقي محلياً هو ما لا يعوّضه شيء مدمج (ذاكرة، تفكير متسلسل، وقت).
+        assertEquals(
+            setOf("memory", "sequential-thinking", "time"),
+            McpCatalog.LOCAL_ENTRIES.map { it.id }.toSet()
         )
-        for ((id, endpoint) in expected) {
-            val entry = McpCatalog.byId(id)
-            assertTrue("الخادم $id موجود في الدليل", entry != null)
-            assertTrue("الخادم $id بعيد", entry!!.remote)
-            assertEquals(endpoint, entry.target)
-            assertTrue("الخادم $id يتطلب مفتاح API", entry.needsToken)
+        for (entry in McpCatalog.LOCAL_ENTRIES) {
+            assertFalse(entry.remote)
+            assertTrue(entry.target.isNotBlank())
         }
     }
 
     @Test
-    fun braveIsLocalOnlyBecauseItHasNoPublicRemoteEndpoint() {
-        // خادم Brave الرسمي محلي (stdio + BRAVE_API_KEY) ولا رابط بعيد رسمي له.
-        val brave = McpCatalog.byId("brave")
-        assertTrue("brave موجود كخادم محلي", brave != null)
-        assertFalse("brave ليس خادماً بعيداً", brave!!.remote)
-        assertTrue("brave يحتاج متغيّر BRAVE_API_KEY", "BRAVE_API_KEY" in brave.target)
-    }
-
-    @Test
-    fun officialReferenceFetchGitTimeArePresentAsLocalCommands() {
-        for (id in listOf("fetch", "git", "time")) {
-            val entry = McpCatalog.byId(id)
-            assertTrue("الخادم $id موجود في الدليل", entry != null)
-            assertFalse("الخادم $id محلي لا بعيد", entry!!.remote)
-            assertTrue("أمر $id يجب أن يبدأ بـ uvx mcp-server-$id", entry.target.startsWith("uvx mcp-server-$id"))
+    fun removedServersAreDocumentedWithReason() {
+        val reasons = McpCatalog.DEPRECATED
+        assertTrue(reasons.isNotEmpty())
+        for ((id, reason) in reasons) {
+            assertNull("$id عاد إلى الدليل بعد حذفه", McpCatalog.byId(id))
+            assertTrue("سبب حذف $id يجب أن يكون موثّقاً لا فارغاً", reason.length > 25)
         }
-    }
-
-    @Test
-    fun ememStaysAndWarnsAboutPublicSharedMemory() {
-        val emem = McpCatalog.byId("emem")
-        assertTrue(emem != null)
-        assertFalse(emem!!.needsToken)
-        assertTrue("يجب أن يحذّر الوصف من الذاكرة العامة", "عامة" in emem.description)
+        // حالات موثّقة بالفحص الفعلي 2026-12-16.
+        assertTrue(McpCatalog.deprecatedReason("e2b")!!.contains("400"))
+        assertTrue(McpCatalog.deprecatedReason("gitmcp")!!.contains("20.8"))
     }
 
     @Test
@@ -158,5 +143,12 @@ class McpCatalogTest {
             assertTrue("الوصف لا يذكر ${entry.id}", entry.id in text)
         }
         assertTrue("الوصف يجب أن يوضح طريقة الإضافة", "mcp_add_server" in text)
+        assertTrue("الوصف يجب أن يكون مصنّفاً بالمجالات", McpDomain.SPORTS.label in text)
+    }
+
+    @Test
+    fun groupedCoversEveryRemoteEntry() {
+        val grouped = McpCatalog.grouped().flatMap { it.second }.map { it.id }.toSet()
+        assertEquals(McpCatalog.ALL.map { it.id }.toSet(), grouped)
     }
 }
