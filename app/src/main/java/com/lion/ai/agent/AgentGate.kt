@@ -134,7 +134,7 @@ internal object AgentGate {
             ChatMode.CODE -> hasTarget(text) ||
                 (FAILURE.containsMatchIn(text) && BUILD_CONTEXT.containsMatchIn(text)) ||
                 Regex("(?:stack\\s?trace|gradle|commit)").containsMatchIn(text)
-            ChatMode.GENERAL, ChatMode.MEDIA -> GENERAL_REPO.containsMatchIn(text)
+            ChatMode.DIRECT, ChatMode.GENERAL, ChatMode.MEDIA -> GENERAL_REPO.containsMatchIn(text)
         }
     }
 
@@ -174,6 +174,7 @@ internal object AgentGate {
     }
 
     fun shouldUseAgent(prompt: String, hasWork: Boolean, chatMode: ChatMode): Boolean {
+        if (chatMode == ChatMode.DIRECT) return false
         val text = prompt.trim().lowercase()
         if (text.isBlank()) return false
         // المجاملة تُجاب مباشرة حتى لو كانت هناك جلسة عمل مفتوحة.

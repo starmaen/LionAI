@@ -20,6 +20,14 @@ enum class ChatMode(
     val color: Long,
     val hint: String
 ) {
+    DIRECT(
+        id = "direct",
+        label = "مباشر",
+        short = "مباشر",
+        icon = "⚡",
+        color = 0xFFFFFFFF,
+        hint = "المزود يجيب من معرفته وذاكرته وتدريبه فقط: بلا تعليمات نظام أو أدوات أو بحث. التلقائي يختار المزود ويبدّله عند عدم الرد، واليدوي بلا أي تدخل."
+    ),
     GENERAL(
         id = "general",
         label = "دردشة عامة",
@@ -136,6 +144,9 @@ object ContextProfiles {
 """.trimIndent()
 
     fun of(mode: ChatMode, prefs: SharedPreferences, text: String = ""): ContextProfile {
+        if (mode == ChatMode.DIRECT) {
+            return ContextProfile(mode, false, false, emptySet(), "", false, false)
+        }
         val devTask = mode != ChatMode.CODE &&
             (DevTask.matches(text) || AgentGate.projectReference(text.trim().lowercase(), mode))
         val enabled = AiTools.agentEnabled(prefs)

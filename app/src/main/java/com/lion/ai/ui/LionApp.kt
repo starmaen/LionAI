@@ -1331,6 +1331,87 @@ fun LionApp() {
         completePendingChoice(index, pending, recipient, channel)
     }
 
+    /**
+     * الوضع المباشر: رسالة المستخدم وسجل الحوار كما هما، بلا تعليمات نظام أو أدوات أو بحث أو تدقيق.
+     * التلقائي: يمر على خطة المزودات حتى يرد أحدها. اليدوي: مزودك المختار فقط (عبر قنواته).
+     */
+    fun runDirect(
+        chatId: String,
+        prompt: String,
+        history: suspend () -> List<ChatTurn>,
+        image: ImageAttachment?,
+        kind: TaskKind,
+        replaceIndex: Int? = null
+    ) {
+        if (loadingChats[chatId] == true) return
+        loadingChats[chatId] = true
+        toolStatus[chatId] = ""
+        agentTurns[chatId] = false
+        livePartial.remove(chatId)
+        ActiveChat.id = chatId
+        scope.launch {
+            val self = currentCoroutineContext()[Job]
+            if (self != null) {
+                chatJobs[chatId] = self
+                self.invokeOnCompletion { if (chatJobs[chatId] === self) chatJobs.remove(chatId) }
+            }
+            val manual = RoutePolicy.isManual(prefs)
+            val turns = history()
+            var routes = RoutePolicy.appPlan(prefs, kind, AnswerMode.read(prefs), chatId, ChatMode.DIRECT)
+            if (!manual && image != null) {
+                routes = routes.filter {
+                    WebChatRuntime.handles(it.provider) || LlmClient.supportsVision(it.provider, it.model)
+                }.ifEmpty { routes }
+            }
+            var reply = ""
+            var used: Route? = null
+            for (route in routes) {
+                val started = System.currentTimeMillis()
+                val answer = withContext(Dispatchers.IO) {
+                    LlmClient.ask(
+                        message = prompt,
+                        apiKey = keyOf(route.provider),
+                        provider = route.provider,
+                        history = turns,
+                        modelOverride = route.model,
+                        accountId = accountId(),
+                        image = image,
+                        systemPrompt = "",
+                        readTimeoutMs = SmartRouter.timeoutMs(kind).toInt(),
+                        chatModeHint = ChatMode.DIRECT,
+                        via = route.via,
+                        chatId = chatId
+                    )
+                }
+                reply = answer
+                val ok = answer.isNotBlank() && !LlmClient.isErrorReply(answer)
+                SmartRouter.record(route, ok, System.currentTimeMillis() - started)
+                if (ok) {
+                    used = route
+                    LlmClient.recordSuccess(route.provider, route.model)
+                    LastRoute.set(prefs, chatId, route)
+                    if (!manual) ProviderStick.set(prefs, chatId, route.provider, route.model)
+                    break
+                }
+                QuotaGuard.mark(route.provider, QuotaGuard.classify(answer))
+            }
+            if (reply.isBlank()) reply = "⚠️ لم يصل رد من المزود."
+            toolStatus.remove(chatId)
+            livePartial.remove(chatId)
+            val via = used?.let { if (manual) SmartRouter.label(it, null) else "Lion AI" }
+            val message = Message(reply, false, via = via)
+            val replaced = replaceIndex != null && replaceInChat(chatId, replaceIndex, message)
+            if (!replaced) appendToChat(chatId, message)
+            loadingChats[chatId] = false
+            if (autoSpeak && chatId == currentChat) {
+                tts?.speak(reply.take(500), TextToSpeech.QUEUE_FLUSH, null, null)
+            }
+            if (used != null && ChatRepository.load(prefs, chatId)
+                    .count { !it.isUser && !LlmClient.isErrorReply(it.text) } == 1
+            ) generateTitle(chatId, false)
+        }
+    }
+
     fun runChat(
         chatId: String,
         prompt: String,
@@ -1345,6 +1426,10 @@ fun LionApp() {
         forcePrecise: Boolean = false
     ) {
         if (loadingChats[chatId] == true) return
+        if (ChatRepository.modeOf(prefs, chatId) == ChatMode.DIRECT) {
+            runDirect(chatId, prompt, { history }, image, kind, replaceIndex)
+            return
+        }
         val previousSession = AgentSessions.of(prefs, chatId)
         // سؤال/قدرة مستقل (ما عاصمة؟ هل هذا ملف pdf؟): يُجاب مباشرة ولا يمسّ جلسة العمل ولا يُعدّ استئنافاً لها.
         // كان beginTurn يُستدعى لكل رسالة فيجعل الجلسة «غير مكتملة» فتدخل كل الأسئلة اللاحقة مسار التنفيذ.
@@ -2450,7 +2535,7 @@ fun LionApp() {
         }
 
         // تحية فورية للمزودات API فقط. جلسات الويب يجب أن تصل للموقع حتى للرسائل القصيرة.
-        if (file == null && image == null && !WebChatRuntime.handles(selectedProvider)) {
+        if (currentMode != ChatMode.DIRECT && file == null && image == null && !WebChatRuntime.handles(selectedProvider)) {
             (QuickReply.forText(text) ?: ToolsStatusReply.forText(text, currentMode, prefs))?.let { quick ->
                 val reply = replyingTo
                 replyingTo = null
@@ -2463,7 +2548,7 @@ fun LionApp() {
 
         val kind = SmartRouter.classify(text, image != null, file?.text?.length ?: 0, file?.name)
         // عزل وقت التشغيل: لا تنفيذ برمجي صامت في وضع عام/تعلّم. نطلب ترقية صريحة أولاً.
-        if (currentMode != ChatMode.CODE && file == null && image == null && attachedMedia.isEmpty() &&
+        if (currentMode != ChatMode.CODE && currentMode != ChatMode.DIRECT && file == null && image == null && attachedMedia.isEmpty() &&
             !prefs.getBoolean("tools_everywhere", true) &&
             ModeGuard.looksLikeCodingRequest(text, kind)
         ) {
@@ -2475,7 +2560,7 @@ fun LionApp() {
         // لا نرفض الرفع أبداً: إن لم يتوفر مزود رؤية نستخدم OCR المحلي كطبقة احتياط (انظر الإرسال أدناه).
         val webUpload = image != null && !autoRoute && WebChatRuntime.handles(selectedProvider) &&
             prefs.getBoolean("web_upload_files", true)
-        val imageAsText = image != null && kind != TaskKind.IMAGE_EDIT && !webUpload && (
+        val imageAsText = currentMode != ChatMode.DIRECT && image != null && kind != TaskKind.IMAGE_EDIT && !webUpload && (
             (autoRoute || WebChatRuntime.handles(selectedProvider)) ||
                 (!autoRoute && !LlmClient.supportsVision(selectedProvider, prefs.getString("model_$selectedProvider", "") ?: ""))
             )
@@ -2504,7 +2589,7 @@ fun LionApp() {
             }
         }
         val fileText = file?.text.orEmpty()
-        val selectedFileText = if (file != null && fileText.length > 18_000) {
+        val selectedFileText = if (currentMode != ChatMode.DIRECT && file != null && fileText.length > 18_000) {
             LocalRag.select(fileText, text.ifBlank { file.name })
         } else {
             fileText
@@ -2551,6 +2636,12 @@ fun LionApp() {
         imageAttachment = null
         attachedMedia = emptyList()
         saveCurrent()
+
+        // الوضع المباشر يسبق كل اعتراضات التطبيق (محرر الصور/أوامر الجهاز/روابط الوسائط).
+        if (currentMode == ChatMode.DIRECT) {
+            runDirect(chatId, prompt, { historyDeferred.await() }, image, kind)
+            return
+        }
 
         if (image != null && kind == TaskKind.IMAGE_EDIT) {
             appendToChat(

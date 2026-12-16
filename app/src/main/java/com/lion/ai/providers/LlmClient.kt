@@ -315,6 +315,7 @@ object LlmClient {
                 if (remaining <= 0 || Thread.currentThread().isInterrupted) break
                 val started = System.currentTimeMillis()
                 // حدود المحادثة في الصفحة (وكيل ↔ دردشة عادية) وتشكيل رسالة الوكيل لكل موقع على حدة.
+                if (chatModeHint == ChatMode.DIRECT) WebToolBridge.resetMode(route.provider)
                 val shaped = WebToolBridge.plan(route.provider, systemPrompt, message)
                 // معرّف المحادثة يأتي من الطلب نفسه؛ ActiveChat متغير عام يتغير عند تبديل علامة التبويب
                 // فيوجّه الرد/إعادة التحميل/الانعكاس إلى محادثة خاطئة.

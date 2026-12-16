@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Surface
@@ -68,9 +70,9 @@ fun ModePickerDialog(
             )
         },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    "اختر وضع المحادثة: عام أو مطوّر أو وسائط. تبديل الوضع يبقى داخل المحادثة الحالية نفسها دون فتح صفحة جديدة، ويبقى سياق الحوار محفوظاً. الأدوات والتعليمات تتبع الاختيار ابتداءً من الرسالة التالية.",
+                    "اختر وضع المحادثة: مباشر أو عام أو مطوّر أو وسائط. تبديل الوضع يبقى داخل المحادثة الحالية نفسها دون فتح صفحة جديدة، ويبقى سياق الحوار محفوظاً. الأدوات والتعليمات تتبع الاختيار ابتداءً من الرسالة التالية.",
                     color = Color(0xFFB8B8B8),
                     fontSize = 11.sp,
                     lineHeight = 17.sp

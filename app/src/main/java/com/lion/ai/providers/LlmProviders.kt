@@ -24,7 +24,7 @@ internal fun LlmClient.callOpenAiCompatible(
         temperature: Double = LLM_TEMPERATURE
     ): String {
         val messages = JSONArray()
-        messages.put(JSONObject().put("role", "system").put("content", systemPrompt))
+        if (systemPrompt.isNotBlank()) messages.put(JSONObject().put("role", "system").put("content", systemPrompt))
         history.forEach { turn ->
             messages.put(JSONObject().put("role", turn.role).put("content", turn.content))
         }
@@ -94,7 +94,7 @@ internal fun LlmClient.callOpenAiTools(
         omitTemperature: Boolean = false
     ): LlmClient.ToolReply {
         val messages = JSONArray()
-        messages.put(JSONObject().put("role", "system").put("content", systemPrompt))
+        if (systemPrompt.isNotBlank()) messages.put(JSONObject().put("role", "system").put("content", systemPrompt))
         history.forEach { turn ->
             messages.put(JSONObject().put("role", turn.role).put("content", turn.content))
         }
@@ -156,10 +156,7 @@ internal fun LlmClient.callGemini(
             generationConfig.put("responseModalities", JSONArray().put("TEXT").put("IMAGE"))
         }
         val body = JSONObject()
-            .put(
-                "systemInstruction",
-                JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
-            )
+            .apply { if (systemPrompt.isNotBlank()) put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))) }
             .put("contents", contents)
             .put("generationConfig", generationConfig)
 
@@ -211,7 +208,7 @@ internal fun LlmClient.callCohere(
         systemPrompt: String
     ): String {
         val messages = JSONArray()
-        messages.put(JSONObject().put("role", "system").put("content", systemPrompt))
+        if (systemPrompt.isNotBlank()) messages.put(JSONObject().put("role", "system").put("content", systemPrompt))
         history.forEach { turn ->
             messages.put(JSONObject().put("role", turn.role).put("content", turn.content))
         }
@@ -290,7 +287,7 @@ internal fun LlmClient.callClaude(
         val body = JSONObject()
             .put("model", model)
             .put("max_tokens", LLM_CLAUDE_MAX_TOKENS)
-            .put("system", systemPrompt)
+            .apply { if (systemPrompt.isNotBlank()) put("system", systemPrompt) }
             .put("messages", messages)
 
         val response = postJson(
@@ -329,7 +326,7 @@ internal fun LlmClient.callAiHorde(
             }
             append("\nUser: ").append(message.trim()).append("\nAssistant:")
         }
-        val prefix = systemPrompt.trim() + "\n"
+        val prefix = if (systemPrompt.isBlank()) "" else systemPrompt.trim() + "\n"
         val prompt = prefix + conversation.takeLast((12_000 - prefix.length).coerceAtLeast(2_000))
 
         val body = JSONObject()
