@@ -60,6 +60,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -817,10 +818,12 @@ internal fun LionComposer(
 ) {
     val file = attachment
     val image = imageAttachment
-    val input = inputState.value
-    // canSend تحسب هنا من القيم المقروءة داخل هذا المكوّن (كانت تُحسب من الأعلى فتعيد تركيب الشاشة كلها).
-    val canSend = input.isNotBlank() || file != null || image != null || mediaAttachments.isNotEmpty()
-    val hasDraft = input.isNotBlank() || file != null || image != null
+    // LION-INPUT-FAST: لا نقرأ قيمة النص هنا مباشرة (كانت تعيد تركيب الصندوق كله مع كل حرف
+    // فتضيع اللمسات وتتأخر الاستجابة). نقرأ فقط «هل يوجد نص؟» عبر derivedStateOf، فلا يتغيّر
+    // إلا عند الانتقال بين نص فارغ وغير فارغ؛ النص نفسه يُقرأ داخل [ComposerInputField] وحده.
+    val hasInput by remember(inputState) { derivedStateOf { inputState.value.isNotBlank() } }
+    val canSend = hasInput || file != null || image != null || mediaAttachments.isNotEmpty()
+    val hasDraft = hasInput || file != null || image != null
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     fun dismissKeyboard() {
@@ -956,39 +959,14 @@ internal fun LionComposer(
                         .padding(horizontal = 6.dp, vertical = 4.dp)
                         .border(
                             1.dp,
-                            if (input.isNotBlank()) Color(0xFF3A3A3A) else Color(0xFF2D2D2D),
+                            if (hasInput) Color(0xFF3A3A3A) else Color(0xFF2D2D2D),
                             boxShape
                         )
                 ) {
                     Column(modifier = Modifier.padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp)) {
                         // حقل النص بالأعلى، باتجاه RTL صحيح حتى يعمل المؤشر والمسح من آخر النص.
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 54.dp)
-                                    .padding(horizontal = 6.dp, vertical = 6.dp),
-                                contentAlignment = Alignment.TopStart
-                            ) {
-                                if (input.isEmpty()) {
-                                    Text(
-                                        "اكتب رسالتك…",
-                                        color = Color(0xFF7A7A7A),
-                                        fontSize = 16.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                }
-                                BasicTextField(
-                                    value = input,
-                                    onValueChange = { inputState.value = it },
-                                    textStyle = TextStyle(color = Color(0xFFE9E9E9), fontSize = 16.sp, lineHeight = 24.sp),
-                                    cursorBrush = SolidColor(Gold),
-                                    maxLines = 6,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
+                            ComposerInputField(inputState, Modifier.fillMaxWidth())
                         }
                         Spacer(Modifier.height(4.dp))
                         // الصف السفلي كما في Claude: سهم الإرسال + المايكروفون يساراً، واختيار المزود + «+» يميناً. لا شيء غيرها.
@@ -1000,9 +978,11 @@ internal fun LionComposer(
                             FilledIconButton(
                                 onClick = {
                                     when {
-                                        loading && hasDraft -> { dismissKeyboard(); onFollowUp() }
+                                        // LION-INPUT-FAST: الإرسال أولاً ثم إخفاء الكيبورد؛ كان إخفاؤه
+                                        // أولاً يغيّر الارتفاع في منتصف اللمسة فتضيع الضغطة الأولى.
+                                        loading && hasDraft -> { onFollowUp(); dismissKeyboard() }
                                         loading -> onStop()
-                                        else -> { dismissKeyboard(); onSend() }
+                                        else -> { onSend(); dismissKeyboard() }
                                     }
                                 },
                                 enabled = loading || canSend,
@@ -1070,6 +1050,42 @@ internal fun LionComposer(
                 )
             }
         }
+    }
+}
+
+/**
+ * LION-INPUT-FAST: حقل الكتابة معزول في مكوّن صغير يقرأ حالة النص وحده، فلا يعيد تركيب
+ * بقية الصندوق مع كل حرف. ويغطي كامل ارتفاع الصندوق (42dp على الأقل) لأن الحقل كان بطول
+ * سطر واحد فقط داخل صندوق 54dp — اللمس في الجزء السفلي منه لم يكن يفعّل الكتابة، فاحتاج
+ * المستخدم ضغطتين أو ثلاثاً. النقر في أي مكان داخل الصندوق يضع المؤشر الآن.
+ */
+@Composable
+private fun ComposerInputField(inputState: MutableState<String>, modifier: Modifier = Modifier) {
+    val input = inputState.value
+    Box(
+        modifier = modifier
+            .heightIn(min = 54.dp)
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+        contentAlignment = Alignment.TopStart
+    ) {
+        if (input.isEmpty()) {
+            Text(
+                "اكتب رسالتك…",
+                color = Color(0xFF7A7A7A),
+                fontSize = 16.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        BasicTextField(
+            value = input,
+            onValueChange = { inputState.value = it },
+            textStyle = TextStyle(color = Color(0xFFE9E9E9), fontSize = 16.sp, lineHeight = 24.sp),
+            cursorBrush = SolidColor(Gold),
+            maxLines = 6,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp)
+        )
     }
 }
 

@@ -41,6 +41,17 @@ class MediaCardsTest {
         assertFalse(MediaAutoBlock.ensureCards("⚠️ خطأ", yt).contains("[[MEDIA:"))
     }
 
+    // LION-MEDIA-DIRECT: رد محلي جاهز لطلب تشغيل — بلا مزوّد، وبعلامات [[MEDIA:]] تُشغّل مباشرة.
+    @Test fun directReplyCarriesPlayableMarkersForEveryPick() {
+        val picks = MediaAutoBlock.pickCards(yt, sites)
+        val out = MediaAutoBlock.directReply("شغّل لي أغنية", picks)
+        assertTrue(out.contains("[[MEDIA:https://www.youtube.com/watch?v=aaaaaaaaaaa]]"))
+        assertTrue(out.contains("[[MEDIA:https://s1.example/x]]"))
+        assertEquals(3, Regex("\\[\\[MEDIA:").findAll(out).count())
+        // بلا نتائج: نص فارغ حتى يسلك المسار العادي (المزوّد).
+        assertEquals("", MediaAutoBlock.directReply("شغّل لي أغنية", emptyList()))
+    }
+
     @Test fun broadcastPhrasingsTriggerMedia() {
         assertTrue(MediaAutoBlock.shouldBuild("انقل لي مباراة ريال مدريد"))
         assertTrue(MediaAutoBlock.shouldBuild("ابث لي مباراة الهلال والنصر"))

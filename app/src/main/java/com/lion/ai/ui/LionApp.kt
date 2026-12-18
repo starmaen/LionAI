@@ -1453,7 +1453,10 @@ fun LionApp() {
         val chatMode = ChatRepository.modeOf(prefs, chatId)
         // نفس مصدر الحقيقة الذي يستخدمه الخادم المحلي والإعدادات.
         val manualMode = RoutePolicy.isManual(prefs)
-        if (!manualMode && !com.lion.ai.agent.AutoProviderPool.isValid(prefs)) {
+        // LION-MEDIA-DIRECT: طلب تشغيل وسائط في وضع الميديا لا يحتاج مزوّداً في المسار الأول:
+        // التطبيق يجلب النتائج القابلة للتشغيل من يوتيوب ومواقع المستخدم ويعرضها بنفسه.
+        val mediaDirectQuery = SearchPaths.mediaAnswersDirectly(chatMode, image != null, prompt)
+        if (!manualMode && !com.lion.ai.agent.AutoProviderPool.isValid(prefs) && !mediaDirectQuery) {
             appendToChat(chatId, Message("⚠️ اختر من 5 إلى 10 مزودين للوضع التلقائي من سهم اختيار المزود، أو استخدم الوضع اليدوي.", false))
             return
         }
@@ -1512,7 +1515,7 @@ fun LionApp() {
         // مع إطفاء «البحث الموثّق» من الإعدادات لا يُجاب مباشرة (يبقى الأداة الوكيلة كما كانت).
         val directSearch = WebGrounding.enabled(prefs) &&
             SearchPaths.searchAnswersDirectly(chatMode, prompt, toolGroups, resumingTask)
-        val agentRequested = toolGroups.isNotEmpty() && !liveDirect && !directSearch &&
+        val agentRequested = toolGroups.isNotEmpty() && !liveDirect && !directSearch && !mediaDirectQuery &&
             shouldUseAgentForPrompt(prompt, resumingTask, chatMode)
         // LION-ORCHESTRATOR: المصنّف الموحّد (معرفة عامة / إجراء أدوات التطبيق / هجين) + بدء
         // تتبّع الطلب بحالة Pending — لا يظهر رد نهائي قبل Succeeded/Failed.
@@ -1570,7 +1573,10 @@ fun LionApp() {
                     )
                 }.getOrNull()
             } else null
-            val fullSearch = CentralBrain.shouldSearch(prefs, kind, chatMode, prompt, central)
+            // LION-MEDIA-DIRECT: طلب التشغيل تُجاب به نتائج MediaAutoBlock مباشرة، فلا يُنتظر تأريض ويب
+            // ولا MCP ولا حلقة أدوات (كان الطلب يدخل ToolAgent حتى 4 دقائق قبل أن يعرض أي نتيجة).
+            val mediaFastQuery = mediaDirectQuery && com.lion.ai.media.MediaAutoBlock.enabled(prefs)
+            val fullSearch = !mediaFastQuery && CentralBrain.shouldSearch(prefs, kind, chatMode, prompt, central)
             val searchSources = if (fullSearch) {
                 withContext(Dispatchers.IO) {
                     // مهام التطوير/الكود: قراءة كاملة للصفحة الأولى الموثوقة إضافة إلى المقتطفات.
@@ -1580,7 +1586,7 @@ fun LionApp() {
                     runCatching { WebGrounding.search(prompt, deep = deep, fast = fast) }
                         .getOrDefault(emptyList<WebSource>())
                 }
-            } else if (SearchPaths.resourcesGround(chatMode) &&
+            } else if (!mediaFastQuery && SearchPaths.resourcesGround(chatMode) &&
                 resourceDecision?.ground == true && WebGrounding.enabled(prefs)
             ) {
                 // موارد فقط (بلا بحث ويب عام): أسرع، ومرتبطة بنوع السؤال، وكل مصدر يوسَم بأصله.
@@ -1608,7 +1614,7 @@ fun LionApp() {
             // تعمل الآن فقط إن لم يُجلب بحث كامل، أو إن تحوي الرسالة روابط يحتاج قراءتها.
             // LION-PATH-SPLIT: في الوضع العام لا تعمل المساعدة إلا لقراءة رابط صريح في الرسالة؛
             // «استرجاع الذاكرة» حين يفشل البحث تأخير 4 ثوانٍ بلا قيمة في المسار السريع.
-            val mcpAssist = if (image == null && SearchPaths.mcpAssist(
+            val mcpAssist = if (!mediaFastQuery && image == null && SearchPaths.mcpAssist(
                     chatMode, hasLink = prompt.contains("http"), searchEmpty = searchSources.isEmpty()
                 )
             ) {
@@ -1662,12 +1668,14 @@ fun LionApp() {
                 com.lion.ai.media.MediaAutoBlock.shouldBuild(prompt)
             ) {
                 toolStatus[chatId] = "🔎 أبحث عن نتائج تشغيل من مواقعك ويوتيوب…"
-                budgetedIo(6_000L, com.lion.ai.media.MediaAutoBlock.Built.EMPTY) {
+                budgetedIo(6_500L, com.lion.ai.media.MediaAutoBlock.Built.EMPTY) {
                     runCatching { com.lion.ai.media.MediaAutoBlock.buildFull(prefs, prompt) }
                         .getOrDefault(com.lion.ai.media.MediaAutoBlock.Built.EMPTY)
                 }
             } else com.lion.ai.media.MediaAutoBlock.Built.EMPTY
             val mediaAutoBlock = mediaBuilt.block
+            // LION-MEDIA-DIRECT: وجدنا نتائج قابلة للتشغيل ⇒ الرد يُبنى محلياً فوراً بدل انتظار مزوّد.
+            val mediaDirect = mediaDirectQuery && mediaBuilt.picks.isNotEmpty()
             val driveContext = if (image == null && modeProfile.allowTools &&
                 ConnectorAuth.isConnected(prefs, "google_drive")
             ) {
@@ -1793,7 +1801,9 @@ fun LionApp() {
             } else {
                 emptyList()
             }
-            var reply = ""
+            var reply = if (mediaDirect) {
+                com.lion.ai.media.MediaAutoBlock.directReply(prompt, mediaBuilt.picks)
+            } else ""
             var used: Route? = null
             var fallback: Pair<Route, String>? = null
             var toolNames: List<String> = emptyList()
@@ -1899,7 +1909,7 @@ fun LionApp() {
             // بند المتابعة حتى الاكتمال (7): إن نفدت قائمة المحاولات الأولى بلا نجاح وبقي زمن المهمة،
             // تُوسَّع القائمة من مسارات الإنقاذ حتى جولتين إضافيتين بدل الخروج مبكراً بلا إجابة.
             var persistencePass = 0
-            var attemptList = if (opsDone) emptyList<Route>() else routesToTry
+            var attemptList = if (opsDone || mediaDirect) emptyList<Route>() else routesToTry
             var routeCursor = 0
             while (routeCursor < attemptList.size) {
                 val route = attemptList[routeCursor]
@@ -2119,7 +2129,7 @@ fun LionApp() {
                     }
                 }
             }
-            if (used == null) {
+            if (used == null && !mediaDirect) {
                 val f = fallback
                 val canUseFallback = !sawFalseClaim && central &&
                     (sources.isNotEmpty() || !strict || !hasTrusted)
@@ -2345,7 +2355,9 @@ fun LionApp() {
                     }
                 }
             }
-            val via = used?.let { route ->
+            val via = if (mediaDirect) {
+                "🎬 تشغيل مباشر"
+            } else used?.let { route ->
                 // البروكسي المحلي لا يعرض موديله الافتراضي؛ نعرض المزود الخلفي الفعلي في اليدوي،
                 // وفي التلقائي نُبقي القرار للعقل المركزي بدل الإيحاء بمزود ثابت.
                 val routeLabel = if (route.provider == RoutePolicy.LOCAL_PROXY) {

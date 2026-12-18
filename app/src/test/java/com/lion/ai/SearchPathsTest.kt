@@ -47,6 +47,17 @@ class SearchPathsTest {
         assertFalse(SearchPaths.mediaAuto(ChatMode.CODE))
     }
 
+    // LION-MEDIA-DIRECT: طلب التشغيل في وضع الميديا يُجاب مباشرة بلا حلقة أدوات ولا انتظار مزوّد.
+    @Test fun playRequestsAnswerDirectlyFromMediaBlockInMediaMode() {
+        val play = "شغلي أغنية ام كلثوم"
+        assertTrue(SearchPaths.mediaAnswersDirectly(ChatMode.MEDIA, hasImage = false, prompt = play))
+        assertFalse(SearchPaths.mediaAnswersDirectly(ChatMode.GENERAL, hasImage = false, prompt = play))
+        assertFalse(SearchPaths.mediaAnswersDirectly(ChatMode.CODE, hasImage = false, prompt = play))
+        // صورة مرفقة أو سؤال معرفي عن الفيلم: يبقى المسار العادي.
+        assertFalse(SearchPaths.mediaAnswersDirectly(ChatMode.MEDIA, hasImage = true, prompt = play))
+        assertFalse(SearchPaths.mediaAnswersDirectly(ChatMode.MEDIA, hasImage = false, prompt = "من هو مخرج فيلم العائدون؟"))
+    }
+
     @Test fun toolSearchIsFastOnlyInGeneralMode() {
         assertTrue(SearchPaths.toolSearchFast(ChatMode.GENERAL))
         assertFalse(SearchPaths.toolSearchFast(ChatMode.MEDIA))

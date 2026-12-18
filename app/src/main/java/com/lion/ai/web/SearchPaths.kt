@@ -43,6 +43,14 @@ object SearchPaths {
     fun mediaAuto(mode: ChatMode): Boolean = mode == ChatMode.MEDIA
 
     /**
+     * LION-MEDIA-DIRECT: طلب تشغيل وسائط في وضع الميديا يُجاب به نتائج التطبيق نفسه مباشرة
+     * (يوتيوب + مواقع المستخدم) — بلا حلقة أدوات ولا انتظار مزوّد. كان الطلب يدخل حلقة
+     * ToolAgent (حتى 4 دقائق) مع أن النتائج القابلة للتشغيل كانت تُجلب تلقائياً قبلها.
+     */
+    fun mediaAnswersDirectly(mode: ChatMode, hasImage: Boolean, prompt: String): Boolean =
+        mode == ChatMode.MEDIA && !hasImage && MediaAutoBlock.shouldBuild(prompt)
+
+    /**
      * مساعدة MCP التلقائية (قراءة روابط الرسالة + الاسترجاع): في الوضع العام لا تعمل إلا
      * حين تحوي الرسالة رابطاً صريحاً (قراءة الرابط مفيد ولا يُستغنى عنه)؛ ما لم يُطلب بحث
      * كامل أو رابط لا يُضاف تأخير 4 ثوانٍ بلا قيمة.

@@ -26,10 +26,14 @@ object MediaAutoBlock {
     const val PREF_ENABLED = "media_auto_search"
 
     /** ميزانية مواقع المستخدم (تُقتطع النتائج الجزئية عند انتهائها). */
-    const val SITES_BUDGET_MS = 5_000L
+    const val SITES_BUDGET_MS = 4_000L
 
-    /** السقف الكلي لبناء الكتلة كلها. */
-    const val TOTAL_BUDGET_MS = 9_000L
+    /**
+     * السقف الكلي لبناء الكتلة كلها. LION-MEDIA-DIRECT: خُفّض من 9ث إلى 6ث، لأن النتيجة
+     * تُعرض الآن مباشرة في الدردشة (بلا انتظار مزوّد)، فتجاوز الميزانية يعني قطع كل شيء
+     * وإرجاع فارغ بينما نتائج يوتيوب جاهزة.
+     */
+    const val TOTAL_BUDGET_MS = 6_000L
 
     /**
      * أفعال طلب تشغيل/مشاهدة/استماع/تنزيل — الطلب التعبيري ما بعدها لا يحتاج نتائج جاهزة.
@@ -163,6 +167,26 @@ object MediaAutoBlock {
                 append(MediaLinks.marker(p.url)).append("\n\n")
             }
         }.trimEnd()
+    }
+
+    /**
+     * LION-MEDIA-DIRECT: رد محلي جاهز لطلب تشغيل وُجدت له نتائج، بنفس صيغة رد المزود
+     * (سطر عنوان ثم [[MEDIA:رابط]]) فتُرسم بطاقات التشغيل وتُفتح شاشة التلفزيون مباشرة.
+     * يغني عن انتظار مزوّد أو حلقة أدوات تستغرق دقائق في طلب أغنية واحدة.
+     * دالة نقية قابلة للاختبار.
+     */
+    fun directReply(prompt: String, picks: List<Pick>): String {
+        if (picks.isEmpty()) return ""
+        val query = com.lion.ai.web.WebGrounding.buildQuery(prompt)
+        return buildString {
+            append("🎬 نتائج «").append(query.ifBlank { prompt.trim() }.take(80))
+                .append("» — اختر ما تريد تشغيله:")
+            picks.forEach { p ->
+                append("\n\n")
+                append(if (p.fromYouTube) "▶️ " else "🌐 ").append(p.title.take(90)).append('\n')
+                append(MediaLinks.marker(p.url))
+            }
+        }
     }
 
     /** رسم الكتلة — دالة نقية قابلة للاختبار. */
