@@ -8,6 +8,8 @@ import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.Typeface
 import androidx.exifinterface.media.ExifInterface
 import com.lion.ai.data.FileDelivery
@@ -18,7 +20,8 @@ import java.io.File
 /**
  * أداة `image_edit`: تعديل صورة من مساحة العمل بسلسلة عمليات وحفظ النتيجة في media/ (الأصل لا يُمسّ)،
  * وتُعرض في الدردشة بطاقةً قابلة للتنزيل والمشاركة. متاحة لكل المزودين بلا خطة.
- * العمليات: resize, crop, rotate, flip, grayscale, brightness, contrast, text.
+ * العمليات: resize, crop, rotate, flip, grayscale, brightness, contrast, text,
+ * blur, sharpen, sepia, invert, round, border, overlay, merge, flatten.
  * الإخراج: output = {format: jpg|png|webp, quality: 1-100}.
  */
 object ImageEdit {
@@ -70,7 +73,97 @@ object ImageEdit {
         return out
     }
 
-    private fun apply(src: Bitmap, op: JSONObject): Bitmap = when (val name = op.optString("op").lowercase()) {
+    /** تقريب صندوقي أفقي ثم عمودي (متوسط ناعم بلا مكتبات خارجية). */
+    private fun blurPixels(src: Bitmap, radius: Int): Bitmap {
+        val w = src.width
+        val h = src.height
+        val pixels = IntArray(w * h)
+        src.getPixels(pixels, 0, w, 0, 0, w, h)
+        val tmp = IntArray(w * h)
+        val out = IntArray(w * h)
+        val r = radius.coerceIn(1, 60)
+        val div = 2 * r + 1
+        for (y in 0 until h) {
+            val base = y * w
+            var sa = 0; var sr = 0; var sg = 0; var sb = 0
+            for (i in -r..r) {
+                val c = pixels[base + i.coerceIn(0, w - 1)]
+                sa += (c ushr 24) and 0xff; sr += (c ushr 16) and 0xff
+                sg += (c ushr 8) and 0xff; sb += c and 0xff
+            }
+            for (x in 0 until w) {
+                tmp[base + x] = ((sa / div) shl 24) or ((sr / div) shl 16) or ((sg / div) shl 8) or (sb / div)
+                val add = pixels[base + (x + r + 1).coerceAtMost(w - 1)]
+                val sub = pixels[base + (x - r).coerceAtLeast(0)]
+                sa += ((add ushr 24) and 0xff) - ((sub ushr 24) and 0xff)
+                sr += ((add ushr 16) and 0xff) - ((sub ushr 16) and 0xff)
+                sg += ((add ushr 8) and 0xff) - ((sub ushr 8) and 0xff)
+                sb += (add and 0xff) - (sub and 0xff)
+            }
+        }
+        for (x in 0 until w) {
+            var sa = 0; var sr = 0; var sg = 0; var sb = 0
+            for (i in -r..r) {
+                val c = tmp[i.coerceIn(0, h - 1) * w + x]
+                sa += (c ushr 24) and 0xff; sr += (c ushr 16) and 0xff
+                sg += (c ushr 8) and 0xff; sb += c and 0xff
+            }
+            for (y in 0 until h) {
+                out[y * w + x] = ((sa / div) shl 24) or ((sr / div) shl 16) or ((sg / div) shl 8) or (sb / div)
+                val add = tmp[(y + r + 1).coerceAtMost(h - 1) * w + x]
+                val sub = tmp[(y - r).coerceAtLeast(0) * w + x]
+                sa += ((add ushr 24) and 0xff) - ((sub ushr 24) and 0xff)
+                sr += ((add ushr 16) and 0xff) - ((sub ushr 16) and 0xff)
+                sg += ((add ushr 8) and 0xff) - ((sub ushr 8) and 0xff)
+                sb += (add and 0xff) - (sub and 0xff)
+            }
+        }
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        bmp.setPixels(out, 0, w, 0, 0, w, h)
+        return bmp
+    }
+
+    /** حدّة بسيطة (Unsharp 3×3): المركز + الجيران. */
+    private fun sharpenPixels(src: Bitmap, strength: Float): Bitmap {
+        val w = src.width
+        val h = src.height
+        val pixels = IntArray(w * h)
+        src.getPixels(pixels, 0, w, 0, 0, w, h)
+        val out = IntArray(w * h)
+        val center = 1f + 4f * strength
+        val side = -strength
+        fun clamp(v: Float): Int = v.toInt().coerceIn(0, 255)
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val c = pixels[y * w + x]
+                val up = pixels[(y - 1).coerceAtLeast(0) * w + x]
+                val down = pixels[(y + 1).coerceAtMost(h - 1) * w + x]
+                val left = pixels[y * w + (x - 1).coerceAtLeast(0)]
+                val right = pixels[y * w + (x + 1).coerceAtMost(w - 1)]
+                fun ch(shift: Int): Int {
+                    val v = ((c ushr shift) and 0xff) * center +
+                        ((up ushr shift) and 0xff) * side + ((down ushr shift) and 0xff) * side +
+                        ((left ushr shift) and 0xff) * side + ((right ushr shift) and 0xff) * side
+                    return clamp(v)
+                }
+                out[y * w + x] = (((c ushr 24) and 0xff) shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+            }
+        }
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        bmp.setPixels(out, 0, w, 0, 0, w, h)
+        return bmp
+    }
+
+    /** صورة ثانية من مساحة العمل لعملية overlay/merge. */
+    private fun loadSecond(ctx: ToolContext, op: JSONObject): Bitmap {
+        val arg = op.optString("image").ifBlank { op.optString("path") }.trim()
+        require(arg.isNotBlank()) { "عملية ${op.optString("op")} تحتاج حقل image (مسار الصورة الثانية في مساحة العمل)" }
+        val file = AiTools.resolveWorkspace(ctx, arg)
+        require(file.isFile) { "غير موجود: $arg" }
+        return decode(file)
+    }
+
+    private fun apply(ctx: ToolContext, src: Bitmap, op: JSONObject): Bitmap = when (val name = op.optString("op").lowercase()) {
         "resize" -> {
             val (w, h) = targetSize(src.width, src.height, op.optInt("width", 0), op.optInt("height", 0), op.optInt("max_side", 0))
             Bitmap.createScaledBitmap(src, w, h, true)
@@ -115,7 +208,87 @@ object ImageEdit {
             Canvas(out).drawText(text, op.optInt("x", (size / 2).toInt()).toFloat(), op.optInt("y", (size * 1.4f).toInt()).toFloat(), paint)
             out
         }
-        else -> throw IllegalArgumentException("عملية غير معروفة: $name — المتاح: resize, crop, rotate, flip, grayscale, brightness, contrast, text")
+        "blur" -> blurPixels(src, op.optInt("radius", 8))
+        "sharpen" -> sharpenPixels(src, op.optDouble("strength", 1.0).toFloat().coerceIn(0f, 3f))
+        "sepia" -> filtered(src, ColorMatrix(floatArrayOf(
+            0.393f, 0.769f, 0.189f, 0f, 0f,
+            0.349f, 0.686f, 0.168f, 0f, 0f,
+            0.272f, 0.534f, 0.131f, 0f, 0f,
+            0f, 0f, 0f, 1f, 0f
+        )))
+        "invert" -> filtered(src, ColorMatrix(floatArrayOf(
+            -1f, 0f, 0f, 0f, 255f,
+            0f, -1f, 0f, 0f, 255f,
+            0f, 0f, -1f, 0f, 255f,
+            0f, 0f, 0f, 1f, 0f
+        )))
+        "round" -> {
+            val size = minOf(src.width, src.height)
+            val square = Bitmap.createBitmap(src, (src.width - size) / 2, (src.height - size) / 2, size, size)
+            val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(out)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            canvas.drawCircle(size / 2f, size / 2f, size / 2f, paint)
+            paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+            canvas.drawBitmap(square, 0f, 0f, paint)
+            out
+        }
+        "border" -> {
+            val width = op.optInt("width", 12).coerceIn(1, 200)
+            val color = runCatching { Color.parseColor(op.optString("color", "#FFFFFF")) }.getOrDefault(Color.WHITE)
+            val out = Bitmap.createBitmap(src.width + width * 2, src.height + width * 2, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(out)
+            canvas.drawColor(color)
+            canvas.drawBitmap(src, width.toFloat(), width.toFloat(), null)
+            out
+        }
+        "flatten" -> {
+            val color = runCatching { Color.parseColor(op.optString("color", "#FFFFFF")) }.getOrDefault(Color.WHITE)
+            val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(out)
+            canvas.drawColor(color)
+            canvas.drawBitmap(src, 0f, 0f, null)
+            out
+        }
+        "overlay" -> {
+            val second = loadSecond(ctx, op)
+            val targetW = op.optInt("width", 0).coerceIn(0, src.width * 4).let { if (it > 0) it else second.width }
+            val scaled = if (targetW != second.width) {
+                Bitmap.createScaledBitmap(second, targetW, (second.height.toLong() * targetW / second.width).toInt().coerceAtLeast(1), true)
+            } else second
+            val x = op.optInt("x", 20).coerceIn(0, maxOf(0, src.width - 1))
+            val y = op.optInt("y", 20).coerceIn(0, maxOf(0, src.height - 1))
+            val alphaInt = (op.optDouble("opacity", 1.0).coerceIn(0.0, 1.0) * 255).toInt()
+            val out = src.copy(Bitmap.Config.ARGB_8888, true)
+            Canvas(out).drawBitmap(scaled, x.toFloat(), y.toFloat(), Paint(Paint.ANTI_ALIAS_FLAG).apply { alpha = alphaInt })
+            out
+        }
+        "merge" -> {
+            val second = loadSecond(ctx, op)
+            val layout = op.optString("layout", "side").lowercase()
+            if (layout == "vertical" || layout == "stack") {
+                val w = maxOf(src.width, second.width)
+                val h = src.height + second.height
+                val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(out)
+                canvas.drawBitmap(src, (w - src.width) / 2f, 0f, null)
+                canvas.drawBitmap(second, (w - second.width) / 2f, src.height.toFloat(), null)
+                out
+            } else if (layout == "overlay" || layout == "pip") {
+                val out = src.copy(Bitmap.Config.ARGB_8888, true)
+                Canvas(out).drawBitmap(second, ((src.width - second.width) / 2).coerceAtLeast(0).toFloat(), ((src.height - second.height) / 2).coerceAtLeast(0).toFloat(), null)
+                out
+            } else {
+                val w = src.width + second.width
+                val h = maxOf(src.height, second.height)
+                val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(out)
+                canvas.drawBitmap(src, 0f, ((h - src.height) / 2).toFloat(), null)
+                canvas.drawBitmap(second, src.width.toFloat(), ((h - second.height) / 2).toFloat(), null)
+                out
+            }
+        }
+        else -> throw IllegalArgumentException("عملية غير معروفة: $name — المتاح: resize, crop, rotate, flip, grayscale, brightness, contrast, text, blur, sharpen, sepia, invert, round, border, overlay, merge, flatten")
     }
 
     /** حاجب: يُستدعى من خيط الأدوات لا الرئيسي. */
@@ -132,7 +305,7 @@ object ImageEdit {
         require(ops.length() > 0 || args.has("output")) { "حدّد ops (عمليات) أو output (تحويل صيغة)" }
 
         var bmp = decode(file)
-        for (i in 0 until ops.length()) bmp = apply(bmp, ops.getJSONObject(i))
+        for (i in 0 until ops.length()) bmp = apply(ctx, bmp, ops.getJSONObject(i))
 
         val dir = File(FileTools.root(ctx.context).toString(), "media").apply { mkdirs() }
         val ext = if (format == "jpeg") "jpg" else format

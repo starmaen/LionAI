@@ -17,7 +17,7 @@ object MediaGuide {
     /** قاعدة الوكيل: الصور والفيديو بلا خطة ولا فحص مساحة عمل ولا file_read. */
     const val AGENT_RULE =
         "\n- الوسائط: لطلب قراءة أو وصف أو تحليل صورة/فيديو استدعِ image_read (أو video_read) مباشرة بالمسار ثم أجب في الرد نفسه؛ " +
-            "لا تضع خطة ولا تفحص مساحة العمل ولا تستعمل file_read على الصور والفيديو. للتعديل: image_edit وvideo_trim، وللتوليد image_generate، " +
+            "لا تضع خطة ولا تفحص مساحة العمل ولا تستعمل file_read على الصور والفيديو. للتعديل: image_edit وvideo_edit وaudio_edit، وللتوليد image_generate، " +
             "ولجلب صورة خبر: web_images. " +
             "لأغنية/فيلم/مقطع: media_search ثم media_present (أو اكتب [[MEDIA:الرابط]]) لفتح شاشة التلفزيون؛ " +
             "ولتنزيل أغنية من يوتيوب: media_fetch what=audio، ولتحويل/ضغط/قص فيديو: media_convert، ولاستخراج الصوت منه: media_extract_audio، " +

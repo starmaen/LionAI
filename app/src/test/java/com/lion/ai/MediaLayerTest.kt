@@ -297,7 +297,7 @@ class MediaKitTest {
     private val known = setOf(
         "media_capabilities", "media_library", "media_present", "media_search", "media_probe", "media_info",
         "media_fetch", "media_download", "media_convert", "media_extract_audio", "media_do",
-        "image_generate", "image_edit", "image_read", "video_read", "video_trim"
+        "image_generate", "image_edit", "image_read", "video_read", "video_trim", "video_edit", "audio_edit"
     )
 
     @Test

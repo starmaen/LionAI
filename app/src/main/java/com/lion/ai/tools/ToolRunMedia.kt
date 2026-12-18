@@ -34,6 +34,8 @@ internal suspend fun AiTools.aiRunMedia(ctx: ToolContext, name: String, args: JS
     "media_convert" -> mediaConvert(ctx, args)
     "media_extract_audio" -> mediaExtractAudio(ctx, args)
     "media_do" -> mediaDo(ctx, args)
+    "video_edit" -> MediaStudio.videoEdit(ctx, args)
+    "audio_edit" -> MediaStudio.audioEdit(ctx, args)
     else -> null
 }
 
@@ -557,7 +559,8 @@ private suspend fun mediaDo(ctx: ToolContext, args: JSONObject): String {
             MediaKit.Op.INFO -> if (target.startsWith("http")) mediaProbe(ctx, with("url", target)) else mediaInfo(ctx, with("path", target))
             MediaKit.Op.LIBRARY -> mediaLibrary(ctx, args)
             MediaKit.Op.CAPABILITIES -> mediaCapabilities(ctx)
-            MediaKit.Op.GENERATE_IMAGE, MediaKit.Op.EDIT_IMAGE, MediaKit.Op.READ_IMAGE, MediaKit.Op.READ_VIDEO ->
+            MediaKit.Op.GENERATE_IMAGE, MediaKit.Op.EDIT_IMAGE, MediaKit.Op.READ_IMAGE, MediaKit.Op.READ_VIDEO,
+            MediaKit.Op.EDIT_VIDEO, MediaKit.Op.EDIT_AUDIO ->
                 "هذه العملية أداة مستقلة: استعمل " + (MediaKit.toolFor(op, AiTools.knownToolNames()) ?: op.id) + " مباشرة (نفس المعاملات: path/prompt)."
             MediaKit.Op.ROUTE -> "استعمل معرّفاً محدّداً بدل do: مثلاً present أو download_audio."
         }
@@ -578,6 +581,8 @@ private suspend fun mediaDo(ctx: ToolContext, args: JSONObject): String {
         "compress", "reduce", "resize", "convert", "encode", "ضغط", "حول", "حوّل", "صغر" -> mediaConvert(ctx, with("path", target))
         "trim", "cut", "قص", "اقتطع" -> mediaConvert(ctx, with("path", target))
         "extract", "extract_audio", "audio_from_video", "استخرج", "استخراج" -> mediaExtractAudio(ctx, with("path", target))
+        "edit_video", "video_edit", "montage", "مونتاج", "دمج_فيديو", "دمج_مقاطع" -> MediaStudio.videoEdit(ctx, args)
+        "edit_audio", "audio_edit", "مزج", "مزج_الصوت", "دمج_صوت" -> MediaStudio.audioEdit(ctx, args)
         "list", "library", "مكتبة", "المكتبة" -> mediaLibrary(ctx, args)
         "capabilities", "help", "قدرات", "مساعدة" -> mediaCapabilities(ctx)
         else -> buildString {
