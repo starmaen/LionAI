@@ -106,7 +106,7 @@ detekt {
 // أداة القياس الافتراضية في Kover 0.9 تكفي بلا أي إعداد إضافي.
 
 dependencies {
-    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.core:core-ktx:1.20.0")
     implementation("androidx.webkit:webkit:1.11.0")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.security:security-crypto:1.1.0")
