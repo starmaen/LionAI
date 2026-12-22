@@ -37,6 +37,22 @@ internal fun isTermuxExecutable(entryName: String): Boolean =
         entryName.startsWith("lib/apt/apt-helper") || entryName.startsWith("lib/apt/methods")
 
 /**
+ * يجهّز المسارات التي تتوقعها الأدوات خارج usr وhome ويعيد وسائط الربط الخاصة بها:
+ * - apt في Termux يحفظ الحزم في /data/data/com.termux/cache، وغيابه يُفشل كل تثبيت
+ *   برسالة «archives/partial is missing».
+ * - الملفات الثابتة (مثل ARTEX المبني بـ Go) تقرأ /etc/resolv.conf وهو غير موجود في أندرويد.
+ */
+internal fun prepareTermuxExtraBinds(base: File): List<String> {
+    val cache = File(base, "cache").apply { File(this, "apt/archives/partial").mkdirs() }
+    val resolv = File(base, "resolv.conf")
+    if (!resolv.isFile) resolv.writeText("nameserver 1.1.1.1\nnameserver 8.8.8.8\n")
+    return listOf(
+        "-b", cache.absolutePath + ":" + TermuxEnv.CACHE_GUEST,
+        "-b", resolv.absolutePath + ":/etc/resolv.conf"
+    )
+}
+
+/**
  * يختار أحدث إصدار bootstrap من قائمة إصدارات GitHub، مع بصمة sha256 من حقل digest،
  * وإن غاب فمن نص الإصدار. يعيد null إن لم يجد أرشيفاً بروابط https وبصمة كاملة.
  *
@@ -84,6 +100,7 @@ internal fun parseBootstrapRelease(json: String): TermuxBootstrap? {
 object TermuxEnv {
     const val PREFIX_GUEST = "/data/data/com.termux/files/usr"
     const val HOME_GUEST = "/data/data/com.termux/files/home"
+    const val CACHE_GUEST = "/data/data/com.termux/cache"
     private const val RELEASES_API = "https://api.github.com/repos/termux/termux-packages/releases?per_page=100"
 
     /** الحد الأدنى للمساحة الحرة (الأرشيف ≈ 100MB + الفك ≈ 400MB + هامش). */
@@ -141,6 +158,7 @@ object TermuxEnv {
             proot, "--kill-on-exit", "--link2symlink",
             "-b", prefix(context).absolutePath + ":" + PREFIX_GUEST,
             "-b", home(context).absolutePath + ":" + HOME_GUEST,
+            *prepareTermuxExtraBinds(base(context)).toTypedArray(),
             "-w", cwd,
             "$PREFIX_GUEST/bin/env", "-i",
             "HOME=$HOME_GUEST", "PREFIX=$PREFIX_GUEST", "TMPDIR=$PREFIX_GUEST/tmp",
@@ -306,6 +324,7 @@ object TermuxEnv {
     /** يحذف نظام Termux ويُبقي مجلد home (ملفات المستخدم). */
     fun remove(context: Context) {
         prefix(context).deleteRecursively()
+        File(base(context), "cache").deleteRecursively()
         marker(context).delete()
         progress = ""
         lastError = ""

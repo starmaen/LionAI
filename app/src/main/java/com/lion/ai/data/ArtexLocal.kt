@@ -247,6 +247,7 @@ object ArtexLocal {
                 export ARTEX_PG_PASSWORD=artex123
                 export ARTEX_PG_DBNAME=artex
                 export ARTEX_PG_SSLMODE=disable
+                export SSL_CERT_FILE="${'$'}PREFIX/etc/tls/cert.pem"
                 export ARTEX_SANDBOX=off
                 export ARTEX_ALLOW_UNISOLATED=1
                 $envLines
