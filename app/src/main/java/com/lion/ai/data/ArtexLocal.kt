@@ -166,7 +166,34 @@ object ArtexLocal {
             )
             if (!probe.ok) {
                 progress = "📦 تثبيت postgresql و curl و unzip داخل Termux…"
-                val pkg = TermuxEnv.run(app, "pkg install -y postgresql curl unzip", 1200, home)
+                // لا نستخدم pkg: فهو يبدّل المرايا ويختار مرآة قد تفشل. نستخدم apt مباشرة،
+                // وإن فشل نجرب مرايا معروفة واحدة بعد الأخرى.
+                val pkgScript = """
+                    export PATH="${'$'}PREFIX/bin:${'$'}PATH"
+                    set_mirror() {
+                      if [ -f "${'$'}PREFIX/etc/apt/sources.list.d/main.sources" ]; then
+                        sed -i "s|^URIs:.*|URIs: ${'$'}1|" "${'$'}PREFIX/etc/apt/sources.list.d/main.sources"
+                      else
+                        echo "deb ${'$'}1 stable main" > "${'$'}PREFIX/etc/apt/sources.list"
+                      fi
+                    }
+                    apt-get update -o Acquire::Retries=2 >/dev/null 2>&1 || true
+                    if apt-get install -y -o Dpkg::Options::=--force-confnew postgresql curl unzip; then
+                      exit 0
+                    fi
+                    echo "APT_INSTALL_RETRY_WITH_OTHER_MIRRORS"
+                    for m in https://packages-cf.termux.dev/apt/termux-main https://mirror.accum.se/mirror/termux.dev/termux-main https://nl.mirror.flokinet.net/termux/termux-main https://mirrors.cfe.re/termux/termux-main; do
+                      if curl -fsI --connect-timeout 8 --max-time 15 "${'$'}m/dists/stable/Release" >/dev/null 2>&1; then
+                        echo "Using mirror: ${'$'}m"
+                        set_mirror "${'$'}m"
+                        if apt-get update -o Acquire::Retries=2 && apt-get install -y -o Dpkg::Options::=--force-confnew postgresql curl unzip; then
+                          exit 0
+                        fi
+                      fi
+                    done
+                    exit 1
+                """.trimIndent()
+                val pkg = TermuxEnv.run(app, pkgScript, 1200, home)
                 if (!pkg.ok) {
                     return "❌ فشل تثبيت حزم Termux (exit ${pkg.exitCode}):\n" + pkg.output.takeLast(2500)
                 }
