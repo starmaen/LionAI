@@ -26,6 +26,15 @@ class TermuxEnvTest {
     }
 
     @Test
+    fun prootFlagsCarrySysvipcForPostgres() {
+        // PostgreSQL لا يعمل داخل proot بلا محاكاة SysV IPC، وinitdb يتوقف بلا نهاية.
+        assertTrue(termuxProotFlags(true).contains("--sysvipc"))
+        assertFalse(termuxProotFlags(false).contains("--sysvipc"))
+        assertTrue(termuxProotFlags(true).contains("--link2symlink"))
+        assertTrue(termuxProotFlags(true).contains("--kill-on-exit"))
+    }
+
+    @Test
     fun symlinkLineIsParsedAndDotSlashRemoved() {
         val link = parseTermuxSymlink("dash←./bin/sh")
         assertNotNull(link)
