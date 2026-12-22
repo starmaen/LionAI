@@ -13,6 +13,19 @@ class TermuxEnvTest {
     private val zipUrl = "https://github.com/termux/termux-packages/releases/download/t/bootstrap-aarch64.zip"
 
     @Test
+    fun aptCacheAndResolvConfArePreparedAndBound() {
+        val base = java.nio.file.Files.createTempDirectory("termux").toFile()
+        try {
+            val binds = prepareTermuxExtraBinds(base)
+            assertTrue(java.io.File(base, "cache/apt/archives/partial").isDirectory)
+            assertTrue(binds.any { it.endsWith(":/data/data/com.termux/cache") })
+            assertTrue(binds.any { it.endsWith(":/etc/resolv.conf") })
+        } finally {
+            base.deleteRecursively()
+        }
+    }
+
+    @Test
     fun symlinkLineIsParsedAndDotSlashRemoved() {
         val link = parseTermuxSymlink("dash←./bin/sh")
         assertNotNull(link)
