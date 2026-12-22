@@ -42,6 +42,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.lion.ai.data.ArtexLocal
+import com.lion.ai.tools.McpServerControl
+import com.lion.ai.data.ArtexExternal
+import kotlinx.coroutines.delay
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
 import com.lion.ai.data.DevToolStatus
 import com.lion.ai.data.LinuxEnv
 import com.lion.ai.data.LocalEnv
@@ -329,6 +334,17 @@ private fun ArtexCard() {
     var status by remember { mutableStateOf(ArtexLocal.status(context)) }
     var message by remember { mutableStateOf("") }
     var artexBusy by remember { mutableStateOf(false) }
+    val prefs = remember { SecurePrefs.get(context) }
+    var external by remember { mutableStateOf(prefs.getBoolean("artex_external", false)) }
+    var liveProgress by remember { mutableStateOf("") }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    LaunchedEffect(artexBusy) {
+        while (artexBusy) {
+            liveProgress = ArtexLocal.progress
+            delay(700)
+        }
+    }
 
     fun refresh() {
         scope.launch {
@@ -346,15 +362,31 @@ private fun ArtexCard() {
             )
             Spacer(Modifier.height(4.dp))
             Text(status.detail, color = ENV_GOLD, fontSize = 12.sp)
-            if (ArtexLocal.progress.isNotBlank() && artexBusy) {
-                Text(ArtexLocal.progress, color = ENV_MUTED, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+            TextButton(
+                enabled = !artexBusy && !status.running,
+                onClick = {
+                    external = !external
+                    prefs.edit().putBoolean("artex_external", external).apply()
+                    message = ""
+                    refresh()
+                }
+            ) { Text(if (external) "وضع التشغيل: Termux الخارجي (تغيير)" else "وضع التشغيل: داخلي (تغيير)", color = ENV_GOLD, fontSize = 11.sp) }
+            if (external) {
+                Text("مرة واحدة: امنح الإذن، ثم انسخ الأمر ونفّذه في تطبيق Termux.", color = ENV_MUTED, fontSize = 11.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(onClick = { permission.launch(McpServerControl.PERMISSION) }) { Text("منح الإذن", color = ENV_GOLD, fontSize = 11.sp) }
+                    TextButton(onClick = { copyText(context, ArtexExternal.SETUP_COMMAND) }) { Text("نسخ أمر الإعداد", color = ENV_GOLD, fontSize = 11.sp) }
+                }
             }
-            if (!termuxReady) {
+            if (liveProgress.isNotBlank() && artexBusy) {
+                Text(liveProgress, color = ENV_MUTED, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+            }
+            if (!termuxReady && !external) {
                 Text("⚠️ ثبّت Termux أولاً من «الأدوات المطلوبة» أدناه، ثم عد إلى هنا.", color = ENV_MUTED, fontSize = 11.sp)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 TextButton(
-                    enabled = termuxReady && !artexBusy,
+                    enabled = (termuxReady || external) && !artexBusy,
                     onClick = {
                         scope.launch {
                             artexBusy = true

@@ -66,6 +66,11 @@ object ArtexLocal {
 
     fun status(context: Context): Status {
         val app = context.applicationContext
+        if (external(SecurePrefs.get(app))) {
+            val run = isRunning()
+            val detail = if (run) "يعمل على $URL_BASE (Termux الخارجي)" else "متوقف (Termux الخارجي)"
+            return Status(true, run, URL_BASE, if (run) setupToken else "", detail)
+        }
         val termux = TermuxEnv.ready(app)
         val inst = installed(app)
         val run = isRunning()
@@ -141,11 +146,30 @@ object ArtexLocal {
         return env
     }
 
+    private fun external(prefs: SharedPreferences): Boolean = prefs.getBoolean(ArtexExternal.PREF, false)
+
+    private fun startExternal(context: Context, prefs: SharedPreferences): String {
+        if (isRunning()) return "⚠️ يوجد ARTEX يعمل بالفعل على $URL_BASE."
+        setupToken = ""
+        progress = "📨 إرسال الأمر إلى Termux الخارجي…"
+        val vars = llmEnv(prefs) + listOf(
+            "ZIP_URL" to ZIP_URL, "ZIP_SHA" to ZIP_SHA256, "ZIP_DIR" to DIR_NAME
+        )
+        val result = runCatching { ArtexExternal.start(context, vars) { progress = it } }
+            .getOrElse { ArtexExternal.Result(false, "", "❌ تعذر التشغيل: ${it.message}") }
+        if (!result.ok) return result.message
+        setupToken = result.token
+        progress = "✅ ARTEX يعمل"
+        return "✅ ARTEX يعمل على $URL_BASE/ (Termux الخارجي)" +
+            (if (result.token.isNotBlank()) "\n• رمز الإعداد الأول: ${result.token}" else "")
+    }
+
     private fun q(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
     @Synchronized
     fun startReport(context: Context, prefs: SharedPreferences): String {
         val app = context.applicationContext
+        if (external(prefs)) return startExternal(app, prefs)
         if (!TermuxEnv.ready(app)) {
             return "❌ Termux غير مثبّتة. ثبّتها أولاً من «البيئة المحلية ← الأدوات المطلوبة ← Termux» ثم أعد المحاولة."
         }
@@ -232,31 +256,41 @@ object ArtexLocal {
                 }
             }
 
+            // تهيئة القاعدة خطوة مستقلة: تحت proot قد تستغرق دقائق طويلة، وكانت تُقطع
+            // بمهلة التشغيل (3 دقائق) فتبقى قاعدة ناقصة في كل محاولة.
+            val initScript = """
+                export PATH="${'$'}PREFIX/bin:${'$'}PATH"
+                PGDATA="${'$'}PREFIX/var/lib/postgresql"
+                [ -s "${'$'}PGDATA/global/pg_control" ] && exit 0
+                if [ -f "${'$'}PGDATA/PG_VERSION" ]; then
+                  rm -rf "${'$'}PGDATA.broken"
+                  mv "${'$'}PGDATA" "${'$'}PGDATA.broken"
+                fi
+                rm -rf "${'$'}PGDATA"
+                [ -d "${'$'}PREFIX/var/lib" ] || mkdir -p "${'$'}PREFIX/var/lib"
+                mkdir -m 700 "${'$'}PGDATA" || { echo "PGDATA_MKDIR_FAILED"; exit 24; }
+                initdb -D "${'$'}PGDATA" --no-locale --encoding=UTF8 --no-sync \
+                  -c max_connections=20 -c shared_buffers=16MB 2>&1 || exit 21
+                [ -s "${'$'}PGDATA/global/pg_control" ] || exit 25
+            """.trimIndent()
+            progress = "🗄️ تهيئة قاعدة البيانات (أول مرة، قد تستغرق عدة دقائق)…"
+            val init = TermuxEnv.run(app, initScript, 1200, home) { line ->
+                if (line.isNotBlank()) progress = "🗄️ initdb: " + line.take(200)
+            }
+            if (!init.ok) {
+                val why = if (init.timedOut) "تجاوز 20 دقيقة" else "exit ${init.exitCode}"
+                return "❌ فشلت تهيئة قاعدة البيانات ($why):\n" + init.output.takeLast(2000) +
+                    "\n\nيمكنك التحويل إلى «Termux الخارجي» من زر وضع التشغيل."
+            }
+
             // 3) تشغيل PostgreSQL ثم ARTEX في عملية Termux واحدة تبقى حية طالما ARTEX يعمل
             val env = llmEnv(prefs)
             val envLines = env.joinToString("\n") { (k, v) -> "export $k=${q(v)}" }
-            // مجلد البيانات يُنشأ قبل initdb: إن كان غائباً يحاول initdb إنشاء كل أجزاء المسار
-            // بدءاً من الجذر، فيفشل عند /data/data/com.termux (غير مربوط داخل proot).
-            // القاعدة مكتملة فقط بوجود global/pg_control؛ PG_VERSION يُكتب مبكراً ويبقى
-            // إن انقطع initdb. القاعدة الناقصة تُنقل جانباً (لا تُحذف) ثم تُهيّأ من جديد.
             // أسطر STEP تحدد المرحلة التي توقف عندها التشغيل إن تعلّق بلا خطأ.
             val script = """
                 export PATH="${'$'}PREFIX/bin:${'$'}PATH"
                 PGDATA="${'$'}PREFIX/var/lib/postgresql"
                 mkdir -p "${'$'}PREFIX/var/log" "${'$'}HOME/artex/data"
-                if [ ! -s "${'$'}PGDATA/global/pg_control" ]; then
-                  if [ -f "${'$'}PGDATA/PG_VERSION" ]; then
-                    rm -rf "${'$'}PGDATA.broken"
-                    mv "${'$'}PGDATA" "${'$'}PGDATA.broken"
-                  fi
-                  rm -rf "${'$'}PGDATA"
-                  [ -d "${'$'}PREFIX/var/lib" ] || mkdir -p "${'$'}PREFIX/var/lib"
-                  mkdir -m 700 "${'$'}PGDATA" || { echo "PGDATA_MKDIR_FAILED"; exit 24; }
-                  INITLOG="${'$'}PREFIX/var/log/initdb.log"
-                  echo "STEP 1: initdb"
-                  initdb -D "${'$'}PGDATA" --no-locale --encoding=UTF8 >"${'$'}INITLOG" 2>&1 || { echo "INITDB_FAILED"; tail -25 "${'$'}INITLOG"; exit 21; }
-                  if [ ! -s "${'$'}PGDATA/global/pg_control" ]; then echo "INITDB_INCOMPLETE"; tail -25 "${'$'}INITLOG"; exit 25; fi
-                fi
                 : > "${'$'}PREFIX/var/log/postgresql.log"
                 echo "STEP 2: pg_ctl start"
                 pg_ctl -D "${'$'}PGDATA" -l "${'$'}PREFIX/var/log/postgresql.log" -w start >/dev/null 2>&1 || { echo "PG_START_FAILED"; tail -20 "${'$'}PREFIX/var/log/postgresql.log"; exit 22; }
@@ -339,6 +373,15 @@ object ArtexLocal {
     @Synchronized
     fun stopReport(context: Context): String {
         val app = context.applicationContext
+        if (external(SecurePrefs.get(app))) {
+            val sent = ArtexExternal.stop(app)
+            setupToken = ""
+            progress = ""
+            Thread.sleep(3000)
+            return if (!sent.startsWith("✅")) sent
+            else if (isRunning()) "⚠️ أُرسل أمر الإيقاف لكن ARTEX ما زال يرد."
+            else "✅ أُوقف ARTEX في Termux الخارجي."
+        }
         val res = stopInternal(app)
         return if (isRunning()) {
             "⚠️ أُرسل أمر الإيقاف لكن ARTEX ما زال يرد على $URL_BASE. أعد المحاولة."

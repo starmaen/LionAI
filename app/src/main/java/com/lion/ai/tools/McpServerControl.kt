@@ -225,7 +225,7 @@ object McpServerControl {
     /** يطابق سطر supergateway بالمنفذ؛ الصيغة [ ] تمنع pkill من مطابقة أمره هو. */
     private fun stopCommand(e: LocalMcp): String = "pkill -f 'port[ ]${e.port} --host'; true"
 
-    private fun sendToTermux(context: Context, command: String): String {
+    internal fun sendToTermux(context: Context, command: String): String {
         if (!isTermuxInstalled(context)) return "⚠️ ثبّت تطبيق Termux أولاً"
         if (!hasPermission(context)) return "⚠️ امنح التطبيق إذن تنفيذ أوامر Termux"
         return runCatching {
