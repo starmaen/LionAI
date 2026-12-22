@@ -2,13 +2,15 @@
 # قاعدة بيانات ومنفذ خاصان بـ LionAI حتى لا تُمس قاعدة المستخدم.
 B="$HOME/lion-artex"
 PGD="$B/pgdata"
-PGPORT_LION=5433
+PGPORT_LION=5434
 mkdir -p "$B/data"
 say() { [ -n "${REPORT:-}" ] && curl -s -m 5 --data-binary "$1" "$REPORT" >/dev/null 2>&1; echo "$1"; }
 die() { say "E|$1"; exit 1; }
 
 if [ "$ACTION" = stop ]; then
   [ -f "$B/artex.pid" ] && kill "$(cat "$B/artex.pid")" 2>/dev/null
+  # يشمل أي نسخة ARTEX شُغّلت يدوياً أو بالزر السابق. -x يطابق اسم العملية فقط.
+  pkill -x artex 2>/dev/null
   pg_ctl -D "$PGD" stop -m fast >/dev/null 2>&1
   rm -f "$B/artex.pid"
   command -v termux-wake-unlock >/dev/null 2>&1 && termux-wake-unlock

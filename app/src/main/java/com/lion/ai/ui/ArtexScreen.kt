@@ -33,7 +33,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.lion.ai.tools.ArtexBridge
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import com.lion.ai.data.ArtexExternal
+import com.lion.ai.data.ArtexLocal
+import com.lion.ai.data.SecurePrefs
+import com.lion.ai.tools.McpServerControl
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -56,9 +64,24 @@ fun ArtexScreen() {
     var message by remember { mutableStateOf("") }
     var showWeb by remember { mutableStateOf(false) }
 
+    val prefs = remember { SecurePrefs.get(context) }
+    val clipboard = LocalClipboardManager.current
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    var pending by remember { mutableStateOf(ArtexLocal.pending(prefs)) }
+    var live by remember { mutableStateOf("") }
+
+    LaunchedEffect(busy) {
+        while (busy) {
+            live = ArtexLocal.progress
+            delay(700)
+        }
+        live = ""
+    }
+
     fun refresh() {
+        pending = ArtexLocal.pending(prefs)
         scope.launch {
-            running = withContext(Dispatchers.IO) { ArtexBridge.isRunning() }
+            running = withContext(Dispatchers.IO) { ArtexLocal.isRunning() }
         }
     }
     LaunchedEffect(Unit) { refresh() }
@@ -66,9 +89,9 @@ fun ArtexScreen() {
     Column(Modifier.fillMaxSize().padding(12.dp)) {
         Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = ARTEX_CARD)) {
             Column(Modifier.padding(12.dp)) {
-                Text("ARTEX — خادم Termux الخارجي", color = Color.White, fontWeight = FontWeight.Bold)
+                Text("ARTEX — يعمل في Termux الخارجي", color = Color.White, fontWeight = FontWeight.Bold)
                 Text(
-                    if (running) "✅ يعمل على ${ArtexBridge.ENDPOINT}" else "⚪ متوقف",
+                    if (running) "✅ يعمل على ${ArtexLocal.URL_BASE}" else "⚪ متوقف",
                     color = ARTEX_GOLD, fontSize = 12.sp
                 )
                 Spacer(Modifier.height(8.dp))
@@ -82,8 +105,8 @@ fun ArtexScreen() {
                             scope.launch {
                                 busy = true
                                 message = "⏳ إرسال أمر التشغيل إلى Termux…"
-                                message = withContext(Dispatchers.IO) { ArtexBridge.start(context) }
-                                running = withContext(Dispatchers.IO) { ArtexBridge.isRunning() }
+                                message = withContext(Dispatchers.IO) { ArtexLocal.startReport(context, prefs) }
+                                running = withContext(Dispatchers.IO) { ArtexLocal.isRunning() }
                                 busy = false
                             }
                         },
@@ -91,13 +114,13 @@ fun ArtexScreen() {
                     ) { Text(if (busy && !running) "جارٍ…" else "▶️ تشغيل", color = Color(0xFF121212)) }
 
                     Button(
-                        enabled = !busy && running,
+                        enabled = true, // الإيقاف متاح دائماً، حتى أثناء التشغيل أو بعد فشله
                         onClick = {
                             scope.launch {
                                 busy = true
                                 message = "⏳ إرسال أمر الإيقاف إلى Termux…"
-                                message = withContext(Dispatchers.IO) { ArtexBridge.stop(context) }
-                                running = withContext(Dispatchers.IO) { ArtexBridge.isRunning() }
+                                message = withContext(Dispatchers.IO) { ArtexLocal.stopReport(context) }
+                                running = withContext(Dispatchers.IO) { ArtexLocal.isRunning() }
                                 busy = false
                             }
                         },
@@ -108,6 +131,30 @@ fun ArtexScreen() {
                         Text("🔄 تحديث", color = ARTEX_GOLD, fontSize = 12.sp)
                     }
                 }
+                Text("مرة واحدة: امنح الإذن، ثم انسخ أمر الإعداد ونفّذه في Termux.", color = ARTEX_MUTED, fontSize = 11.sp)
+                Row {
+                    TextButton(onClick = { permission.launch(McpServerControl.PERMISSION) }) { Text("منح الإذن", color = ARTEX_GOLD, fontSize = 12.sp) }
+                    TextButton(onClick = { clipboard.setText(AnnotatedString(ArtexExternal.SETUP_COMMAND)) }) { Text("نسخ أمر الإعداد", color = ARTEX_GOLD, fontSize = 12.sp) }
+                    if (ArtexLocal.panelPassword(prefs).isNotBlank()) {
+                        TextButton(onClick = { clipboard.setText(AnnotatedString(ArtexLocal.panelPassword(prefs))) }) { Text("نسخ كلمة مرور اللوحة", color = ARTEX_GOLD, fontSize = 12.sp) }
+                    }
+                }
+                pending?.let { p ->
+                    Text("طلب فحص من الوكيل: ${p.target}\n${p.goal}", color = Color.White, fontSize = 12.sp)
+                    Text("وافق فقط إن كنت تملك الهدف أو لديك إذن بفحصه.", color = ARTEX_MUTED, fontSize = 11.sp)
+                    Row {
+                        TextButton(enabled = !busy && running, onClick = {
+                            scope.launch {
+                                busy = true
+                                message = withContext(Dispatchers.IO) { ArtexLocal.approveScan(prefs) }
+                                pending = ArtexLocal.pending(prefs)
+                                busy = false
+                            }
+                        }) { Text("موافقة وبدء", color = ARTEX_GOLD) }
+                        TextButton(onClick = { ArtexLocal.rejectScan(prefs); pending = null }) { Text("رفض", color = ARTEX_GOLD) }
+                    }
+                }
+                if (live.isNotBlank()) Text(live, color = ARTEX_MUTED, fontSize = 11.sp)
                 if (message.isNotBlank()) {
                     Spacer(Modifier.height(6.dp))
                     Text(message, color = ARTEX_MUTED, fontSize = 11.sp)
@@ -139,7 +186,7 @@ fun ArtexScreen() {
                                 request: WebResourceRequest?
                             ): Boolean = false
                         }
-                        loadUrl(ArtexBridge.ENDPOINT)
+                        loadUrl(ArtexLocal.URL_BASE)
                     }
                 }
             )

@@ -41,9 +41,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import com.lion.ai.data.ArtexLocal
 import com.lion.ai.tools.McpServerControl
-import com.lion.ai.data.ArtexExternal
 import kotlinx.coroutines.delay
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -312,7 +310,6 @@ fun LocalEnvTab() {
             color = ENV_MUTED, fontSize = 11.sp
         )
         Spacer(Modifier.height(16.dp))
-        ArtexCard()
         Spacer(Modifier.height(16.dp))
         OpenCodeAuthCard()
         Spacer(Modifier.height(16.dp))
@@ -325,128 +322,3 @@ fun LocalEnvTab() {
     }
 }
 
-/** بطاقة ARTEX: يعمل عند الطلب فقط؛ أول تشغيل ينزّل ARTEX داخل بيئة Termux. */
-@Composable
-private fun ArtexCard() {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val termuxReady = TermuxEnv.ready(context)
-    var status by remember { mutableStateOf(ArtexLocal.status(context)) }
-    var message by remember { mutableStateOf("") }
-    var artexBusy by remember { mutableStateOf(false) }
-    val prefs = remember { SecurePrefs.get(context) }
-    var external by remember { mutableStateOf(prefs.getBoolean("artex_external", false)) }
-    var liveProgress by remember { mutableStateOf("") }
-    // هل يدعم proot المضمّن SysV IPC؟ PostgreSQL لا يعمل داخل proot بدونه.
-    var sysvipcOk by remember { mutableStateOf<Boolean?>(null) }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-
-    LaunchedEffect(external, termuxReady) {
-        sysvipcOk = if (!external && termuxReady) {
-            withContext(Dispatchers.IO) { TermuxEnv.sysvipcSupported(context) }
-        } else null
-    }
-
-    LaunchedEffect(artexBusy) {
-        while (artexBusy) {
-            liveProgress = ArtexLocal.progress
-            delay(700)
-        }
-    }
-
-    fun refresh() {
-        scope.launch {
-            status = withContext(Dispatchers.IO) { ArtexLocal.status(context) }
-        }
-    }
-
-    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = ENV_CARD)) {
-        Column(Modifier.padding(12.dp)) {
-            Text("ARTEX — وكيل فحص يعمل عند الطلب", color = Color.White, fontWeight = FontWeight.Bold)
-            Text(
-                "يشغّل ARTEX arm64 و PostgreSQL داخل بيئة Termux المحلية على 127.0.0.1:8787. " +
-                    "ينزّل عند أول استخدام (≈18MB) ويتوقف بزر إيقاف؛ لا يعمل في الخلفية بعدها.",
-                color = ENV_MUTED, fontSize = 11.sp
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(status.detail, color = ENV_GOLD, fontSize = 12.sp)
-            TextButton(
-                enabled = !artexBusy && !status.running,
-                onClick = {
-                    external = !external
-                    prefs.edit().putBoolean("artex_external", external).apply()
-                    message = ""
-                    refresh()
-                }
-            ) { Text(if (external) "وضع التشغيل: Termux الخارجي (تغيير)" else "وضع التشغيل: داخلي (تغيير)", color = ENV_GOLD, fontSize = 11.sp) }
-            if (external) {
-                Text("مرة واحدة: امنح الإذن، ثم انسخ الأمر ونفّذه في تطبيق Termux.", color = ENV_MUTED, fontSize = 11.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TextButton(onClick = { permission.launch(McpServerControl.PERMISSION) }) { Text("منح الإذن", color = ENV_GOLD, fontSize = 11.sp) }
-                    TextButton(onClick = { copyText(context, ArtexExternal.SETUP_COMMAND) }) { Text("نسخ أمر الإعداد", color = ENV_GOLD, fontSize = 11.sp) }
-                }
-            }
-            if (liveProgress.isNotBlank() && artexBusy) {
-                Text(liveProgress, color = ENV_MUTED, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-            }
-            if (!termuxReady && !external) {
-                Text("⚠️ ثبّت Termux أولاً من «الأدوات المطلوبة» أدناه، ثم عد إلى هنا.", color = ENV_MUTED, fontSize = 11.sp)
-            }
-            if (!external && termuxReady && sysvipcOk == false) {
-                Text(
-                    "⚠️ proot في هذا البناء لا يدعم SysV IPC، وPostgreSQL يتوقفه. بدّل الوضع إلى «Termux الخارجي».",
-                    color = Color(0xFFD0D0D0), fontSize = 11.sp
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                TextButton(
-                    enabled = (termuxReady || external) && !artexBusy,
-                    onClick = {
-                        scope.launch {
-                            artexBusy = true
-                            message = "⏳ تجهيز ARTEX وتشغيله…"
-                            val result = withContext(Dispatchers.IO) { ArtexLocal.startReport(context, SecurePrefs.get(context)) }
-                            message = result
-                            artexBusy = false
-                            refresh()
-                        }
-                    }
-                ) { Text(if (artexBusy) "جارٍ…" else "تشغيل", color = ENV_GOLD, fontSize = 11.sp) }
-                TextButton(
-                    enabled = !artexBusy && status.running,
-                    onClick = {
-                        scope.launch {
-                            artexBusy = true
-                            val result = withContext(Dispatchers.IO) { ArtexLocal.stopReport(context) }
-                            message = result
-                            artexBusy = false
-                            refresh()
-                        }
-                    }
-                ) { Text("إيقاف", color = ENV_GOLD, fontSize = 11.sp) }
-                TextButton(
-                    enabled = status.running,
-                    onClick = {
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ArtexLocal.URL_BASE)))
-                        }
-                    }
-                ) { Text("فتح اللوحة", color = ENV_GOLD, fontSize = 11.sp) }
-                TextButton(enabled = !artexBusy, onClick = { refresh() }) { Text("تحديث", color = ENV_GOLD, fontSize = 11.sp) }
-            }
-            if (status.running && status.setupToken.isNotBlank()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "رمز الإعداد الأول: ${status.setupToken}",
-                        color = Color.White, fontSize = 11.sp, fontFamily = FontFamily.Monospace,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(onClick = { copyText(context, status.setupToken) }) { Text("نسخ", color = ENV_GOLD, fontSize = 11.sp) }
-                }
-            }
-            if (message.isNotBlank()) {
-                Text(message, color = ENV_MUTED, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-            }
-        }
-    }
-}
