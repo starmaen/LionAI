@@ -18,6 +18,12 @@ class ArtexExternalTest {
     fun shellValuesAreQuoted() {
         assertEquals("'a'\\''b'", ArtexExternal.shellQuote("a'b"))
     }
+
+    @Test
+    fun longReportBodyIsNotTruncatedBelowTwentyThousandBytes() {
+        val long = "D|" + "x".repeat(19_000)
+        assertEquals(long, ArtexExternal.readReport(request("/abc", long), "abc"))
+    }
 }
 
 class ArtexScanGoalTest {

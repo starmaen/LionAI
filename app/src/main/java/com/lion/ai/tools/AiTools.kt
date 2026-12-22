@@ -524,6 +524,7 @@ object AiTools {
         Def("artex_stop", ToolGroup.SHELL, "{}", "إيقاف ARTEX", true),
         Def("artex_scan", ToolGroup.SHELL, "{\"target\":\"رابط أو نطاق\",\"goal\":\"المطلوب فحصه\"}", "تسجيل طلب فحص أمني لهدف يملكه المستخدم أو مأذون له؛ لا يبدأ إلا بموافقته في شاشة ARTEX", true),
         Def("artex_results", ToolGroup.SHELL, "{\"task_id\":\"\"}", "حالة ونتائج مهمة ARTEX؛ اترك task_id فارغاً لسرد المهام"),
+        Def("artex_diagnose", ToolGroup.SHELL, "{}", "تشخيص ARTEX عند فشل الاتصال: العمليات الحيّة، حالة PostgreSQL، وآخر أسطر السجلات"),
         Def("shell_which", ToolGroup.SHELL, """{"name":"git"}""", "التحقق من وجود أداة على الجهاز"),
         Def("toolchain_status", ToolGroup.SHELL, "{}", "حالة الحزم الأساسية (git/java/gradle/node/python/jq...) على الجهاز/الخادم"),
         Def("lion_engine", ToolGroup.SHELL, """{"action":"status|models|install|download|start|stop|test"}""", "محرّك Lion-1 المدمج داخل جهاز المستخدم (llama.cpp + GGUF): الحالة، النماذج، التثبيت، تنزيل النموذج، التشغيل/الإيقاف، واختبار فعلي. يعمل بلا مزوّد خلفي."),
@@ -2282,6 +2283,7 @@ object AiTools {
                 ArtexLocal.requestScan(ctx.prefs, args.optString("target"), args.optString("goal"))
             }
             "artex_results" -> withContext(Dispatchers.IO) { ArtexLocal.results(ctx.prefs, args.optString("task_id")) }
+            "artex_diagnose" -> withContext(Dispatchers.IO) { ArtexLocal.diagnoseReport(ctx.context) }
             "artex_stop" -> {
                 if (!ctx.allowWrite) throw IllegalArgumentException("إيقاف ARTEX يحتاج «السماح بالكتابة».")
                 withContext(Dispatchers.IO) { ArtexLocal.stopReport(ctx.context) }

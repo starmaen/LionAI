@@ -130,6 +130,14 @@ fun ArtexScreen() {
                     TextButton(enabled = !busy, onClick = { refresh() }) {
                         Text("🔄 تحديث", color = ARTEX_GOLD, fontSize = 12.sp)
                     }
+                    TextButton(enabled = !busy, onClick = {
+                        scope.launch {
+                            busy = true
+                            message = "⏳ تشخيص…"
+                            message = withContext(Dispatchers.IO) { ArtexLocal.diagnoseReport(context) }
+                            busy = false
+                        }
+                    }) { Text("🩺 تشخيص", color = ARTEX_GOLD, fontSize = 12.sp) }
                 }
                 Text("مرة واحدة: امنح الإذن، ثم انسخ أمر الإعداد ونفّذه في Termux.", color = ARTEX_MUTED, fontSize = 11.sp)
                 Row {

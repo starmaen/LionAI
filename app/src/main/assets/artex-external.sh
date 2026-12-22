@@ -7,17 +7,64 @@ mkdir -p "$B/data"
 say() { [ -n "${REPORT:-}" ] && curl -s -m 5 --data-binary "$1" "$REPORT" >/dev/null 2>&1; echo "$1"; }
 die() { say "E|$1"; exit 1; }
 
-if [ "$ACTION" = stop ]; then
+# يقتل كل عملية اسمها name عبر مسح /proc مباشرة: Termux لا يثبّت pkill/pgrep (procps)
+# افتراضياً، وكان سبب فشل الإيقاف الصامت سابقاً.
+kill_by_name() {
+  for p in /proc/[0-9]*; do
+    [ -r "$p/comm" ] || continue
+    [ "$(cat "$p/comm" 2>/dev/null)" = "$1" ] || continue
+    kill "${p#/proc/}" 2>/dev/null
+  done
+}
+
+kill_all() {
   [ -f "$B/artex.pid" ] && kill "$(cat "$B/artex.pid")" 2>/dev/null
-  # يشمل أي نسخة ARTEX شُغّلت يدوياً أو بالزر السابق. -x يطابق اسم العملية فقط.
-  pkill -x artex 2>/dev/null
+  kill_by_name artex
   pg_ctl -D "$PGD" stop -m fast >/dev/null 2>&1
+  kill_by_name postgres   # قاعدة من محاولة سابقة فشل إيقافها بلطف
   rm -f "$B/artex.pid"
+}
+
+if [ "$ACTION" = stop ]; then
+  kill_all
+  sleep 1
+  if curl -s -o /dev/null -m 2 http://127.0.0.1:8787/; then
+    die "ARTEX ما يزال يستجيب على 8787 (نسخة تعمل خارج Lion تماماً). نفّذ يدوياً في Termux: kill -9 \$(cat /proc/[0-9]*/stat 2>/dev/null | awk '\$2==\"(artex)\"{print \$1}')"
+  fi
   command -v termux-wake-unlock >/dev/null 2>&1 && termux-wake-unlock
+  say "OK|"
+  exit 0
+fi
+
+if [ "$ACTION" = diag ]; then
+  {
+    echo "== المنفذ 8787 =="
+    curl -s -o /dev/null -w 'HTTP %{http_code}\n' -m 3 http://127.0.0.1:8787/ || echo "لا يستجيب"
+    echo "== عمليات artex حيّة =="
+    found=0
+    for p in /proc/[0-9]*; do
+      [ -r "$p/comm" ] || continue
+      [ "$(cat "$p/comm" 2>/dev/null)" = artex ] || continue
+      found=1
+      echo "pid ${p#/proc/}: $(tr '\0' ' ' <"$p/cmdline" 2>/dev/null)"
+    done
+    [ "$found" = 0 ] && echo "لا توجد"
+    echo "== PostgreSQL =="
+    pg_ctl -D "$PGD" status 2>&1
+    echo "== آخر أسطر artex.log =="
+    tail -n 25 "$B/artex.log" 2>/dev/null
+    echo "== آخر أسطر postgresql.log =="
+    tail -n 15 "$B/postgresql.log" 2>/dev/null
+  } >"$B/diag.txt" 2>&1
+  say "D|$(cat "$B/diag.txt")"
   exit 0
 fi
 
 command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock
+# بداية نظيفة دائماً: يزيل أي نسخة قديمة/عالقة (يدوية أو من محاولة سابقة) قبل التشغيل،
+# فلا يُفحص بطريق الخطأ خادم غريب يستجيب على 8787 بقاعدة بيانات غير قاعدتنا.
+kill_all
+sleep 1
 if ! { initdb --version && unzip -v && command -v proot && [ -f "$PREFIX/etc/resolv.conf" ]; } >/dev/null 2>&1; then
   say "P|تثبيت postgresql و unzip و proot داخل Termux…"
   pkg install -y postgresql unzip proot resolv-conf >"$B/pkg.log" 2>&1 || die "فشل تثبيت الحزم: $(tail -5 "$B/pkg.log")"
