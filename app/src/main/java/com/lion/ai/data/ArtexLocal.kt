@@ -2,6 +2,7 @@ package com.lion.ai.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.lion.ai.tools.ShellResult
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
