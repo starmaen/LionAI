@@ -239,6 +239,7 @@ object ArtexLocal {
             // بدءاً من الجذر، فيفشل عند /data/data/com.termux (غير مربوط داخل proot).
             // القاعدة مكتملة فقط بوجود global/pg_control؛ PG_VERSION يُكتب مبكراً ويبقى
             // إن انقطع initdb. القاعدة الناقصة تُنقل جانباً (لا تُحذف) ثم تُهيّأ من جديد.
+            // أسطر STEP تحدد المرحلة التي توقف عندها التشغيل إن تعلّق بلا خطأ.
             val script = """
                 export PATH="${'$'}PREFIX/bin:${'$'}PATH"
                 PGDATA="${'$'}PREFIX/var/lib/postgresql"
@@ -252,13 +253,17 @@ object ArtexLocal {
                   [ -d "${'$'}PREFIX/var/lib" ] || mkdir -p "${'$'}PREFIX/var/lib"
                   mkdir -m 700 "${'$'}PGDATA" || { echo "PGDATA_MKDIR_FAILED"; exit 24; }
                   INITLOG="${'$'}PREFIX/var/log/initdb.log"
+                  echo "STEP 1: initdb"
                   initdb -D "${'$'}PGDATA" --no-locale --encoding=UTF8 >"${'$'}INITLOG" 2>&1 || { echo "INITDB_FAILED"; tail -25 "${'$'}INITLOG"; exit 21; }
                   if [ ! -s "${'$'}PGDATA/global/pg_control" ]; then echo "INITDB_INCOMPLETE"; tail -25 "${'$'}INITLOG"; exit 25; fi
                 fi
                 : > "${'$'}PREFIX/var/log/postgresql.log"
+                echo "STEP 2: pg_ctl start"
                 pg_ctl -D "${'$'}PGDATA" -l "${'$'}PREFIX/var/log/postgresql.log" -w start >/dev/null 2>&1 || { echo "PG_START_FAILED"; tail -20 "${'$'}PREFIX/var/log/postgresql.log"; exit 22; }
+                echo "STEP 3: psql role"
                 psql -d postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='artex'" | grep -q 1 || createuser -s artex
                 psql -d postgres -c "ALTER USER artex WITH PASSWORD 'artex123'" >/dev/null 2>&1
+                echo "STEP 4: psql database"
                 psql -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='artex'" | grep -q 1 || createdb -O artex artex
                 export ARTEX_PG_HOST=127.0.0.1
                 export ARTEX_PG_PORT=5432
@@ -271,6 +276,7 @@ object ArtexLocal {
                 export ARTEX_ALLOW_UNISOLATED=1
                 $envLines
                 cd "${'$'}HOME/artex/$DIR_NAME" || exit 23
+                echo "STEP 5: artex"
                 ./artex -addr 127.0.0.1:8787 -data "${'$'}HOME/artex/data" &
                 echo ${'$'}! > "${'$'}HOME/artex/artex.pid"
                 wait ${'$'}!
@@ -320,8 +326,10 @@ object ArtexLocal {
                 }
                 Thread.sleep(500)
             }
+            // ننسخ السجل قبل الإيقاف: stopInternal يمسحه.
+            val lastLog = tail.joinToString("\n").takeLast(2500)
             stopInternal(app)
-            return "⚠️ لم يستجب ARTEX خلال 3 دقائق؛ أوقفته لتحرير الذاكرة. آخر السجل:\n" + tail.joinToString("\n").takeLast(2500)
+            return "⚠️ لم يستجب ARTEX خلال 3 دقائق؛ أوقفته لتحرير الذاكرة. آخر السجل:\n" + lastLog
         } catch (e: Exception) {
             stopInternal(app)
             return "❌ تعذر تشغيل ARTEX: ${e.message ?: e.javaClass.simpleName}"
