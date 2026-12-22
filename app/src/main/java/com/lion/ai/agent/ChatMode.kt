@@ -231,6 +231,10 @@ object ContextProfiles {
             } else {
                 base.addAll(detected.filter { it in OPTIONAL_GROUP })
                 if (ToolGroup.GITHUB in detected && AiTools.githubReady(prefs)) base.add(ToolGroup.GITHUB)
+                // طلب ARTEX صريح يفتح أدوات التشغيل (artex_start/stop/status) في الوضع العام أيضاً.
+                if (Regex("(artex|ارتكس|آرتكس)", RegexOption.IGNORE_CASE).containsMatchIn(text)) {
+                    base.add(ToolGroup.SHELL)
+                }
             }
         }
         if (lean && !detectedAny) {

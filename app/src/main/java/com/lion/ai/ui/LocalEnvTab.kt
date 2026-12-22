@@ -2,6 +2,8 @@ package com.lion.ai.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -39,9 +41,12 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.lion.ai.data.ArtexLocal
 import com.lion.ai.data.DevToolStatus
 import com.lion.ai.data.LinuxEnv
 import com.lion.ai.data.LocalEnv
+import com.lion.ai.data.SecurePrefs
+import com.lion.ai.data.TermuxEnv
 import com.lion.ai.data.WorkspaceReport
 import com.lion.ai.providers.OpenCodeExtrasCard
 import com.lion.ai.providers.OpenCodeLocal
@@ -302,6 +307,8 @@ fun LocalEnvTab() {
             color = ENV_MUTED, fontSize = 11.sp
         )
         Spacer(Modifier.height(16.dp))
+        ArtexCard()
+        Spacer(Modifier.height(16.dp))
         OpenCodeAuthCard()
         Spacer(Modifier.height(16.dp))
         OpenCodeExtrasCard()
@@ -310,5 +317,90 @@ fun LocalEnvTab() {
         Spacer(Modifier.height(16.dp))
         LionTerminal()
         Spacer(Modifier.height(24.dp))
+    }
+}
+
+/** بطاقة ARTEX: يعمل عند الطلب فقط؛ أول تشغيل ينزّل ARTEX داخل بيئة Termux. */
+@Composable
+private fun ArtexCard() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val termuxReady = TermuxEnv.ready(context)
+    var status by remember { mutableStateOf(ArtexLocal.status(context)) }
+    var message by remember { mutableStateOf("") }
+    var artexBusy by remember { mutableStateOf(false) }
+
+    fun refresh() {
+        scope.launch {
+            status = withContext(Dispatchers.IO) { ArtexLocal.status(context) }
+        }
+    }
+
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = ENV_CARD)) {
+        Column(Modifier.padding(12.dp)) {
+            Text("ARTEX — وكيل فحص يعمل عند الطلب", color = Color.White, fontWeight = FontWeight.Bold)
+            Text(
+                "يشغّل ARTEX arm64 و PostgreSQL داخل بيئة Termux المحلية على 127.0.0.1:8787. " +
+                    "ينزّل عند أول استخدام (≈18MB) ويتوقف بزر إيقاف؛ لا يعمل في الخلفية بعدها.",
+                color = ENV_MUTED, fontSize = 11.sp
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(status.detail, color = ENV_GOLD, fontSize = 12.sp)
+            if (ArtexLocal.progress.isNotBlank() && artexBusy) {
+                Text(ArtexLocal.progress, color = ENV_MUTED, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+            }
+            if (!termuxReady) {
+                Text("⚠️ ثبّت Termux أولاً من «الأدوات المطلوبة» أدناه، ثم عد إلى هنا.", color = ENV_MUTED, fontSize = 11.sp)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextButton(
+                    enabled = termuxReady && !artexBusy,
+                    onClick = {
+                        scope.launch {
+                            artexBusy = true
+                            message = "⏳ تجهيز ARTEX وتشغيله…"
+                            val result = withContext(Dispatchers.IO) { ArtexLocal.startReport(context, SecurePrefs.get(context)) }
+                            message = result
+                            artexBusy = false
+                            refresh()
+                        }
+                    }
+                ) { Text(if (artexBusy) "جارٍ…" else "تشغيل", color = ENV_GOLD, fontSize = 11.sp) }
+                TextButton(
+                    enabled = !artexBusy && status.running,
+                    onClick = {
+                        scope.launch {
+                            artexBusy = true
+                            val result = withContext(Dispatchers.IO) { ArtexLocal.stopReport(context) }
+                            message = result
+                            artexBusy = false
+                            refresh()
+                        }
+                    }
+                ) { Text("إيقاف", color = ENV_GOLD, fontSize = 11.sp) }
+                TextButton(
+                    enabled = status.running,
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ArtexLocal.URL_BASE)))
+                        }
+                    }
+                ) { Text("فتح اللوحة", color = ENV_GOLD, fontSize = 11.sp) }
+                TextButton(enabled = !artexBusy, onClick = { refresh() }) { Text("تحديث", color = ENV_GOLD, fontSize = 11.sp) }
+            }
+            if (status.running && status.setupToken.isNotBlank()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "رمز الإعداد الأول: ${status.setupToken}",
+                        color = Color.White, fontSize = 11.sp, fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = { copyText(context, status.setupToken) }) { Text("نسخ", color = ENV_GOLD, fontSize = 11.sp) }
+                }
+            }
+            if (message.isNotBlank()) {
+                Text(message, color = ENV_MUTED, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+            }
+        }
     }
 }

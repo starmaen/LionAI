@@ -3902,6 +3902,30 @@
   "connector": null
  },
  {
+  "name": "artex_status",
+  "group": "shell",
+  "args": {},
+  "description": "حالة ARTEX المحلي على الهاتف (يعمل عند الطلب فقط داخل Termux): مثبّت؟ يعمل؟ الرابط ورمز الإعداد الأول إن وُجد",
+  "write": false,
+  "connector": null
+ },
+ {
+  "name": "artex_start",
+  "group": "shell",
+  "args": {},
+  "description": "تشغيل ARTEX المحلي عند الطلب: ينزّل عند أول استخدام، يشغّل PostgreSQL وARTEX على 127.0.0.1:8787. يحتاج بيئة Termux مثبّتة",
+  "write": true,
+  "connector": null
+ },
+ {
+  "name": "artex_stop",
+  "group": "shell",
+  "args": {},
+  "description": "إيقاف ARTEX وPostgreSQL المحليين وتحرير الذاكرة",
+  "write": true,
+  "connector": null
+ },
+ {
   "name": "shell_which",
   "group": "shell",
   "args": {

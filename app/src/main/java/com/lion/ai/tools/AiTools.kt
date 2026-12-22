@@ -35,6 +35,7 @@ import com.lion.ai.core.ContextBuilder
 import com.lion.ai.core.LionEngine
 import com.lion.ai.core.PermissionReason
 import com.lion.ai.core.UnifiedDiff
+import com.lion.ai.data.ArtexLocal
 import com.lion.ai.data.CheckpointStore
 import com.lion.ai.data.DependencyAudit
 import com.lion.ai.data.FileDelivery
@@ -518,6 +519,9 @@ object AiTools {
         Def("code_run", ToolGroup.SHELL, """{"language":"javascript","code":"console.log('ok')","timeout_sec":30}""", "تشغيل JavaScript/TypeScript أو Shell أو SQL وإرجاع stdout/stderr", true),
         Def("termux_run", ToolGroup.SHELL, """{"command":"pkg install -y python","cwd":"","timeout_sec":300}""", "تشغيل أي أمر داخل بيئة Termux المثبّتة في التطبيق (pkg/apt/dpkg/python/node/git/curl...). أداة مشتركة لكل المزودين؛ إن لم تكن Termux مثبّتة فاستدعِ termux_status لمعرفة السبب", true),
         Def("termux_status", ToolGroup.SHELL, "{}", "حالة بيئة Termux داخل التطبيق: مثبّتة؟ الإصدار؟ المساحة الحرة؟ مع تشخيص حقيقي سريع"),
+        Def("artex_status", ToolGroup.SHELL, "{}", "حالة ARTEX المحلي على الهاتف (يعمل عند الطلب فقط داخل Termux): مثبّت؟ يعمل؟ الرابط ورمز الإعداد الأول إن وُجد"),
+        Def("artex_start", ToolGroup.SHELL, "{}", "تشغيل ARTEX المحلي عند الطلب: ينزّل عند أول استخدام، يشغّل PostgreSQL وARTEX على 127.0.0.1:8787. يحتاج بيئة Termux مثبّتة", true),
+        Def("artex_stop", ToolGroup.SHELL, "{}", "إيقاف ARTEX وPostgreSQL المحليين وتحرير الذاكرة", true),
         Def("shell_which", ToolGroup.SHELL, """{"name":"git"}""", "التحقق من وجود أداة على الجهاز"),
         Def("toolchain_status", ToolGroup.SHELL, "{}", "حالة الحزم الأساسية (git/java/gradle/node/python/jq...) على الجهاز/الخادم"),
         Def("lion_engine", ToolGroup.SHELL, """{"action":"status|models|install|download|start|stop|test"}""", "محرّك Lion-1 المدمج داخل جهاز المستخدم (llama.cpp + GGUF): الحالة، النماذج، التثبيت، تنزيل النموذج، التشغيل/الإيقاف، واختبار فعلي. يعمل بلا مزوّد خلفي."),
@@ -767,6 +771,7 @@ object AiTools {
         val wantsTools = Regex("(أداة|اداة|أدوات|ادوات|tool|tools|وكيل|agent)").containsMatchIn(t)
         val shell = Regex(
             "(gradle|gradlew|assemble|apk|sdkmanager|adb|jdk|ndk|termux|pip3|npm run|toolchain|" +
+                "artex|ارتكس|آرتكس|" +
                 "android_build|بناء محلي|نفذ امر|نفذ أمر|shell|bash|sh\\\\b|تثبيت حزمه|تثبيت حزمة)"
         )
         if (shell.containsMatchIn(t) || ToolGroup.CODE in groups) groups.add(ToolGroup.SHELL)
@@ -2265,6 +2270,15 @@ object AiTools {
                 }
             }
             "termux_status" -> termuxStatusReport(ctx)
+            "artex_status" -> ArtexLocal.statusReport(ctx.context)
+            "artex_start" -> {
+                if (!ctx.allowWrite) throw IllegalArgumentException("تشغيل ARTEX يحتاج «السماح بالكتابة».")
+                withContext(Dispatchers.IO) { ArtexLocal.startReport(ctx.context, ctx.prefs) }
+            }
+            "artex_stop" -> {
+                if (!ctx.allowWrite) throw IllegalArgumentException("إيقاف ARTEX يحتاج «السماح بالكتابة».")
+                withContext(Dispatchers.IO) { ArtexLocal.stopReport(ctx.context) }
+            }
             "code_run" -> {
                 val path = args.optString("path").trim()
                 val result = if (path.isNotBlank() && args.optString("code").isBlank()) {
