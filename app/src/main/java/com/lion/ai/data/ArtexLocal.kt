@@ -235,12 +235,16 @@ object ArtexLocal {
             // 3) تشغيل PostgreSQL ثم ARTEX في عملية Termux واحدة تبقى حية طالما ARTEX يعمل
             val env = llmEnv(prefs)
             val envLines = env.joinToString("\n") { (k, v) -> "export $k=${q(v)}" }
+            // مجلد البيانات يُنشأ قبل initdb: إن كان غائباً يحاول initdb إنشاء كل أجزاء المسار
+            // بدءاً من الجذر، فيفشل عند /data/data/com.termux (غير مربوط داخل proot).
             val script = """
                 export PATH="${'$'}PREFIX/bin:${'$'}PATH"
                 PGDATA="${'$'}PREFIX/var/lib/postgresql"
                 mkdir -p "${'$'}PREFIX/var/log" "${'$'}HOME/artex/data"
                 if [ ! -f "${'$'}PGDATA/PG_VERSION" ]; then
                   rm -rf "${'$'}PGDATA"
+                  [ -d "${'$'}PREFIX/var/lib" ] || mkdir -p "${'$'}PREFIX/var/lib"
+                  mkdir -m 700 "${'$'}PGDATA" || { echo "PGDATA_MKDIR_FAILED"; exit 24; }
                   INITLOG="${'$'}PREFIX/var/log/initdb.log"
                   initdb -D "${'$'}PGDATA" --no-locale --encoding=UTF8 >"${'$'}INITLOG" 2>&1 || { echo "INITDB_FAILED"; tail -25 "${'$'}INITLOG"; exit 21; }
                 fi
