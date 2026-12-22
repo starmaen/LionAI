@@ -19,3 +19,11 @@ class ArtexExternalTest {
         assertEquals("'a'\\''b'", ArtexExternal.shellQuote("a'b"))
     }
 }
+
+class ArtexScanGoalTest {
+    @Test
+    fun goalNamesTheTargetAndIsLongEnough() {
+        val goal = ArtexLocal.scanGoal("example.test", "")
+        org.junit.Assert.assertTrue(goal.length >= 80 && goal.contains("example.test"))
+    }
+}
