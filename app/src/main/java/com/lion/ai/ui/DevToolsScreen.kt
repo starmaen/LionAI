@@ -121,7 +121,8 @@ fun DevToolsScreen(
                 "code" -> CodeToolTab(context)
                 "manager" -> ToolManagerTab(prefs, onOpenGitHub, onOpenSettings)
                 "audit" -> ToolAuditTab()
-                "env" -> LocalEnvTab()
+                                "env" -> LocalEnvTab()
+                "artex" -> ArtexScreen()
                 "boot" -> androidx.compose.foundation.layout.Column(
                     Modifier.verticalScroll(rememberScrollState()).padding(12.dp)
                 ) { BootToolCard() }
@@ -144,7 +145,8 @@ private fun ToolsHome(
         item {
             ToolCard("🌐", "متصفح الويب", "جلب صفحة، استخراج النص والأكواد والروابط والصور، استدعاء API، وتنزيل ملفات") { onTab("web") }
             ToolCard("🐙", "GitHub Explorer", "استعراض المستودعات، الشجرة، الملفات، README، الفروع، Issues، PRs، Actions") { onOpenGitHub() }
-            ToolCard("🖥️", "البيئة المحلية", "فحص مساحة العمل، تثبيت الأدوات، ربط مزودات OpenCode، وTerminal حقيقي") { onTab("env") }
+                        ToolCard("🖥️", "البيئة المحلية", "فحص مساحة العمل، تثبيت الأدوات، ربط مزودات OpenCode، وTerminal حقيقي") { onTab("env") }
+            ToolCard("🛡️", "ARTEX", "تشغيل وإيقاف خادم ARTEX في Termux وفتح واجهته داخل التطبيق") { onTab("artex") }
             ToolCard("📦", "صور Boot / Recovery", "فك boot.img وrecovery.img، تعديل cmdline وramdisk، ثم إعادة التركيب وتنزيل الناتج") { onTab("boot") }
             ToolCard("📁", "قارئ الملفات", "قراءة وكتابة ملفات مساحة العمل، CSV، JSON، ZIP، وحفظ التعديلات") { onTab("files") }
             ToolCard("🗄️", "قواعد البيانات", "إنشاء SQLite، تنفيذ SQL، عرض المخطط، استيراد/تصدير JSON") { onTab("db") }
