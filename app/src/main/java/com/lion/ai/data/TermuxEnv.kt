@@ -37,6 +37,19 @@ internal fun isTermuxExecutable(entryName: String): Boolean =
         entryName.startsWith("lib/apt/apt-helper") || entryName.startsWith("lib/apt/methods")
 
 /**
+ * أعلام proot لبيئة Termux.
+ *
+ * `--sysvipc` إلزامي لتشغيل PostgreSQL: نواة أندرويد بلا SysV IPC (shmget/semget)، فيتوقف
+ * `initdb` عند سطر «selecting dynamic shared memory implementation ... mmap» بلا نهاية.
+ * proot يوفّر محاكاة لهذه الاستدعاءات، وبلا هذا العلم تبقى القاعدة غير مهيّأة أبداً.
+ */
+internal fun termuxProotFlags(sysvipc: Boolean): List<String> = buildList {
+    add("--kill-on-exit")
+    add("--link2symlink")
+    if (sysvipc) add("--sysvipc")
+}
+
+/**
  * يجهّز المسارات التي تتوقعها الأدوات خارج usr وhome ويعيد وسائط الربط الخاصة بها:
  * - apt في Termux يحفظ الحزم في /data/data/com.termux/cache، وغيابه يُفشل كل تثبيت
  *   برسالة «archives/partial is missing».
@@ -155,7 +168,7 @@ object TermuxEnv {
         val proot = File(context.applicationInfo.nativeLibraryDir, "libproot.so").absolutePath
         val cwd = (hostCwd ?: FileTools.root(context)).absolutePath
         return listOf(
-            proot, "--kill-on-exit", "--link2symlink",
+            proot, *termuxProotFlags(sysvipcSupported(context)).toTypedArray(),
             "-b", prefix(context).absolutePath + ":" + PREFIX_GUEST,
             "-b", home(context).absolutePath + ":" + HOME_GUEST,
             *prepareTermuxExtraBinds(base(context)).toTypedArray(),
@@ -166,6 +179,33 @@ object TermuxEnv {
             "ANDROID_ROOT=/system", "ANDROID_DATA=/data",
             "$PREFIX_GUEST/bin/sh", "-c", script
         )
+    }
+
+    @Volatile private var sysvipcSupport: Boolean? = null
+
+    /**
+     * هل يدعم proot المضمّن `--sysvipc`؟ يُفحص مرة واحدة ويُخزَّن.
+     *
+     * الفحص من نص `proot --help` لا بتشغيل أمر: تمرير علم غير مدعوم يُفشل كل تشغيل لاحق،
+     * والنسخة المضمّنة في APK قد تكون أقدم من التي تدعمه على جهاز المستخدم.
+     */
+    fun sysvipcSupported(context: Context): Boolean {
+        sysvipcSupport?.let { return it }
+        val libDir = context.applicationInfo.nativeLibraryDir
+        val supported = runCatching {
+            val tmp = File(base(context), "proot-tmp").apply { mkdirs() }
+            val builder = ProcessBuilder(File(libDir, "libproot.so").absolutePath, "--help")
+                .redirectErrorStream(true)
+            builder.environment().putAll(prootProcessEnvironment(libDir))
+            builder.environment()["PROOT_LOADER"] = File(libDir, "libproot-loader.so").absolutePath
+            builder.environment()["PROOT_TMP_DIR"] = tmp.absolutePath
+            val process = builder.start()
+            val out = process.inputStream.bufferedReader().use { it.readText() }
+            process.waitFor(15, TimeUnit.SECONDS)
+            "--sysvipc" in out
+        }.getOrDefault(false)
+        sysvipcSupport = supported
+        return supported
     }
 
     /** يبدأ عملية داخل Termux (stderr مدموج في stdout). */
@@ -179,23 +219,36 @@ object TermuxEnv {
         builder.environment()["PROOT_LOADER"] = File(libDir, "libproot-loader.so").absolutePath
         builder.environment()["PROOT_TMP_DIR"] = tmp.absolutePath
         builder.environment()["PROOT_NO_SECCOMP"] = "1"
+        // محاكاة SysV shm في proot تستخدم libandroid-shmem، وفيه تعليق معروف عند إعادة
+        // استخدام مفتاح بعد IPC_RMID — وهو ما يفعله initdb فيتوقف بلا نهاية. هذا المتغير
+        // يستعمل جدول shm الداخلي لـproot بدلاً منها.
+        builder.environment()["PROOT_DONT_SHARE_LIBANDROID_SHMEM"] = "1"
         return builder.start()
     }
 
+    /**
+     * يشغّل سكربتاً وينتظر نهايته.
+     *
+     * `stallSec` سقف الصمت: إن لم تصل أي مخرجات لهذه المدة تُقتل العملية. يعالج التعليق
+     * الصامت (مثل initdb تحت proot) بدل انتظار المهلة الكاملة بلا فائدة.
+     */
     fun run(
         context: Context,
         script: String,
         timeoutSec: Int = 120,
         hostCwd: File? = null,
+        stallSec: Int = 0,
         onLine: ((String) -> Unit)? = null
     ): ShellResult {
         val started = System.currentTimeMillis()
         return try {
             val process = start(context, script, hostCwd)
             val out = StringBuilder()
+            val lastLineAt = java.util.concurrent.atomic.AtomicLong(started)
             val reader = thread(start = true, name = "lion-termux-reader") {
                 process.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
                     lines.forEach { line ->
+                        lastLineAt.set(System.currentTimeMillis())
                         synchronized(out) {
                             out.append(line).append('\n')
                             if (out.length > 40_000) out.delete(0, out.length - 30_000)
@@ -204,14 +257,29 @@ object TermuxEnv {
                     }
                 }
             }
-            val finished = process.waitFor(timeoutSec.coerceIn(5, 1800).toLong(), TimeUnit.SECONDS)
+            var stalled = false
+            var finished = false
+            val deadline = started + timeoutSec.coerceIn(5, 1800) * 1000L
+            while (true) {
+                if (process.waitFor(500, TimeUnit.MILLISECONDS)) {
+                    finished = true
+                    break
+                }
+                val now = System.currentTimeMillis()
+                if (stallSec > 0 && now - lastLineAt.get() > stallSec * 1000L) {
+                    stalled = true
+                    break
+                }
+                if (now > deadline) break
+            }
             if (!finished) process.destroyForcibly()
             reader.join(2000)
             val code = runCatching { process.exitValue() }.getOrDefault(if (finished) 1 else 124)
             val text = synchronized(out) { out.toString() }
+            val note = if (stalled) "⏱️ توقف التنفيذ بلا أي مخرجات ${stallSec} ثانية؛ أُنهي.\n" else ""
             ShellResult(
                 ok = finished && code == 0,
-                output = if (text.isBlank()) "(لا مخرجات)" else text,
+                output = note + if (text.isBlank()) "(لا مخرجات)" else text,
                 exitCode = code,
                 elapsedMs = System.currentTimeMillis() - started,
                 timedOut = !finished

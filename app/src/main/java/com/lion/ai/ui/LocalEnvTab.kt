@@ -337,7 +337,15 @@ private fun ArtexCard() {
     val prefs = remember { SecurePrefs.get(context) }
     var external by remember { mutableStateOf(prefs.getBoolean("artex_external", false)) }
     var liveProgress by remember { mutableStateOf("") }
+    // هل يدعم proot المضمّن SysV IPC؟ PostgreSQL لا يعمل داخل proot بدونه.
+    var sysvipcOk by remember { mutableStateOf<Boolean?>(null) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    LaunchedEffect(external, termuxReady) {
+        sysvipcOk = if (!external && termuxReady) {
+            withContext(Dispatchers.IO) { TermuxEnv.sysvipcSupported(context) }
+        } else null
+    }
 
     LaunchedEffect(artexBusy) {
         while (artexBusy) {
@@ -383,6 +391,12 @@ private fun ArtexCard() {
             }
             if (!termuxReady && !external) {
                 Text("⚠️ ثبّت Termux أولاً من «الأدوات المطلوبة» أدناه، ثم عد إلى هنا.", color = ENV_MUTED, fontSize = 11.sp)
+            }
+            if (!external && termuxReady && sysvipcOk == false) {
+                Text(
+                    "⚠️ proot في هذا البناء لا يدعم SysV IPC، وPostgreSQL يتوقفه. بدّل الوضع إلى «Termux الخارجي».",
+                    color = Color(0xFFD0D0D0), fontSize = 11.sp
+                )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 TextButton(

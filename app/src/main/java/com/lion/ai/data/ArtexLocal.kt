@@ -173,6 +173,14 @@ object ArtexLocal {
         if (!TermuxEnv.ready(app)) {
             return "❌ Termux غير مثبّتة. ثبّتها أولاً من «البيئة المحلية ← الأدوات المطلوبة ← Termux» ثم أعد المحاولة."
         }
+        // PostgreSQL يطلب SysV IPC (shmget/semget)، ونواة أندرويد لا توفّره. يوفّره proot
+        // بعلم --sysvipc؛ وبدونه يتوقف initdb عند «selecting dynamic shared memory» بلا نهاية.
+        if (!TermuxEnv.sysvipcSupported(app)) {
+            return "❌ proot المضمّن في هذا البناء لا يدعم --sysvipc، وبلا هذا الدعم لا يمكن تشغيل " +
+                "PostgreSQL داخل التطبيق (يتوقف initdb بلا نهاية).\n" +
+                "• الحل: بدّل «وضع التشغيل» إلى «Termux الخارجي» ثم شغّل ARTEX من هناك.\n" +
+                "• أو ثبّت بناء LionAI أحدث يحتوي proot بدعم SysV IPC."
+        }
         if (isRunning()) {
             return "⚠️ ARTEX يعمل بالفعل على $URL_BASE.\n" +
                 (if (setupToken.isNotBlank()) "رمز الإعداد الأول: $setupToken\n" else "") +
@@ -274,13 +282,19 @@ object ArtexLocal {
                 [ -s "${'$'}PGDATA/global/pg_control" ] || exit 25
             """.trimIndent()
             progress = "🗄️ تهيئة قاعدة البيانات (أول مرة، قد تستغرق عدة دقائق)…"
-            val init = TermuxEnv.run(app, initScript, 1200, home) { line ->
+            // stallSec: تعليق صامت في initdb (مشكلة shared memory) يُكتشف خلال 4 دقائق
+            // بدل انتظار 20 دقيقة كاملة كما كان يحدث.
+            val init = TermuxEnv.run(app, initScript, 900, home, stallSec = 240) { line ->
                 if (line.isNotBlank()) progress = "🗄️ initdb: " + line.take(200)
             }
             if (!init.ok) {
-                val why = if (init.timedOut) "تجاوز 20 دقيقة" else "exit ${init.exitCode}"
+                val why = when {
+                    init.timedOut -> "توقف بلا مخرجات (تعليق)"
+                    else -> "exit ${init.exitCode}"
+                }
                 return "❌ فشلت تهيئة قاعدة البيانات ($why):\n" + init.output.takeLast(2000) +
-                    "\n\nيمكنك التحويل إلى «Termux الخارجي» من زر وضع التشغيل."
+                    "\n\nإن توقفت عند سطر shared memory فالمشكلة في محاكاة SysV IPC داخل proot. " +
+                    "جرّب «وضع التشغيل ← Termux الخارجي» ثم أعد المحاولة."
             }
 
             // 3) تشغيل PostgreSQL ثم ARTEX في عملية Termux واحدة تبقى حية طالما ARTEX يعمل
@@ -293,7 +307,13 @@ object ArtexLocal {
                 mkdir -p "${'$'}PREFIX/var/log" "${'$'}HOME/artex/data"
                 : > "${'$'}PREFIX/var/log/postgresql.log"
                 echo "STEP 2: pg_ctl start"
-                pg_ctl -D "${'$'}PGDATA" -l "${'$'}PREFIX/var/log/postgresql.log" -w start >/dev/null 2>&1 || { echo "PG_START_FAILED"; tail -20 "${'$'}PREFIX/var/log/postgresql.log"; exit 22; }
+                pg_ctl -D "${'$'}PGDATA" -l "${'$'}PREFIX/var/log/postgresql.log" -w start >/dev/null 2>&1 || {
+                  # قفل قديم من تشغيل أُنهي بالقوة يمنع البدء في كل محاولة تالية.
+                  rm -f "${'$'}PGDATA/postmaster.pid"
+                  pg_ctl -D "${'$'}PGDATA" -l "${'$'}PREFIX/var/log/postgresql.log" -w start >/dev/null 2>&1 || {
+                    echo "PG_START_FAILED"; tail -20 "${'$'}PREFIX/var/log/postgresql.log"; exit 22;
+                  }
+                }
                 echo "STEP 3: psql role"
                 psql -d postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='artex'" | grep -q 1 || createuser -s artex
                 psql -d postgres -c "ALTER USER artex WITH PASSWORD 'artex123'" >/dev/null 2>&1
