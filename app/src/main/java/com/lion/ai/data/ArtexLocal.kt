@@ -158,16 +158,18 @@ object ArtexLocal {
         try {
             // 1) حزم Termux (مرة واحدة)
             progress = "فحص حزم Termux (postgresql, curl, unzip)…"
+            // نشغّل الأدوات فعلياً: وجود الملف لا يعني أن مكتباته (مثل ICU) سليمة.
             val probe = TermuxEnv.run(
                 app,
-                "command -v initdb >/dev/null 2>&1 && command -v pg_ctl >/dev/null 2>&1 && " +
-                    "command -v psql >/dev/null 2>&1 && command -v unzip >/dev/null 2>&1",
+                "initdb --version >/dev/null 2>&1 && pg_ctl --version >/dev/null 2>&1 && " +
+                    "psql --version >/dev/null 2>&1 && command -v unzip >/dev/null 2>&1",
                 60, home
             )
             if (!probe.ok) {
                 progress = "📦 تثبيت postgresql و curl و unzip داخل Termux…"
                 // لا نستخدم pkg: فهو يبدّل المرايا ويختار مرآة قد تفشل. نستخدم apt مباشرة،
                 // وإن فشل نجرب مرايا معروفة واحدة بعد الأخرى.
+                // full-upgrade أولاً: Termux لا تدعم الترقية الجزئية، وقد تنكسر المكتبات.
                 val pkgScript = """
                     export PATH="${'$'}PREFIX/bin:${'$'}PATH"
                     set_mirror() {
@@ -177,8 +179,12 @@ object ArtexLocal {
                         echo "deb ${'$'}1 stable main" > "${'$'}PREFIX/etc/apt/sources.list"
                       fi
                     }
+                    install_all() {
+                      apt-get full-upgrade -y -o Dpkg::Options::=--force-confnew &&
+                        apt-get install -y -o Dpkg::Options::=--force-confnew postgresql curl unzip
+                    }
                     apt-get update -o Acquire::Retries=2 >/dev/null 2>&1 || true
-                    if apt-get install -y -o Dpkg::Options::=--force-confnew postgresql curl unzip; then
+                    if install_all; then
                       exit 0
                     fi
                     echo "APT_INSTALL_RETRY_WITH_OTHER_MIRRORS"
@@ -186,14 +192,14 @@ object ArtexLocal {
                       if curl -fsI --connect-timeout 8 --max-time 15 "${'$'}m/dists/stable/Release" >/dev/null 2>&1; then
                         echo "Using mirror: ${'$'}m"
                         set_mirror "${'$'}m"
-                        if apt-get update -o Acquire::Retries=2 && apt-get install -y -o Dpkg::Options::=--force-confnew postgresql curl unzip; then
+                        if apt-get update -o Acquire::Retries=2 && install_all; then
                           exit 0
                         fi
                       fi
                     done
                     exit 1
                 """.trimIndent()
-                val pkg = TermuxEnv.run(app, pkgScript, 1200, home)
+                val pkg = TermuxEnv.run(app, pkgScript, 1800, home)
                 if (!pkg.ok) {
                     return "❌ فشل تثبيت حزم Termux (exit ${pkg.exitCode}):\n" + pkg.output.takeLast(2500)
                 }
@@ -235,7 +241,8 @@ object ArtexLocal {
                 mkdir -p "${'$'}PREFIX/var/log" "${'$'}HOME/artex/data"
                 if [ ! -f "${'$'}PGDATA/PG_VERSION" ]; then
                   rm -rf "${'$'}PGDATA"
-                  initdb -D "${'$'}PGDATA" >/dev/null 2>&1 || { echo "INITDB_FAILED"; exit 21; }
+                  INITLOG="${'$'}PREFIX/var/log/initdb.log"
+                  initdb -D "${'$'}PGDATA" --no-locale --encoding=UTF8 >"${'$'}INITLOG" 2>&1 || { echo "INITDB_FAILED"; tail -25 "${'$'}INITLOG"; exit 21; }
                 fi
                 pg_ctl -D "${'$'}PGDATA" -l "${'$'}PREFIX/var/log/postgresql.log" -w start >/dev/null 2>&1 || { echo "PG_START_FAILED"; tail -20 "${'$'}PREFIX/var/log/postgresql.log"; exit 22; }
                 psql -d postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='artex'" | grep -q 1 || createuser -s artex
@@ -261,7 +268,7 @@ object ArtexLocal {
             progress = "🚀 تشغيل PostgreSQL و ARTEX…"
             val process = TermuxEnv.start(app, script, home)
             server = process
-            thread(name = "artex-log", isDaemon = true) {
+            val logReader = thread(name = "artex-log", isDaemon = true) {
                 runCatching {
                     process.inputStream.bufferedReader().useLines { lines ->
                         lines.forEach { line ->
@@ -295,6 +302,7 @@ object ArtexLocal {
                 }
                 if (!process.isAlive) {
                     server = null
+                    logReader.join(2000) // حتى لا تضيع أسطر الخطأ الأخيرة
                     return "❌ توقف ARTEX قبل أن يصبح جاهزاً (exit ${runCatching { process.exitValue() }.getOrNull()}):\n" +
                         tail.joinToString("\n").takeLast(2500)
                 }
