@@ -237,17 +237,25 @@ object ArtexLocal {
             val envLines = env.joinToString("\n") { (k, v) -> "export $k=${q(v)}" }
             // مجلد البيانات يُنشأ قبل initdb: إن كان غائباً يحاول initdb إنشاء كل أجزاء المسار
             // بدءاً من الجذر، فيفشل عند /data/data/com.termux (غير مربوط داخل proot).
+            // القاعدة مكتملة فقط بوجود global/pg_control؛ PG_VERSION يُكتب مبكراً ويبقى
+            // إن انقطع initdb. القاعدة الناقصة تُنقل جانباً (لا تُحذف) ثم تُهيّأ من جديد.
             val script = """
                 export PATH="${'$'}PREFIX/bin:${'$'}PATH"
                 PGDATA="${'$'}PREFIX/var/lib/postgresql"
                 mkdir -p "${'$'}PREFIX/var/log" "${'$'}HOME/artex/data"
-                if [ ! -f "${'$'}PGDATA/PG_VERSION" ]; then
+                if [ ! -s "${'$'}PGDATA/global/pg_control" ]; then
+                  if [ -f "${'$'}PGDATA/PG_VERSION" ]; then
+                    rm -rf "${'$'}PGDATA.broken"
+                    mv "${'$'}PGDATA" "${'$'}PGDATA.broken"
+                  fi
                   rm -rf "${'$'}PGDATA"
                   [ -d "${'$'}PREFIX/var/lib" ] || mkdir -p "${'$'}PREFIX/var/lib"
                   mkdir -m 700 "${'$'}PGDATA" || { echo "PGDATA_MKDIR_FAILED"; exit 24; }
                   INITLOG="${'$'}PREFIX/var/log/initdb.log"
                   initdb -D "${'$'}PGDATA" --no-locale --encoding=UTF8 >"${'$'}INITLOG" 2>&1 || { echo "INITDB_FAILED"; tail -25 "${'$'}INITLOG"; exit 21; }
+                  if [ ! -s "${'$'}PGDATA/global/pg_control" ]; then echo "INITDB_INCOMPLETE"; tail -25 "${'$'}INITLOG"; exit 25; fi
                 fi
+                : > "${'$'}PREFIX/var/log/postgresql.log"
                 pg_ctl -D "${'$'}PGDATA" -l "${'$'}PREFIX/var/log/postgresql.log" -w start >/dev/null 2>&1 || { echo "PG_START_FAILED"; tail -20 "${'$'}PREFIX/var/log/postgresql.log"; exit 22; }
                 psql -d postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='artex'" | grep -q 1 || createuser -s artex
                 psql -d postgres -c "ALTER USER artex WITH PASSWORD 'artex123'" >/dev/null 2>&1
