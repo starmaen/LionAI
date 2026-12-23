@@ -1,10 +1,5 @@
 package com.lion.ai.web
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 
 /**
@@ -12,7 +7,7 @@ import java.util.Locale
  * خلاصة لا تعمل تُتجاوز بصمت. بلا مفاتيح. المهلة الكلية قصيرة حتى لا تُبطئ الإجابة.
  */
 object NewsHub {
-    private const val TOTAL_TIMEOUT_MS = 9_000L
+    private const val TOTAL_TIMEOUT_MS = 4_500L
     private const val MAX_RESULTS = 10
 
     /** الكلمات التي تُستخرج من السؤال لتصفية العناوين (بعد حذف الحشو). */
@@ -43,13 +38,7 @@ object NewsHub {
         val arabic = query.any { it in '\u0600'..'\u06FF' }
         val feeds = SourceCatalog.feeds(category, arabic, max = 6)
         if (feeds.isEmpty()) return emptyList()
-        val items = withTimeoutOrNull(TOTAL_TIMEOUT_MS) {
-            coroutineScope {
-                feeds.map { (name, url) ->
-                    async(Dispatchers.IO) { runCatching { WebNews.parseRss(WebNews.httpGet(url), name) }.getOrDefault(emptyList()) }
-                }.awaitAll().flatten()
-            }
-        }.orEmpty()
+        val items = WebNews.fetchFeeds(feeds, TOTAL_TIMEOUT_MS)
         if (items.isEmpty()) return emptyList()
         val ranked = rank(items, keywords(query))
         return WebNews.toSources(ranked, System.currentTimeMillis()).take(limit.coerceIn(1, 15))

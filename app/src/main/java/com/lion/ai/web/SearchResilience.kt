@@ -45,9 +45,9 @@ object SearchResilience {
     private val LINK = Regex("<link>([\\s\\S]*?)</link>", RegexOption.IGNORE_CASE)
     private val DESC = Regex("<description>([\\s\\S]*?)</description>", RegexOption.IGNORE_CASE)
 
-    fun clean(raw: String): String = TAGS.replace(raw, " ")
+    fun clean(raw: String): String = TAGS.replace(raw.replace("<![CDATA[", "").replace("]]>", "").replace("&lt;", "<").replace("&gt;", ">"), " ")
         .replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'")
-        .replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", " ")
+        .replace("&nbsp;", " ")
         .replace("&#x27;", "'").replace("&#x2F;", "/")
         .let { SPACES.replace(it, " ") }.trim()
 

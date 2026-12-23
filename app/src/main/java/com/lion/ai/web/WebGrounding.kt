@@ -61,7 +61,7 @@ object WebGrounding {
     private const val FAST_RESCUE_MS = 2_500L
 
     /** حصّة خلاصات الأخبار داخل المسار السريع: الخبر عادةً يعود خلال ثانية أو ثنتين. */
-    private const val NEWS_FAST_MS = 2_000L
+    private const val NEWS_FAST_MS = 4_800L
 
     /** أسئلة المعرفة العامة المستقرة: مئات المواقع تعطي الجواب نفسه، والبحث هنا تأخير بلا قيمة. */
     private val STABLE_KNOWLEDGE = Regex(
@@ -88,6 +88,7 @@ object WebGrounding {
         return STABLE_KNOWLEDGE.containsMatchIn(t)
     }
     private const val MAX_SOURCES = 6
+    private const val MAX_NEWS_SOURCES = 10
     private const val MAX_SNIPPET = 420
     private const val DEEP_EXCERPT_CHARS = 1_400
     /** سقف السياق الموحّد لكل مصادر الرد (ويب + MCP) قبل الحقن في الطلب. */
@@ -724,19 +725,24 @@ object WebGrounding {
         }
     }
 
-    private fun rank(sources: List<WebSource>): List<WebSource> {
+    internal fun rank(sources: List<WebSource>): List<WebSource> {
         val sorted = sources
             .filter { it.url.startsWith("http") && it.title.isNotBlank() }
             .distinctBy { normalizeUrlKey(it.url) }
             .sortedByDescending { score(it) }
+        val limit = if (sorted.any { it.origin == "news" }) MAX_NEWS_SOURCES else MAX_SOURCES
         val picked = mutableListOf<WebSource>()
         val perDomain = mutableMapOf<String, Int>()
         for (source in sorted) {
-            val domain = baseDomain(hostOf(source.url))
-            if ((perDomain[domain] ?: 0) >= 2) continue
+            // روابط Google/Bing News كلها على نطاق واحد: السقف للأخبار على الخلاصة لا النطاق.
+            val news = source.origin == "news"
+            val domain = if (news) {
+                "news:" + source.snippet.substringAfter(" · ").substringBefore(" — ").substringBefore(" 🖼")
+            } else baseDomain(hostOf(source.url))
+            if ((perDomain[domain] ?: 0) >= (if (news) 4 else 2)) continue
             picked += source
             perDomain[domain] = (perDomain[domain] ?: 0) + 1
-            if (picked.size >= MAX_SOURCES) break
+            if (picked.size >= limit) break
         }
         return picked
     }
@@ -751,6 +757,7 @@ object WebGrounding {
         if (host.endsWith("context7.com") || host.endsWith("deepwiki.com")) value += 3
         // LION-FIXTURES: جدول المباريات بيانات مباشرة عن السؤال فلا يُزاح ببقية النتائج.
         if (source.origin == "fixtures") value += 6
+        if (source.origin == "news") value += 4
         if (source.snippet.length >= 60) value += 1
         return value
     }

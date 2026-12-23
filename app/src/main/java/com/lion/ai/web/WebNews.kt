@@ -1,8 +1,6 @@
 package com.lion.ai.web
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
+import com.lion.ai.core.TimeBox
 import kotlinx.coroutines.coroutineScope
 import java.net.HttpURLConnection
 import java.net.URL
@@ -20,7 +18,8 @@ object WebNews {
     enum class Topic { WORLD, POLITICS, TECH, SPORTS, BUSINESS, ARTS, GENERAL }
 
     private const val UA = "Mozilla/5.0 (Linux; Android 14) LionAI/1.7"
-    private const val MAX_ITEMS = 8
+    private const val MAX_ITEMS = 10
+    private const val FEEDS_BUDGET_MS = 4_000L
     private const val MAX_SNIPPET = 300
     private const val MAX_AGE_MS = 7L * 24 * 3600 * 1000
 
@@ -47,7 +46,7 @@ object WebNews {
             "ماهو|ماهي|وش|ايش|شو|كيف|اين|متى|كم|جدول|مواعيد|موعد|مباريات|مباراه|" +
             "موجز|ملخص|نشره|تقرير|عناوين|ملخصات|تقارير|محليه|دوليه|" +
             "السياسيه|التقنيه|الرياضيه|الاقتصاديه|سياسيه|تقنيه|رياضيه|اقتصاديه|" +
-            "سياسه|تقنيه|رياضه|اقتصاد|السياسي|الاقتصادي|الرياضي|التقني|" +
+            "سياسه|تقنيه|رياضه|اقتصاد|السياسه|الرياضه|او|و|غيرها|السياسي|الاقتصادي|الرياضي|التقني|" +
             "latest|news|today|top|headlines|summary|brief|report|about|the|of|in|what|is|are|any)"
     )
 
@@ -81,6 +80,12 @@ object WebNews {
             WORLD.containsMatchIn(n) -> Topic.WORLD
             else -> Topic.GENERAL
         }
+    }
+
+    internal fun topicsOf(text: String): List<Topic> {
+        val n = norm(text)
+        return listOf(Topic.POLITICS to POLITICS, Topic.BUSINESS to BUSINESS, Topic.SPORTS to SPORTS)
+            .filter { it.second.containsMatchIn(n) }.map { it.first }
     }
 
     /** الكلمات المتبقية بعد حذف ألفاظ الأخبار العامة: إن بقي موضوع محدد نبحث عنه تحديداً. */
@@ -151,7 +156,7 @@ object WebNews {
         val specific = specificTerms(query)
         if (!ignoreSpecific && specific.length >= 3) {
             val feeds = mutableListOf<Pair<String, String>>()
-            feeds += "Google News" to gSearch(specific, arabic)
+            feeds += "Google News" to gSearch(topicQuery(specific, topic, arabic), arabic)
             if (arabic) feeds += "Google News (EN)" to gSearch(specific, false)
             return feeds
         }
@@ -180,18 +185,69 @@ object WebNews {
             Topic.GENERAL -> null
         }
         val extra = hubCategory?.let { SourceCatalog.feeds(it, arabicQuery, 3) }.orEmpty()
-        val feeds = (feedsFor(query, topic) + extra).distinctBy { it.second }
-        val items = feeds.map { (name, url) ->
-            async(Dispatchers.IO) { runCatching { parseRss(httpGet(url), name) }.getOrDefault(emptyList()) }
-        }.awaitAll().flatten()
-        toSources(items, System.currentTimeMillis())
+        // سؤال يجمع أكثر من مجال («سياسية أو اقتصادية أو رياضية»): خلاصات كل مجال، لا مجال واحد.
+        val asked = topicsOf(query)
+        val base = if (asked.size >= 2 && specificTerms(query).length < 3) {
+            asked.flatMap { t -> topicFeeds(t, arabicQuery).take(3).map { (n, u) -> "$n · ${t.name}" to u } }
+        } else feedsFor(query, topic) + extra
+        val feeds = base.distinctBy { it.second }
+        val specific = specificTerms(query)
+        val targeted = specific.length >= 3
+        // مصدر ثانٍ للموضوع المحدد: Bing News إلى جانب Google News.
+        val bing = if (targeted) {
+            listOf("Bing News" to "https://www.bing.com/news/search?q=${URLEncoder.encode(topicQuery(specific, topic, arabicQuery), "UTF-8")}&format=rss")
+        } else emptyList()
+        val items = fetchFeeds((feeds + bing).distinctBy { it.second }, FEEDS_BUDGET_MS)
+        // عند تحديد موضوع لا تُزاحمه خلاصات المجال العامة لمجرد أنها أحدث.
+        val words = NewsHub.keywords(specific)
+        val relevant = if (targeted && words.isNotEmpty()) {
+            items.filter { item ->
+                item.feed.startsWith("Google News") || item.feed == "Bing News" ||
+                    words.any { norm(item.title + " " + item.summary).contains(norm(it)) }
+            }
+        } else items
+        toSources(relevant, System.currentTimeMillis(), preferArabic = arabicQuery)
     }
 
-    internal fun toSources(items: List<Item>, now: Long): List<WebSource> {
+    /**
+     * يجلب الخلاصات معاً ويأخذ ما وصل خلال [budgetMs]. خلاصة بطيئة أو ساقطة لا تُضيّع نتائج غيرها
+     * (كان انتظار الكل معاً يجعل أبطأ خلاصة تُسقط كل الأخبار عند انتهاء مهلة المستدعي).
+     */
+    internal suspend fun fetchFeeds(
+        feeds: List<Pair<String, String>>,
+        budgetMs: Long,
+        get: (String) -> String = ::httpGet
+    ): List<Item> {
+        val sinks = feeds.map { java.util.concurrent.CopyOnWriteArrayList<Item>() }
+        val jobs = feeds.mapIndexed { i, (name, url) ->
+            TimeBox.start(Unit) { sinks[i].addAll(parseRss(get(url), name)); Unit }
+        }
+        val end = System.currentTimeMillis() + budgetMs
+        jobs.forEach { TimeBox.await(it, TimeBox.remaining(end), Unit) }
+        return sinks.flatMap { it.toList() }
+    }
+
+    /** يُبقي مجال السؤال (اقتصاد/سياسة…) مع الموضوع المحدد: «أخبار سوريا الاقتصادية» لا تصير «سوريا». */
+    internal fun topicQuery(specific: String, topic: Topic, arabic: Boolean): String {
+        val word = when (topic) {
+            Topic.POLITICS -> if (arabic) "سياسة" else "politics"
+            Topic.BUSINESS -> if (arabic) "اقتصاد" else "economy"
+            Topic.SPORTS -> if (arabic) "رياضة" else "sports"
+            Topic.TECH -> if (arabic) "تقنية" else "technology"
+            else -> return specific
+        }
+        return if (norm(specific).contains(norm(word))) specific else "$specific $word"
+    }
+
+    internal fun toSources(items: List<Item>, now: Long, preferArabic: Boolean = false): List<WebSource> {
         val unique = items.distinctBy { it.title.lowercase(Locale.ROOT).take(60) }
         val fresh = unique.filter { it.published == 0L || now - it.published <= MAX_AGE_MS }
             .ifEmpty { unique }
-        val sorted = fresh.sortedByDescending { it.published }
+        // سؤال عربي: العناوين العربية أولاً، ثم الأحدث.
+        val sorted = fresh.sortedWith(
+            compareByDescending<Item> { item -> preferArabic && item.title.any { it in '\u0600'..'\u06FF' } }
+                .thenByDescending { it.published }
+        )
         // تنويع المصادر: لا أكثر من 4 عناصر من خلاصة واحدة.
         val perFeed = mutableMapOf<String, Int>()
         val picked = sorted.filter { item ->
@@ -248,9 +304,11 @@ object WebNews {
     }
 
     private fun clean(value: String): String =
-        value.replace(Regex("<[^>]+>"), " ")
+        // Google News يرسل الوصف HTML مُرمَّزاً (&lt;a href…): يُفك الترميز قبل حذف الوسوم.
+        value.replace("&lt;", "<").replace("&gt;", ">")
+            .replace(Regex("<[^>]+>"), " ")
             .replace("&nbsp;", " ").replace("&quot;", "\"").replace("&#39;", "'")
-            .replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+            .replace("&amp;", "&")
             .replace(Regex("\\s+"), " ").trim()
 
     internal fun httpGet(url: String): String {
