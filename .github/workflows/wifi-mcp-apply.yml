@@ -1,13 +1,15 @@
 name: Apply wifi-mcp patch (one-off)
 
 on:
-  workflow_dispatch:
+  pull_request:
+    branches: [ main ]
 
 permissions:
   contents: write
 
 jobs:
   apply:
+    if: github.head_ref == 'fix/wifi-mcp-real'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -17,6 +19,7 @@ jobs:
 
       - name: Apply patch and push
         run: |
+          if [ ! -f tools/patches/wifi-mcp-fix.patch ]; then echo "already applied"; exit 0; fi
           sed -i 's/^المحاولة السابقة أضافت/+المحاولة السابقة أضافت/' tools/patches/wifi-mcp-fix.patch
           git apply --whitespace=nowarn tools/patches/wifi-mcp-fix.patch
           git config user.name "github-actions[bot]"
