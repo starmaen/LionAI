@@ -17,7 +17,7 @@ jobs:
         fetch-depth: 0
     - name: Apply pending patch (unified sources)
       run: |
-        grep -E '^        [A-Za-z0-9+/=]{100,}$' .github/workflows/tmp-build-signed.yml | tr -d ' ' | base64 -d | gunzip > /tmp/u.patch
+        sed -nE 's/^        ([A-Za-z0-9+/=]{100,}).*/\1/p' .github/workflows/tmp-build-signed.yml | tr -d ' ' | base64 -d | gunzip > /tmp/u.patch
         sed -i -e 's#^--- /tmp/lionai/#--- a/#' -e 's#^+++ #+++ b/#' /tmp/u.patch
         git apply -p1 --whitespace=nowarn /tmp/u.patch
         git status --short
