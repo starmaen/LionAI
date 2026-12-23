@@ -65,9 +65,13 @@ command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock
 # فلا يُفحص بطريق الخطأ خادم غريب يستجيب على 8787 بقاعدة بيانات غير قاعدتنا.
 kill_all
 sleep 1
-if ! { initdb --version && unzip -v && command -v proot && [ -f "$PREFIX/etc/resolv.conf" ]; } >/dev/null 2>&1; then
-  say "P|تثبيت postgresql و unzip و proot داخل Termux…"
-  pkg install -y postgresql unzip proot resolv-conf >"$B/pkg.log" 2>&1 || die "فشل تثبيت الحزم: $(tail -5 "$B/pkg.log")"
+if ! { initdb --version && unzip -v && command -v proot && command -v nmap && command -v python3 \
+     && [ -f "$PREFIX/etc/resolv.conf" ]; } >/dev/null 2>&1; then
+  say "P|تثبيت postgresql وnmap وpython وأدوات مساعدة داخل Termux…"
+  # nmap وpython: مهامّ ARTEX الشائعة (فحص المنافذ والخدمات) تستدعيهما، وتفشل بصمت بلا شرح
+  # واضح إن غابا.
+  pkg install -y postgresql unzip proot resolv-conf nmap python >"$B/pkg.log" 2>&1 ||
+    die "فشل تثبيت الحزم: $(tail -5 "$B/pkg.log")"
 fi
 
 if [ ! -x "$B/$ZIP_DIR/artex" ]; then
