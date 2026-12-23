@@ -167,22 +167,38 @@ object ArtexLocal {
         }
     }
 
+        /** يكشف [llmEnv] للاختبارات فقط؛ المنطق نفسه الذي يستخدمه التشغيل الفعلي. */
+        internal fun llmEnvForTest(prefs: SharedPreferences): List<Pair<String, String>> = llmEnv(prefs)
+
         private fun llmEnv(prefs: SharedPreferences): List<Pair<String, String>> {
         val provider = (prefs.getString("provider", "") ?: "").trim().lowercase()
         if (provider.isBlank()) return emptyList()
-        val defaults = mapOf(
-            "openrouter" to "https://openrouter.ai/api/v1",
-            "groq" to "https://api.groq.com/openai/v1",
-            "deepseek" to "https://api.deepseek.com",
-            "openai" to "https://api.openai.com/v1",
-            "apinex" to "https://api.apinex.bond/v1",
-            "qwen" to "https://dashscope.aliyuncs.com/compatible-mode/v1"
+        // مزودات بشكل طلب/استجابة خاص بها (غير شكل OpenAI مباشرة)، أو جلسات ويب/محرك محلي
+        // وليست نقطة OpenAI بعيدة. أي مزود آخر في كتالوج التطبيق يُفترض متوافقاً حتى يثبت العكس.
+        val incompatible = setOf(
+            "gemini", "claude", "cohere", "aihorde", "cloudflare", "deepai",
+            "lion_chat", "lion1", "local_proxy"
         )
+        if (provider in incompatible) return emptyList()
+        // روابط خمسة قديمة لم تُدرج في حقل endpoint بكتالوج المزودات (ProviderInfo)، بل كانت مكتوبة
+        // مباشرة داخل LlmClient فقط؛ أي مزود آخر (mistral وcerebras وsambanova… إلخ) يُقرأ من الكتالوج
+        // نفسه فلا يتكرر سرد الروابط في مكانين ويختلفان كما حدث هنا سابقاً.
+        val legacyDefaults = mapOf(
+            "groq" to "https://api.groq.com/openai/v1/chat/completions",
+            "openrouter" to "https://openrouter.ai/api/v1/chat/completions",
+            "deepseek" to "https://api.deepseek.com/chat/completions",
+            "openai" to "https://api.openai.com/v1/chat/completions",
+            "apinex" to "https://api.apinex.bond/v1/chat/completions"
+        )
+        val info = runCatching { com.lion.ai.providers.providerInfo(provider) }.getOrNull()
+        val catalogEndpoint = info
+            ?.takeIf { it.webviewUrl == null && it.category == "chat" }
+            ?.endpoint?.trim().orEmpty()
         val override = (prefs.getString("endpoint_$provider", "") ?: "").trim()
-        val rawBase = override.ifBlank { defaults[provider] ?: "" }
+        val rawBase = override.ifBlank { catalogEndpoint.ifBlank { legacyDefaults[provider] ?: "" } }
         if (rawBase.isBlank()) return emptyList()
         val key = (prefs.getString("api_key_$provider", "") ?: "").trim()
-        val customLike = provider == "custom" || provider.startsWith("imp_")
+        val customLike = provider == "custom" || provider.startsWith("imp_") || info?.keyless == true
         if (key.isBlank() && !customLike) return emptyList()
         val base = rawBase.trimEnd('/').removeSuffix("/chat/completions").trimEnd('/')
         val storedModel = (prefs.getString("model_$provider", "") ?: "").trim()
