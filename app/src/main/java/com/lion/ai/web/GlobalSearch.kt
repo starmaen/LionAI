@@ -60,6 +60,8 @@ object GlobalSearch {
      */
     private const val FAST_FIRST_WAVE_MS = 6_000L
 
+    private const val FALLBACK_WAVE_MS = 2_500L
+
     /** نطاق مستقل لقنوات المسار السريع: لا ينتظره coroutineScope فعدم اكتمال قناة لا يؤخّر الرد. */
     private val FAST_SCOPE = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -92,19 +94,10 @@ object GlobalSearch {
         val plan = SearchRouter.plan(q)
 
         val channels = ArrayList<Channel>()
-        // LION-PATH-SPLIT: قنوات المسار السريع تُطلق في نطاق مستقل (مثل TimeBox) — لا ينتظره
-        // coroutineScope، فنعود بالنتائج عند انتهاء الميزانية ولو ظلّ محرك معلّقاً في الخلفية
-        // (يُلغى وحده بمهلته). غير السريع يبقى في النطاق الانتظاري كي لا يتغيّر سلوكه.
-        val fastScope = if (fast) FAST_SCOPE else null
+        // كل القنوات في نطاق مستقل: محرك معلّق لا يؤخّر الرد ولا يُضيّع نتائج غيره.
         fun add(rank: Int, firstWave: Boolean, block: suspend () -> List<WebSource>) {
-            val job: Deferred<List<WebSource>> = if (fastScope != null) {
-                fastScope.async(start = CoroutineStart.LAZY) {
-                    runCatching { block() }.getOrDefault(emptyList())
-                }
-            } else {
-                async(Dispatchers.IO, start = CoroutineStart.LAZY) {
-                    runCatching { block() }.getOrDefault(emptyList())
-                }
+            val job = FAST_SCOPE.async(start = CoroutineStart.LAZY) {
+                runCatching { block() }.getOrDefault(emptyList())
             }
             channels.add(Channel(rank, firstWave, job))
         }
@@ -160,23 +153,15 @@ object GlobalSearch {
         val collected = ArrayList<Pair<Int, List<WebSource>>>()
         val firstWave = channels.filter { it.firstWave }
         firstWave.forEach { c -> c.job.start() }
-        if (fast) {
-            // LION-PATH-SPLIT: موجة أولى مسقوفة — كل قناة تُنتظر بما تبقّى من الميزانية،
-            // والمكتملة تُؤخذ فوراً؛ فلا يعلّق محرك بطيء جواب المسار العام.
-            val deadline = System.currentTimeMillis() + FAST_FIRST_WAVE_MS
-            firstWave.forEach { c ->
-                val got = if (c.job.isCompleted) {
-                    c.job.await()
-                } else {
-                    val remaining = deadline - System.currentTimeMillis()
-                    if (remaining <= 0) emptyList()
-                    else withTimeoutOrNull(remaining) { c.job.await() } ?: emptyList()
-                }
+        /** ينتظر الموجة بميزانية مشتركة؛ المكتمل يُؤخذ والمتأخر يُترك. */
+        suspend fun collect(wave: List<Channel>, budgetMs: Long) {
+            val deadline = System.currentTimeMillis() + budgetMs
+            wave.forEach { c ->
+                val got = withTimeoutOrNull(TimeBox.remaining(deadline)) { c.job.await() } ?: emptyList()
                 collected.add(c.rank to got)
             }
-        } else {
-            firstWave.forEach { c -> collected.add(c.rank to c.job.await()) }
         }
+        collect(firstWave, FAST_FIRST_WAVE_MS)
         val sitesFound = userSites?.let { TimeBox.await(it, USER_SITES_BUDGET_MS, emptyList()) }.orEmpty()
 
         fun merged(): List<WebSource> = sitesFound + collected.sortedBy { it.first }.flatMap { it.second }
@@ -186,7 +171,7 @@ object GlobalSearch {
         if (needFallback) {
             val rest = channels.filterNot { it.firstWave }
             rest.forEach { it.job.start() }
-            rest.forEach { c -> collected.add(c.rank to c.job.await()) }
+            collect(rest, FALLBACK_WAVE_MS)
         }
         val result = balance(merged(), limit)
         // قنوات كسولة لم تُطلق (موجة احتياط لم تلزم): تُلغى كي لا ينتظرها coroutineScope.
@@ -510,12 +495,11 @@ object GlobalSearch {
         s.replace("<![CDATA[", "").replace("]]>", "").trim()
 
     private fun stripHtml(s: String): String =
-        s.replace(Regex("<[^>]+>"), " ")
+        s.replace("&lt;", "<").replace("&gt;", ">")
+            .replace(Regex("<[^>]+>"), " ")
             .replace("&amp;", "&")
             .replace("&quot;", "\"")
             .replace("&#39;", "'")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
             .replace(Regex("\\s+"), " ")
             .trim()
 
