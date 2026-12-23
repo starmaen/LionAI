@@ -44,7 +44,8 @@ enum class McpDomain(
     MAPS("maps", "خرائط وأماكن", "🗺️", webSearchable = true),
     MEMORY("memory", "ذاكرة", "🧠"),
     SECURITY("security", "أمن وثغرات", "🛡️"),
-    COMMS("comms", "اتصالات ورسائل", "💬"),
+        COMMS("comms", "اتصالات ورسائل", "💬"),
+    NETWORK("network", "شبكة واتصال", "📶"),
     AI("ai", "نماذج ذكاء اصطناعي", "✨", webSearchable = true);
 
     companion object {
@@ -175,6 +176,12 @@ object McpDomains {
         "\\bmessage\\b", "\\bnotification\\b"
     )
 
+        private val NETWORK_WORDS = rx(
+        "واي فاي", "وايفاي", "شبكه", "شبكات", "اشاره", "قوه الاشاره",
+        "راوتر", "مودم", "انترنت", "wifi", "wi-fi", "wlan", "ssid", "signal",
+        "\\bnetwork\\b", "\\binterface\\b", "\\bhotspot\\b", "\\brouter\\b"
+    )
+
     private val AI_WORDS = rx(
         "نموذج", "نماذج", "ذكاء اصطناعي", "تعلم الي", "تدريب", "استدلال", "توكن",
         "\\bllm\\b", "\\bmodel\\b", "hugging ?face", "inference", "\\bfinetune\\b", "\\bembedding\\b",
@@ -221,7 +228,8 @@ object McpDomains {
         if (MAPS_WORDS.containsMatchIn(t)) out.add(McpDomain.MAPS)
         if (MEMORY_WORDS.containsMatchIn(t)) out.add(McpDomain.MEMORY)
         if (SECURITY_WORDS.containsMatchIn(t)) out.add(McpDomain.SECURITY)
-        if (COMMS_WORDS.containsMatchIn(t)) out.add(McpDomain.COMMS)
+                if (COMMS_WORDS.containsMatchIn(t)) out.add(McpDomain.COMMS)
+        if (NETWORK_WORDS.containsMatchIn(t)) out.add(McpDomain.NETWORK)
         if (AI_WORDS.containsMatchIn(t)) out.add(McpDomain.AI)
         if (SEARCH_TRIGGER.containsMatchIn(t)) out.add(McpDomain.SEARCH)
         return out
@@ -265,8 +273,11 @@ object McpDomains {
         if (listOf("map", "geo", "place", "location").any { it in probe }) found.add(McpDomain.MAPS)
         if (listOf("memory", "recall", "knowledge").any { it in probe }) found.add(McpDomain.MEMORY)
         if (listOf("security", "vuln", "sast", "cve").any { it in probe }) found.add(McpDomain.SECURITY)
-        if (listOf("whatsapp", "telegram", "slack", "gmail", "mail", "sms").any { it in probe }) {
+                if (listOf("whatsapp", "telegram", "slack", "gmail", "mail", "sms").any { it in probe }) {
             found.add(McpDomain.COMMS)
+        }
+        if (listOf("wifi", "wi-fi", "wlan", "ssid", "network", "netstat", "router", "hotspot").any { it in probe }) {
+            found.add(McpDomain.NETWORK)
         }
         if (listOf("finance", "stock", "crypto", "price").any { it in probe }) found.add(McpDomain.FINANCE)
         if (listOf("sql", "database", "dataset", "data").any { it in probe }) found.add(McpDomain.DATA)

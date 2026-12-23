@@ -183,8 +183,15 @@ object McpCatalog {
             "time", "Time — الوقت والمناطق الزمنية", remote = false,
             target = "uvx mcp-server-time",
             needsToken = false,
-            description = "الوقت الحالي وتحويل التواريخ بين المناطق الزمنية — يفيد جدولة التذكيرات والمهام.",
+                        description = "الوقت الحالي وتحويل التواريخ بين المناطق الزمنية — يفيد جدولة التذكيرات والمهام.",
             domains = setOf(McpDomain.AUTOMATION)
+        ),
+        McpCatalogEntry(
+            "wifi-mcp", "Wi-Fi Explorer — مسح شبكات الواي فاي", remote = false,
+            target = "npx -y @lv24/wifi-mcp",
+            needsToken = false,
+            description = "مسح حيّ لشبكات الواي فاي محلياً عبر stdio (قراءة فقط، بلا اتصال شبكي): wifi_scan وwifi_summary وwifi_channels وwifi_issues وwifi_network — قوة الإشارة، القنوات المزدحمة، نوع الأمان، والمشاكل المكتشفة. مزوّداته: linux-nmcli وmacos-scancore وwindows-netsh وdemo.",
+            domains = setOf(McpDomain.NETWORK)
         )
     )
 
