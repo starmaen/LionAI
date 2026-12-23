@@ -45,7 +45,7 @@ internal object ArtexExternal {
                 length = header.substringAfter(':').trim().toIntOrNull() ?: 0
             }
         }
-        val body = ByteArray(length.coerceIn(0, 8000))
+        val body = ByteArray(length.coerceIn(0, 20_000))
         var read = 0
         while (read < body.size) {
             val n = input.read(body, read, body.size - read)
@@ -96,6 +96,42 @@ internal object ArtexExternal {
         }
     }
 
-    fun stop(context: Context): String =
-        McpServerControl.sendToTermux(context, command(context, listOf("ACTION" to "stop")))
+    fun stop(context: Context): String = oneShot(context, "stop", 20_000L)
+
+    fun diag(context: Context): String = oneShot(context, "diag", 25_000L)
+
+    /** يرسل أمراً بسيطاً (لا ينزّل/يهيّئ شيئاً) وينتظر تقريراً واحداً (D أو OK أو E). */
+    private fun oneShot(context: Context, action: String, timeoutMs: Long): String {
+        val secret = java.util.UUID.randomUUID().toString().replace("-", "")
+        ServerSocket(0, 10, InetAddress.getByName("127.0.0.1")).use { server ->
+            server.soTimeout = 1000
+            val vars = listOf("ACTION" to action, "REPORT" to "http://127.0.0.1:${server.localPort}/$secret")
+            val sent = McpServerControl.sendToTermux(context, command(context, vars))
+            if (!sent.startsWith("✅")) return sent
+            val started = System.currentTimeMillis()
+            while (System.currentTimeMillis() - started < timeoutMs) {
+                val socket: Socket = try {
+                    server.accept()
+                } catch (e: SocketTimeoutException) {
+                    continue
+                }
+                val body = runCatching {
+                    socket.use {
+                        it.soTimeout = 5000
+                        val text = readReport(it.getInputStream(), secret)
+                        it.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                        text
+                    }
+                }.getOrNull() ?: continue
+                val value = body.substringAfter('|', "")
+                return when (body.substringBefore('|')) {
+                    "OK" -> "✅"
+                    "D" -> value
+                    "E" -> "❌ $value"
+                    else -> continue
+                }
+            }
+            return "⏳ لم يرد Termux خلال ${timeoutMs / 1000} ثانية."
+        }
+    }
 }

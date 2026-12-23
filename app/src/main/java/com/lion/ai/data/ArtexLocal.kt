@@ -56,14 +56,11 @@ object ArtexLocal {
 
     @Synchronized
     fun stopReport(context: Context): String {
-        val sent = ArtexExternal.stop(context.applicationContext)
-        if (!sent.startsWith("✅")) return sent
-        repeat(10) {
-            Thread.sleep(1000)
-            if (!isRunning()) return "✅ أُوقف ARTEX"
-        }
-        return "⚠️ أُرسل أمر الإيقاف لكن ARTEX ما زال يرد."
+        val result = ArtexExternal.stop(context.applicationContext)
+        return if (result == "✅") "✅ أُوقف ARTEX" else result
     }
+
+    fun diagnoseReport(context: Context): String = ArtexExternal.diag(context.applicationContext)
 
     fun statusReport(context: Context): String {
         val pending = pending(SecurePrefs.get(context))
