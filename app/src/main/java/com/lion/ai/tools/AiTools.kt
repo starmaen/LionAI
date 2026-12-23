@@ -2445,29 +2445,34 @@ object AiTools {
                             "اختر خادماً بديلاً من mcp_catalog (مصنّف بالمجالات) أو أضف رابط خادمك مباشرة."
                     )
                 }
-                val server = if (McpCatalog.isCatalogRef(urlRef)) {
-                    McpCatalog.resolveServer(id, name, urlRef, args.optString("token"), args.optBoolean("enabled", true))
-                        ?: throw IllegalArgumentException(
-                            "الخادم «$urlRef» من الدليل خادم محلي (أوامر npx): أضفه من قسم «خوادم MCP المحلية» في إعدادات المطوّر ليُشغّل عبر supergateway في Termux."
-                        )
+                val localEntry = if (McpCatalog.isCatalogRef(urlRef)) McpCatalog.byId(urlRef)?.takeIf { !it.remote } else null
+                if (localEntry != null) {
+                    // خادم محلي من الدليل (مثل wifi-mcp): يضاف ويُثبّت ويُشغّل فعلياً في Termux عبر supergateway.
+                    val result = McpServerControl.add(ctx.context, localEntry.id, localEntry.target, localEntry.setup)
+                    "$result\nالخادم المحلي ${localEntry.id} يُدار أيضاً من قسم «خوادم MCP المحلية» (تشغيل/إيقاف) ويعمل مع أي مزوّد عبر أدوات MCP."
                 } else {
-                    McpServer(
-                        id = id,
-                        name = name,
-                        url = urlRef,
-                        token = args.optString("token"),
-                        enabled = args.optBoolean("enabled", true)
+                    val server = if (McpCatalog.isCatalogRef(urlRef)) {
+                        McpCatalog.resolveServer(id, name, urlRef, args.optString("token"), args.optBoolean("enabled", true))
+                            ?: throw IllegalArgumentException("الخادم «$urlRef» غير موجود في الدليل.")
+                    } else {
+                        McpServer(
+                            id = id,
+                            name = name,
+                            url = urlRef,
+                            token = args.optString("token"),
+                            enabled = args.optBoolean("enabled", true)
+                        )
+                    }
+                    McpClient.addServer(ctx.prefs, server)
+                    if (!server.enabled) "✅ أُضيف خادم MCP ${server.id} (معطّل)."
+                    else runCatching { withMcpAuth(ctx, server.id) { McpClient.ping(ctx.prefs, server.id) } }.fold(
+                        onSuccess = { "✅ أُضيف خادم MCP ${server.id} وتحقّقتُ منه فعلياً: $it" },
+                        onFailure = {
+                            "⚠️ أُضيف خادم MCP ${server.id} لكن فحص الاتصال فشل: ${it.message.orEmpty().take(200)}. " +
+                                "راجع الرابط/التوكن ثم mcp_ping."
+                        }
                     )
                 }
-                McpClient.addServer(ctx.prefs, server)
-                if (!server.enabled) "✅ أُضيف خادم MCP ${server.id} (معطّل)."
-                else runCatching { withMcpAuth(ctx, server.id) { McpClient.ping(ctx.prefs, server.id) } }.fold(
-                    onSuccess = { "✅ أُضيف خادم MCP ${server.id} وتحقّقتُ منه فعلياً: $it" },
-                    onFailure = {
-                        "⚠️ أُضيف خادم MCP ${server.id} لكن فحص الاتصال فشل: ${it.message.orEmpty().take(200)}. " +
-                            "راجع الرابط/التوكن ثم mcp_ping."
-                    }
-                )
             }
                         "mcp_update_server" -> {
                 val ref = req(args, "id").trim()

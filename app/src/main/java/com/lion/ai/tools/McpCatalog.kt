@@ -22,7 +22,9 @@ data class McpCatalogEntry(
     /** مجالات الخدمة التي يغطيها هذا الخادم — أساس التوجيه في [McpDomains]. */
     val domains: Set<McpDomain> = emptySet(),
     /** زمن initialize+tools/list المقاس فعلياً (0 = لم يُقس). يُعرض للمستخدم ويرتّب البدائل. */
-    val latencyMs: Int = 0
+    val latencyMs: Int = 0,
+    /** أمر تجهيز يُنفَّذ مرة واحدة في Termux قبل أول تشغيل لخادم محلي يحتاج تثبيتاً. */
+    val setup: String = ""
 )
 
 object McpCatalog {
@@ -195,11 +197,14 @@ object McpCatalog {
      */
     private val EXTRA_LOCAL = listOf(
         McpCatalogEntry(
-            "wifi-mcp", "Wi-Fi Explorer — مسح شبكات الواي فاي", remote = false,
-            target = "npx -y @lv24/wifi-mcp",
+            "wifi-mcp", "Wi-Fi MCP Server — مسح شبكات الواي فاي", remote = false,
+            target = "python3 \$HOME/wifi-mcp-server/wifi_mcp_server.py",
             needsToken = false,
-            description = "مسح حيّ لشبكات الواي فاي محلياً عبر stdio (قراءة فقط، بلا اتصال شبكي): wifi_scan وwifi_summary وwifi_channels وwifi_issues وwifi_network — قوة الإشارة، القنوات المزدحمة، نوع الأمان، والمشاكل المكتشفة. مزوّداته: linux-nmcli وmacos-scancore وwindows-netsh وdemo.",
-            domains = setOf(McpDomain.NETWORK)
+            description = "الخادم الرسمي krish2718/wifi-mcp-server (Python): scan_wifi وget_wifi_status وget_signal_strength وlist_interfaces. يُثبَّت فعلياً في Termux تلقائياً عند أول تشغيل (git clone + pip install 'mcp<2' aiohttp) ثم يعمل عبر supergateway على 127.0.0.1. ملاحظة: iw/iwconfig تحتاج صلاحية root على أندرويد للمسح؛ list_interfaces تعمل بدون root.",
+            domains = setOf(McpDomain.NETWORK),
+            setup = "for p in git python nodejs iw wireless-tools iproute2; do pkg install -y \$p >/dev/null 2>&1 || true; done; " +
+                "[ -d \$HOME/wifi-mcp-server ] || git clone --depth 1 https://github.com/krish2718/wifi-mcp-server.git \$HOME/wifi-mcp-server; " +
+                "python3 -c 'import mcp, aiohttp' 2>/dev/null || python3 -m pip install -q 'mcp>=1.0.0,<2' aiohttp"
         )
     )
 
