@@ -13,11 +13,12 @@ import com.lion.ai.tools.ToolGroup
  * من نفس مسار الميديا (يوتيوب + مواقع المستخدم + MediaAutoBlock) ومسار المطوّر (خوادم MCP
  * ومصادر GitHub/StackOverflow والقراءة العميقة) معاً، فينتظر أثقلها فيتأخر الجواب دقائق.
  *
- * القاعدة:
- *  - [ChatMode.GENERAL] ← المسار العام **السريع**: محركات البحث الأساسية والمواقع الأساسية فقط
- *    (Bing/DuckDuckGo/Brave/ويكيبيديا/خلاصات الأخبار) بميزانية قصيرة، يُنسّقها المزود ويقدّمها.
- *  - [ChatMode.MEDIA] ← مسار الميديا: يوتيوب والصور والفيديو ومواقع المستخدم وخوادمها وأدواتها
- *    (MediaAutoBlock وmedia_search…) — لا يعمل من الوضع العام إطلاقاً.
+ * القاعدة (LION-UNIFIED-SOURCES):
+ *  - [ChatMode.GENERAL] ← المسار العام **السريع**: محركات البحث وويكيبيديا وخلاصات الأخبار
+ *    **ومواقع المستخدم المفعّلة وخوادم MCP المختصة** في تأريض واحد بميزانية قصيرة، يُنسّقها المزود.
+ *  - [ChatMode.MEDIA] ← مسار الميديا: يوتيوب والصور والفيديو والبث ومواقع المستخدم وخوادمها وأدواتها
+ *    (MediaAutoBlock وmedia_search…) مع الويب والأخبار والمعلومات الحيّة؛ طلبات التشغيل وحدها
+ *    لا تمرّ ببحث الويب.
  *  - [ChatMode.CODE] ← مسار المطوّر: يبقى كاملاً (أدوات وملفات وGit وخوادم MCP ومواقع وقراءة عميقة).
  *
  * كل دالة هنا نقية بلا شبكة ولا أندرويد (قابلة للاختبار): المستدعون في LionApp وAgentGate
@@ -36,8 +37,8 @@ object SearchPaths {
     /** هل يُجرى تأريض السؤال في المسار العام السريع؟ */
     fun groundingFast(mode: ChatMode, deep: Boolean): Boolean = mode == ChatMode.GENERAL && !deep
 
-    /** جلب موارد إضافية (مواقع المستخدم + خوادم MCP): خارج الوضع العام — جزء من المسارات الأخرى. */
-    fun resourcesGround(mode: ChatMode): Boolean = mode != ChatMode.GENERAL
+    /** جلب موارد إضافية (مواقع المستخدم + خوادم MCP): في كل المسارات ما عدا المباشر (بلا بحث). */
+    fun resourcesGround(mode: ChatMode): Boolean = mode != ChatMode.DIRECT
 
     /** كتلة الوسائط التلقائية (MediaAutoBlock): مسار الميديا فقط. */
     fun mediaAuto(mode: ChatMode): Boolean = mode == ChatMode.MEDIA
@@ -51,18 +52,17 @@ object SearchPaths {
         mode == ChatMode.MEDIA && !hasImage && MediaAutoBlock.shouldBuild(prompt)
 
     /**
-     * مساعدة MCP التلقائية (قراءة روابط الرسالة + الاسترجاع): في الوضع العام لا تعمل إلا
-     * حين تحوي الرسالة رابطاً صريحاً (قراءة الرابط مفيد ولا يُستغنى عنه)؛ ما لم يُطلب بحث
-     * كامل أو رابط لا يُضاف تأخير 4 ثوانٍ بلا قيمة.
+     * مساعدة MCP التلقائية (قراءة روابط الرسالة + الاسترجاع): تعمل في كل المسارات ما عدا
+     * المباشر — رابط صريح في الرسالة، أو عندما يعود البحث فارغاً فيُسأل MCP بدل الاعتذار.
      */
     fun mcpAssist(mode: ChatMode, hasLink: Boolean, searchEmpty: Boolean): Boolean =
-        hasLink || (searchEmpty && mode != ChatMode.GENERAL)
+        mode != ChatMode.DIRECT && (hasLink || searchEmpty)
 
-    /** أداة web_search/news_search: المسار السريع في الوضع العام (بلا يوتيوب ومواقع المستخدم). */
+    /** أداة web_search/news_search: المسار السريع في الوضع العام (بلا يوتيوب). */
     fun toolSearchFast(mode: ChatMode): Boolean = mode == ChatMode.GENERAL
 
-    /** أداة web_search تستشير مواقع المستخدم وخوادم MCP: خارج الوضع العام. */
-    fun toolResources(mode: ChatMode): Boolean = mode != ChatMode.GENERAL
+    /** أداة web_search تستشير مواقع المستخدم وخوادم MCP: كل المسارات ما عدا المباشر. */
+    fun toolResources(mode: ChatMode): Boolean = mode != ChatMode.DIRECT
 
     /**
      * أفعال جلب صفحة صريحة: طلبها يحتاج أداة web_fetch (حلقة أدوات) لا جواباً مباشراً.
@@ -104,8 +104,8 @@ object SearchPaths {
         val norm = TextNorm.forMatch(prompt)
         if (FETCH_ACTION.containsMatchIn(norm)) return false
         if (IMAGE_WORDS.containsMatchIn(prompt)) return false
-        // أي مجموعة خارج (الإدارة/الويب) تعني عملاً محلياً أو خادماً: مكانه حلقة الوكيل.
-        return groups.all { it == ToolGroup.META || it == ToolGroup.WEB }
+        // أي مجموعة خارج (الإدارة/الويب/MCP) تعني عملاً محلياً: مكانه حلقة الوكيل.
+        return groups.all { it == ToolGroup.META || it == ToolGroup.WEB || it == ToolGroup.MCP }
     }
 
     /**

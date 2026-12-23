@@ -146,8 +146,8 @@ object CentralBrain {
         // النموذج مباشرة — كان يُدفع لدورة بحث كاملة (محركات + MCP) فيتأخر الجواب البسيط دقائق.
         // الأخبار/الأسعار/النتائج والوقت الحي مستثناة ولا تصل هنا (أعلاه).
         if (WebGrounding.stableKnowledge(prompt)) return false
-        // وضع الميديا للتوليد/التشغيل: التأريض المعرفي لا يضيف شيئاً إلا بطلب صريح (فوق).
-        if (mode == ChatMode.MEDIA) return false
+        // LION-UNIFIED-SOURCES: وضع الميديا ليس محجوباً عن التأريض المعرفي (فيلم/فنان/خبر فني
+        // يُجاب من الويب والأخبار)؛ طلب التشغيل وحده يتخطّى البحث عبر mediaFastQuery في LionApp.
         if (WebGrounding.shouldSearch(kind, prompt)) return true
         if (!central) return false
         return policy(kind, mode, true).requireSources

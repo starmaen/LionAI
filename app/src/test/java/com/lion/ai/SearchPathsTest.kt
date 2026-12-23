@@ -28,16 +28,21 @@ class SearchPathsTest {
         assertFalse(SearchPaths.groundingFast(ChatMode.CODE, deep = false))
     }
 
-    @Test fun resourcesAndMcpAssistAreOutsideTheGeneralPath() {
-        assertFalse(SearchPaths.resourcesGround(ChatMode.GENERAL))
+    // LION-UNIFIED-SOURCES: الوضع العام مربوط بمواقع المستخدم وخوادم MCP أيضاً (المباشر وحده بلا بحث).
+    @Test fun resourcesAndMcpAssistCoverGeneralMediaAndCodeExceptDirect() {
+        assertTrue(SearchPaths.resourcesGround(ChatMode.GENERAL))
         assertTrue(SearchPaths.resourcesGround(ChatMode.MEDIA))
         assertTrue(SearchPaths.resourcesGround(ChatMode.CODE))
-        assertFalse(SearchPaths.toolResources(ChatMode.GENERAL))
+        assertFalse(SearchPaths.resourcesGround(ChatMode.DIRECT))
+        assertTrue(SearchPaths.toolResources(ChatMode.GENERAL))
+        assertTrue(SearchPaths.toolResources(ChatMode.MEDIA))
         assertTrue(SearchPaths.toolResources(ChatMode.CODE))
-        // مساعدة MCP: رابط صريح يُقرأ في العام، وإلا لا تأخير بلا قيمة.
+        assertFalse(SearchPaths.toolResources(ChatMode.DIRECT))
+        // مساعدة MCP: رابط صريح يُقرأ، أو بحث ويب عاد فارغاً فيُسأل MCP بدل الاعتذار.
         assertTrue(SearchPaths.mcpAssist(ChatMode.GENERAL, hasLink = true, searchEmpty = false))
-        assertFalse(SearchPaths.mcpAssist(ChatMode.GENERAL, hasLink = false, searchEmpty = true))
+        assertTrue(SearchPaths.mcpAssist(ChatMode.GENERAL, hasLink = false, searchEmpty = true))
         assertFalse(SearchPaths.mcpAssist(ChatMode.GENERAL, hasLink = false, searchEmpty = false))
+        assertFalse(SearchPaths.mcpAssist(ChatMode.DIRECT, hasLink = true, searchEmpty = true))
         assertTrue(SearchPaths.mcpAssist(ChatMode.CODE, hasLink = false, searchEmpty = true))
     }
 
@@ -65,8 +70,8 @@ class SearchPathsTest {
     }
 
     @Test fun fastBudgetIsStrictlyShorterThanFullSearch() {
-        // سقف جدرّي: المسار العام لا يتجاوز 5 ثوانٍ مهما تعطّل محرك.
-        assertTrue(WebGrounding.FAST_SEARCH_BUDGET_MS <= 5_000L)
+        // سقف جدرّي: المسار العام (محركات + أخبار + مواقع + MCP معاً) لا يتجاوز 8 ثوانٍ مهما تعطّل مصدر.
+        assertTrue(WebGrounding.FAST_SEARCH_BUDGET_MS <= 8_000L)
         assertTrue(WebGrounding.FAST_SEARCH_BUDGET_MS > 0L)
     }
 
@@ -121,20 +126,20 @@ class SearchPathsTest {
         assertTrue(AgentGate.shouldUseAgent("شغّل لي فيلم العائدون", false, ChatMode.CODE))
     }
 
-    // ===== حزمة الوضع العام: بلا أدوات وسائط ولا خوادم =====
+    // ===== حزمة الوضع العام: ويب + مواقع + MCP، بلا أدوات وسائط =====
 
-    @Test fun generalProfileExcludesMediaAndMcpToolGroups() {
+    @Test fun generalProfileHasWebSitesAndMcpButNoMediaTools() {
         val prefs = FakePrefs().apply {
             edit().putBoolean("agent_tools", true).putBoolean("tools_everywhere", true).apply()
         }
-        // حتى مع ذكر صريح لكلمات الوسائط لا تُفتح مجموعة MEDIA في الوضع العام.
+        // حتى مع ذكر صريح لكلمات الوسائط لا تُفتح مجموعة MEDIA في الوضع العام، لكن MCP مفتوحة.
         val play = ContextProfiles.of(ChatMode.GENERAL, prefs, "شغلي اغنية ويوتيوب")
         assertFalse(ToolGroup.MEDIA in play.groups)
-        assertFalse(ToolGroup.MCP in play.groups)
+        assertTrue(ToolGroup.MCP in play.groups)
         assertTrue(ToolGroup.WEB in play.groups)
-        // محادثة عادية: أساس الويب فقط.
+        // محادثة عادية: أساس الويب + MCP (وعي الخوادم المختصة يظهر حسب المجال).
         val plain = ContextProfiles.of(ChatMode.GENERAL, prefs, "كيف حالك اليوم")
-        assertTrue(ToolGroup.WEB in plain.groups && ToolGroup.META in plain.groups)
+        assertTrue(ToolGroup.WEB in plain.groups && ToolGroup.META in plain.groups && ToolGroup.MCP in plain.groups)
         assertFalse(ToolGroup.MEDIA in plain.groups)
         // وضع الميديا والمطوّر لا يتغيّران.
         val media = ContextProfiles.of(ChatMode.MEDIA, prefs, "شغلي اغنية")
@@ -143,13 +148,38 @@ class SearchPathsTest {
         assertTrue(ToolGroup.MEDIA in code.groups && ToolGroup.MCP in code.groups)
     }
 
-    @Test fun generalPromptDescribesFastPathAndMediaRedirect() {
+    @Test fun generalPromptDescribesFastPathSourcesAndMediaRedirect() {
         val prefs = FakePrefs().apply {
             edit().putBoolean("agent_tools", true).putBoolean("tools_everywhere", true).apply()
         }
         val suffix = ContextProfiles.of(ChatMode.GENERAL, prefs, "ما هي عاصمة فرنسا").promptSuffix
         assertTrue(suffix.contains("المسار العام السريع"))
         assertTrue(suffix.contains("وضع «الميديا»"))
-        assertFalse(suffix.contains("خوادم MCP"))
+        assertTrue(suffix.contains("خوادم MCP"))
+        assertTrue(suffix.contains("مواقع المستخدم"))
+    }
+
+    // LION-INFO-GUARD: سؤال مواعيد/نتائج/أخبار ليس طلب تشغيل وسائط في أي وضع.
+    @Test fun infoQueriesAboutMatchesAreNotPlaybackRequests() {
+        val info = listOf(
+            "ما مواعيد مباريات اليوم في دوري أبطال أوروبا؟",
+            "أريد مواعيد مباريات اليوم بكرة القدم",
+            "نتائج مباريات اليوم",
+            "جدول ترتيب الدوري الإنجليزي",
+            "أخبار مباراة ريال مدريد اليوم"
+        )
+        val prefs = FakePrefs()
+        for (q in info) {
+            assertFalse("info: $q", com.lion.ai.media.MediaAutoBlock.shouldBuild(q))
+            assertFalse("media-direct: $q", SearchPaths.mediaAnswersDirectly(ChatMode.MEDIA, hasImage = false, prompt = q))
+            assertFalse("hint: $q", SearchPaths.mediaHint(ChatMode.GENERAL, false, q, "جواب"))
+            // سؤال المواعيد يُبحث في العام والميديا معاً (أخبار + محركات + مواقع + MCP).
+            assertTrue("search-general: $q", com.lion.ai.agent.CentralBrain.shouldSearch(prefs, com.lion.ai.agent.TaskKind.GENERAL, ChatMode.GENERAL, q, central = true))
+            assertTrue("search-media: $q", com.lion.ai.agent.CentralBrain.shouldSearch(prefs, com.lion.ai.agent.TaskKind.GENERAL, ChatMode.MEDIA, q, central = true))
+        }
+        // وأفعال التشغيل الصريحة تبقى طلب وسائط.
+        listOf("شغّل أغنية أم كلثوم", "شاهد ملخص المباراة", "شغّل مباراة ريال مدريد", "فيلم العائدون").forEach {
+            assertTrue("play: $it", com.lion.ai.media.MediaAutoBlock.shouldBuild(it))
+        }
     }
 }

@@ -190,6 +190,7 @@ internal object AgentGate {
         if (isSelfDirectedWhyQuestion(text)) return false
         // LION-PATH-SPLIT: طلب تشغيل وسائط في «العام» لا يُشغّل حلقة أدوات — مسار الميديا منفصل
         // (يوتيوب/صور/فيديو وأدواتها في وضع الميديا). الجواب مباشرة مع إشارة انتقال لوضع الميديا.
+        // LION-INFO-GUARD: أسئلة المواعيد/النتائج/الأخبار لا تعدّ طلب تشغيل فهي تصل هنا بحثاً حيّاً.
         if (chatMode == ChatMode.GENERAL && com.lion.ai.media.MediaAutoBlock.shouldBuild(prompt)) return false
         // معلومة حيّة (أخبار/رياضة/سياسة/ثقافة/فن/أسعار/طقس): جوابها من الويب لا من الذاكرة،
         // فتُفتح الأدوات في كل الأوضاع بلا اشتراط أمر صريح ولا مشروع. كان المزود يجيب «لا أملك أدوات».

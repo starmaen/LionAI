@@ -51,11 +51,11 @@ object WebGrounding {
     private const val SEARCH_BUDGET_MS = 9_000
 
     /**
-     * LION-PATH-SPLIT: ميزانية المسار العام السريع. هذا سقف جدرّي حقيقي (يُنتظر عبر [TimeBox]
-     * بنطاق مستقل) لا مجرد مهلة قناة: سؤال عام يصل مقتطفاته من المحركات الأساسية خلال
-     * أربع ثوانٍ كحدّ أقصى ثم يُنسّقه المزود.
+     * LION-UNIFIED-SOURCES: ميزانية المسار العام السريع. سقف جدرّي حقيقي (يُنتظر عبر [TimeBox]
+     * بنطاق مستقل) لا مجرد مهلة قناة: المحركات والأخبار ومواقع المستخدم وخوادم MCP تعمل معاً،
+     * وسؤال عام يصل مقتطفاته خلال 7 ثوانٍ كحدّ أقصى ثم يُنسّقه المزود (الزمن الفعلي عادةً 1–3ث).
      */
-    internal const val FAST_SEARCH_BUDGET_MS = 4_500L
+    internal const val FAST_SEARCH_BUDGET_MS = 7_000L
 
     /** مهلة الاستجابة الاحتياطية (ملخص DuckDuckGo الفوري) حين تفشل كل المحركات الأساسية. */
     private const val FAST_RESCUE_MS = 2_500L
@@ -198,28 +198,24 @@ object WebGrounding {
      * مع deep=true (مهام التطوير) يقرأ الصفحة الأولى الموثوقة كاملاً ويقتطع منها
      * المقاطع المرتبطة بالسؤال بدل الاكتفاء بمقتطف ~420 حرفاً.
      *
-     * مع fast=true (المسار العام في [com.lion.ai.agent.ChatMode.GENERAL]): ويكيبيديا +
-     * سلسلة المحركات الأساسية فقط بميزانية [FAST_SEARCH_BUDGET_MS] — بلا خوادم MCP ولا
-     * مواقع مستخدم ولا GitHub/StackOverflow ولا أبحاث ولا قراءة عميقة (LION-PATH-SPLIT).
+     * مع fast=true (المسار العام): أخبار + ويكيبيديا + المحركات الأساسية + مواقع المستخدم
+     * المفعّلة + خوادم MCP المختصة معاً بميزانية [FAST_SEARCH_BUDGET_MS] — بلا GitHub/
+     * StackOverflow ولا أبحاث ولا قراءة عميقة (LION-UNIFIED-SOURCES).
      */
     suspend fun search(query: String, deep: Boolean = false, fast: Boolean = false): List<WebSource> = coroutineScope {
         val q = buildQuery(query)
         if (q.isBlank()) return@coroutineScope emptyList()
         val newsQuery = WebNews.isNewsQuery(query) || LiveInfo.isNews(query)
         if (fast) {
-            // LION-SEARCH-QA: أخبار + محركات أساسية مجتمعة بسقف واحد — مواعيد المباريات وحالة
-            // الأشخاص تُجاب من مقتطفات المحركات لا من عناوين RSS وحدها (كانت العناوين وحدها
-            // تُعطي جواباً ضعيفاً بلا مواعيد حقيقية). مهلة صغيرة للخبر ثم الباقي للمحركات.
+            // LION-UNIFIED-SOURCES: كل القنوات تنطلق معاً من أول لحظة (أخبار + محركات + مواقع
+            // مستخدم + MCP) بسقف واحد، فيصل ما يجهز أولاً ولا ينتظر سؤالٌ محركاً تعطل.
             val deadline = System.currentTimeMillis() + FAST_SEARCH_BUDGET_MS
             val newsJob = if (newsQuery) {
                 TimeBox.start(emptyList<WebSource>()) { WebNews.search(query) }
             } else {
                 null
             }
-            val news = newsJob?.let {
-                TimeBox.await(it, minOf(TimeBox.remaining(deadline), NEWS_FAST_MS), emptyList())
-            }.orEmpty()
-            return@coroutineScope fastSearch(q, deadline, news)
+            return@coroutineScope fastSearch(q, deadline, newsJob)
         }
         val normalized = TextNorm.forMatch(q)
         val technical = TECH_WORDS.containsMatchIn(normalized)
@@ -324,21 +320,33 @@ object WebGrounding {
     }
 
     /**
-     * LION-PATH-SPLIT: نواة المسار العام السريع — [news] (إن وُجد) + ويكيبيديا + [searchWeb]
-     * (سلسلة Bing RSS ← Bing HTML ← DuckDuckGo) مجتمعة بسقف [deadline] كلي عبر [TimeBox]
-     * (نطاق مستقل، فتعطّل محرك لا يعلّق الرد). دمج الأخبار مع المحركات هو ما يعطي جواباً
-     * صحيحاً لمواعيد المباريات وحالة الأشخاص: عناوين الخبر مع مقتطفات المحركات معاً.
-     * بلا MCP ومواقع مستخدم وGitHub/StackOverflow: تلك قنوات مسارَي الميديا والمطوّر.
-     * عند صفر نتائج يُسأل ملخص DuckDuckGo الفوري بميزانية صغيرة.
+     * LION-UNIFIED-SOURCES: نواة المسار العام السريع — [newsJob] (إن وُجد) + ويكيبيديا + [searchWeb]
+     * (سلسلة Bing RSS ← Bing HTML ← DuckDuckGo) + مواقع المستخدم المفعّلة + خوادم MCP المختصة،
+     * كلها تنطلق معاً بسقف [deadline] كلي عبر [TimeBox] (نطاق مستقل، فتعطّل محرك لا يعلّق الرد).
+     * الأخبار مع مقتطفات المحركات هي ما يعطي جواباً صحيحاً لمواعيد المباريات ونتائجها؛ مواقع
+     * المستخدم وخوادم MCP تضيف مصادر المستخدم الخاصة لنفس السؤال.
+     * عند صفر نتائج من الجميع يُسأل ملخص DuckDuckGo الفوري بميزانية صغيرة.
      */
-    private suspend fun fastSearch(q: String, deadline: Long, news: List<WebSource>): List<WebSource> {
+    private suspend fun fastSearch(q: String, deadline: Long, newsJob: Deferred<List<WebSource>>?): List<WebSource> {
         val lang = if (q.any { it in '\u0600'..'\u06FF' }) "ar" else "en"
         val wikiJob = TimeBox.start(emptyList<WebSource>()) { searchWikipedia(q, lang) }
         val webJob = TimeBox.start(emptyList<WebSource>()) { searchWeb(q) }
+        val siteJob = TimeBox.start(emptyList<WebSource>()) {
+            runCatching { SiteRegistry.sources(q) }.getOrDefault(emptyList())
+        }
+        val mcpJob = TimeBox.start(emptyList<WebSource>()) {
+            runCatching { McpGrounding.sources(q, technical = false) }.getOrDefault(emptyList())
+        }
+        val news = newsJob?.let {
+            TimeBox.await(it, minOf(TimeBox.remaining(deadline), NEWS_FAST_MS), emptyList())
+        }.orEmpty()
         val wiki = TimeBox.await(wikiJob, TimeBox.remaining(deadline), emptyList())
         val web = TimeBox.await(webJob, TimeBox.remaining(deadline), emptyList())
-        val found = news + QueryGate.filterRelevant(q, wiki + web)
-        if (wiki.isEmpty() && web.isEmpty() && news.isEmpty()) {
+        val sites = TimeBox.await(siteJob, TimeBox.remaining(deadline), emptyList())
+        val mcp = TimeBox.await(mcpJob, TimeBox.remaining(deadline), emptyList())
+        // المصادر العامة تمر بفلتر الصلة؛ الأخبار ومواقع المستخدم وMCP منتقاة بالموضوع فتبقى.
+        val found = news + QueryGate.filterRelevant(q, wiki + web) + sites + mcp
+        if (wiki.isEmpty() && web.isEmpty() && news.isEmpty() && sites.isEmpty() && mcp.isEmpty()) {
             // كل المحركات الأساسية سقطت (حجب/بلا شبكة): ملخص فوري بميزانية صغيرة لا يتجاوزها.
             val rescueJob = TimeBox.start(emptyList<WebSource>()) { searchDuckDuckGo(q) }
             return QueryGate.filterRelevant(q, TimeBox.await(rescueJob, FAST_RESCUE_MS, emptyList()))

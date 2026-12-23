@@ -71,11 +71,36 @@ object MediaAutoBlock {
         RegexOption.IGNORE_CASE
     )
 
+    /**
+     * LION-INFO-GUARD: أفعال تشغيل صريحة (بعد TextNorm.forMatch: أ→ا، ة→ه، ى→ي).
+     * «أريد/ابحث/ممكن/دور» أفعال طلب عامة لا تعني تشغيلاً؛ فسؤال «أريد مواعيد مباريات اليوم»
+     * كان يُصنَّف طلب وسائط فيُحجب بحثه في العام ويُجاب بمقطع البحث بدل الويب.
+     */
+    private val STRONG_PLAY = Regex(
+        "(?<![\\p{L}])(?:ال)?(?:شغل|شغلي|تشغيل|شاهد|اشاهد|مشاهده|شوف|شوفلي|استمع|اسمع|استماع|" +
+            "نزل|نزلي|تنزيل|حمل|حملي|تحميل|اعرض|ارني|ورني|وريني|انقل|نقل|ابث|بث|جيب|جيبلي|" +
+            "play|watch|listen|stream|download)(?![\\p{L}])",
+        RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * كلمات سؤال معلومات (مواعيد/نتائج/ترتيب/أخبار/ملخص…) — مع [STRONG_PLAY] الغائب ليست طلب تشغيل.
+     * الصيغ بعد TextNorm.forMatch (أ→ا، ة→ه، ى→ي).
+     */
+    private val INFO_WORDS = Regex(
+        "(?<![\\p{L}])(?:ال)?(?:مواعيد|موعد|ميعاد|جدول|جداول|نتائج|نتيجه|ترتيب|اهداف|ملخص|ملخصات|" +
+            "اخبار|خبر|القنوات الناقله|القناه الناقله|تشكيله|اصابات|اصابه|مواجهات|مواجهه|تصريح|بيان|" +
+            "schedule|fixtures|results|standings|score|scores|highlights|news)(?![\\p{L}])",
+        RegexOption.IGNORE_CASE
+    )
+
     /** هل هذا الطلب يريد تشغيل وسائط فعلًا (فعل طلب + كلمة وسائط)؟ دالة نقية قابلة للاختبار. */
     fun shouldBuild(text: String): Boolean {
         val t = text.trim()
         if (t.length < 6 || t.length > 400 || t.contains("http") || t.contains("```")) return false
         val norm = com.lion.ai.agent.TextNorm.forMatch(t)
+        // سؤال معلومات/مواعيد/نتائج/أخبار بلا فعل تشغيل صريح: بحث ويب عادي لا طلب وسائط.
+        if (INFO_WORDS.containsMatchIn(norm) && !STRONG_PLAY.containsMatchIn(norm)) return false
         if (PLAYABLE_WORD.containsMatchIn(norm) && PLAY_VERB.containsMatchIn(norm)) return true
         // LION-MEDIA-SHORT: طلب مختصر بلا فعل صريح («اغنية ام كلثوم»، «فيلم العائدون») كان لا يُبنى
         // فيعتذر المزود عن التشغيل. نبنيه ما دام ليس سؤالاً معرفياً.
