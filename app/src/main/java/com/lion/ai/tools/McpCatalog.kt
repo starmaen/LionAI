@@ -183,9 +183,17 @@ object McpCatalog {
             "time", "Time — الوقت والمناطق الزمنية", remote = false,
             target = "uvx mcp-server-time",
             needsToken = false,
-                        description = "الوقت الحالي وتحويل التواريخ بين المناطق الزمنية — يفيد جدولة التذكيرات والمهام.",
+            description = "الوقت الحالي وتحويل التواريخ بين المناطق الزمنية — يفيد جدولة التذكيرات والمهام.",
             domains = setOf(McpDomain.AUTOMATION)
-        ),
+        )
+    )
+
+    /**
+     * خوادم محلية إضافية اختيارية — منفصلة عن [LOCAL] المرجعية الثلاثة التي يحميها اختبار
+     * officialReferenceLocalServersRemainMinimal. تُعرض في الدليل وتُدار من قسم «خوادم MCP
+     * المحلية» عبر supergateway في Termux، ولا تُضاف كخادم بعيد.
+     */
+    private val EXTRA_LOCAL = listOf(
         McpCatalogEntry(
             "wifi-mcp", "Wi-Fi Explorer — مسح شبكات الواي فاي", remote = false,
             target = "npx -y @lv24/wifi-mcp",
@@ -201,7 +209,10 @@ object McpCatalog {
     /** كل خادم محلي مرجعي (قسم «خوادم MCP المحلية»). */
     val LOCAL_ENTRIES: List<McpCatalogEntry> get() = LOCAL
 
-    val ALL: List<McpCatalogEntry> = REMOTE + LOCAL
+    /** خوادم محلية إضافية اختيارية (مثل wifi-mcp) — تُعرض مع المرجعية في الدليل. */
+    val EXTRA_LOCAL_ENTRIES: List<McpCatalogEntry> get() = EXTRA_LOCAL
+
+    val ALL: List<McpCatalogEntry> = REMOTE + LOCAL + EXTRA_LOCAL
 
     fun byId(id: String): McpCatalogEntry? =
         ALL.firstOrNull { it.id == id.trim().lowercase() }
