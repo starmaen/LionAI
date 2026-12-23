@@ -28,6 +28,23 @@ class McpServerControlTest {
         assertEquals(items, McpServerControl.withTokens(items))
     }
 
+    @Test fun startCommandRunsSetupOnceThenSupergateway() {
+        val entry = LocalMcp("wifi-mcp", 3002, "python3 \$HOME/wifi-mcp-server/wifi_mcp_server.py", true, "tok", "git clone repo")
+        val cmd = McpServerControl.startCommand(entry)
+        assertTrue(cmd.contains("git clone repo"))
+        assertTrue("علامة نجاح التثبيت", cmd.contains(".lionai-wifi-mcp-ready"))
+        assertTrue("لا يعاد التثبيت بعد النجاح", cmd.contains("if [ ! -f"))
+        assertTrue(cmd.contains("supergateway --stdio"))
+        assertTrue(cmd.contains("--port 3002 --host 127.0.0.1"))
+        assertTrue(cmd.contains("wifi_mcp_server.py"))
+    }
+
+    @Test fun startCommandWithoutSetupKeepsPlainForm() {
+        val cmd = McpServerControl.startCommand(LocalMcp("filesystem", 3001, "npx -y @modelcontextprotocol/server-filesystem \$HOME/LionAI", true))
+        assertTrue(!cmd.contains("-ready"))
+        assertTrue(cmd.contains("supergateway --stdio"))
+    }
+
     @Test fun generatedTokensAreUniquePerServer() {
         val filled = McpServerControl.withTokens(
             listOf(

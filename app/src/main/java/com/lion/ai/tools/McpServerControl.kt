@@ -10,8 +10,18 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** خادم MCP محلي يُشغَّل عبر supergateway على منفذ خاص به، ويُدار من داخل التطبيق. */
-data class LocalMcp(val name: String, val port: Int, val command: String, val autostart: Boolean, val token: String = "") {
+/**
+ * خادم MCP محلي يُشغَّل عبر supergateway على منفذ خاص به، ويُدار من داخل التطبيق.
+ * [setup] أمر تجهيز (git clone + pip…) يُنفَّذ مرة واحدة في Termux قبل أول تشغيل.
+ */
+data class LocalMcp(
+    val name: String,
+    val port: Int,
+    val command: String,
+    val autostart: Boolean,
+    val token: String = "",
+    val setup: String = ""
+) {
     val endpoint: String get() = "http://127.0.0.1:$port/mcp"
 }
 
@@ -24,6 +34,8 @@ data class LocalMcp(val name: String, val port: Int, val command: String, val au
 object McpServerControl {
     const val PERMISSION = "com.termux.permission.RUN_COMMAND"
     private const val KEY = "local_mcp_registry_v1"
+    private const val WIFI_SEED_FLAG = "local_mcp_wifi_seeded_v1"
+    private const val WIFI_NAME = "wifi-mcp"
     private const val FIRST_PORT = 3001
     private const val DEFAULT_NAME = "filesystem"
     private const val DEFAULT_COMMAND = "npx -y @modelcontextprotocol/server-filesystem \$HOME/LionAI"
@@ -37,24 +49,38 @@ object McpServerControl {
         "\"clientInfo\":{\"name\":\"lionai\",\"version\":\"1\"}}}"
 
     fun list(context: Context): List<LocalMcp> {
-        val raw = SecurePrefs.get(context).getString(KEY, null)
+        val prefs = SecurePrefs.get(context)
+        val raw = prefs.getString(KEY, null)
+        var parsed: List<LocalMcp>
         if (raw == null) {
-            val seeded = listOf(
+            parsed = listOf(
                 LocalMcp(DEFAULT_NAME, FIRST_PORT, DEFAULT_COMMAND, true, newLocalToken())
             )
-            save(context, seeded)
-            return seeded
+            save(context, parsed)
+        } else {
+            parsed = runCatching {
+                val arr = JSONArray(raw)
+                (0 until arr.length()).map { i ->
+                    val o = arr.getJSONObject(i)
+                    LocalMcp(
+                        o.getString("name"), o.getInt("port"), o.getString("command"),
+                        o.optBoolean("autostart", true), o.optString("token"), o.optString("setup")
+                    )
+                }
+            }.getOrDefault(emptyList())
         }
-        val parsed = runCatching {
-            val arr = JSONArray(raw)
-            (0 until arr.length()).map { i ->
-                val o = arr.getJSONObject(i)
-                LocalMcp(
-                    o.getString("name"), o.getInt("port"), o.getString("command"),
-                    o.optBoolean("autostart", true), o.optString("token")
-                )
+        // بذر خادم wifi-mcp الحقيقي مرة واحدة كي يظهر في «خوادم MCP المحلية» مع زرّي تشغيل/إيقاف,
+        // حتى للمستخدمين الذين سبق أن فُتح التطبيق عندهم. حذفه المستخدم لا يُعاد بذره.
+        if (!prefs.getBoolean(WIFI_SEED_FLAG, false)) {
+            val entry = McpCatalog.byId(WIFI_NAME)
+            if (entry != null && !entry.remote && parsed.none { it.name == WIFI_NAME }) {
+                val used = parsed.map { it.port }.toSet()
+                val port = (FIRST_PORT..FIRST_PORT + 99).firstOrNull { it !in used } ?: (FIRST_PORT + 100)
+                parsed = parsed + LocalMcp(WIFI_NAME, port, entry.target, true, newLocalToken(), entry.setup)
+                save(context, parsed)
             }
-        }.getOrDefault(emptyList())
+            prefs.edit().putBoolean(WIFI_SEED_FLAG, true).apply()
+        }
         // ترحيل سجلات ما قبل التوكن: خادم محلي بلا توكن يُمنح توكناً ويُحفظ فوراً
         // فلا يبقى أي خادم محلي مفتوحاً بلا مصادقة.
         val filled = withTokens(parsed)
@@ -84,21 +110,26 @@ object McpServerControl {
                     .put("command", m.command)
                     .put("autostart", m.autostart)
                     .put("token", m.token)
+                    .put("setup", m.setup)
             )
         }
         SecurePrefs.get(context).edit().putString(KEY, arr.toString()).apply()
     }
 
     /** إضافة خادم جديد بمنفذ حر، ثم تشغيله فوراً. */
-    fun add(context: Context, name: String, command: String): String {
+    fun add(context: Context, name: String, command: String, setup: String = ""): String {
         val clean = name.trim().lowercase().filter { it.isLetterOrDigit() || it == '-' || it == '_' }
         val cmd = command.trim()
         if (clean.isBlank() || cmd.isBlank()) return "⚠️ الاسم والأمر مطلوبان"
         val current = list(context)
-        if (current.any { it.name == clean }) return "⚠️ يوجد خادم باسم $clean"
+        val existing = current.firstOrNull { it.name == clean }
+        if (existing != null) {
+            // موجود مسبقاً: يكفي تشغيله (مثلاً wifi-mcp المبذور) بدل رفض الطلب.
+            return start(context, existing)
+        }
         val used = current.map { it.port }.toSet()
         val port = (FIRST_PORT..FIRST_PORT + 99).firstOrNull { it !in used } ?: return "⚠️ لا منفذ متاح"
-        val entry = LocalMcp(clean, port, cmd, true, newLocalToken())
+        val entry = LocalMcp(clean, port, cmd, true, newLocalToken(), setup)
         save(context, current + entry)
         return start(context, entry)
     }
@@ -115,7 +146,8 @@ object McpServerControl {
     fun onMcpAdded(context: Context, name: String, target: String): String? {
         val t = target.trim()
         if (t.startsWith("http://") || t.startsWith("https://")) return null
-        return add(context, name, t)
+        val setup = McpCatalog.byId(name.lowercase())?.takeIf { !it.remote }?.setup.orEmpty()
+        return add(context, name, t, setup)
     }
 
     /** تشغيل خادم معيّن وانتظار استجابته (حتى 20 ثانية). */
@@ -125,16 +157,22 @@ object McpServerControl {
             register(context, entry)
             return "✅ ${entry.name} يعمل: ${entry.endpoint}"
         }
+        val typed = entry.setup.isNotBlank()
         val sent = sendToTermux(context, startCommand(entry))
         if (!sent.startsWith("✅")) return sent
-        repeat(20) {
+        // الخادم الذي يحتاج تثبيتاً (git clone + pip + npx supergateway) يستغرق أول تشغيل دقائق.
+        val seconds = if (typed) 180 else 20
+        repeat(seconds) {
             Thread.sleep(1_000)
             if (isRunning(entry)) {
                 register(context, entry)
                 return "✅ ${entry.name} يعمل: ${entry.endpoint}"
             }
         }
-        return "⏳ أُرسل أمر تشغيل ${entry.name} ولم يستجب بعد. راجع Termux إن استمر ذلك."
+        return if (typed)
+            "⏳ جارٍ تثبيت ${entry.name} وتشغيله في Termux (git clone + pip). أول تشغيل قد يستغرق دقائق؛ " +
+                "راجع \$HOME/mcp-${entry.name}-install.log في Termux ثم اضغط «🔄 تحديث»."
+        else "⏳ أُرسل أمر تشغيل ${entry.name} ولم يستجب بعد. راجع Termux إن استمر ذلك."
     }
 
     /** إيقاف خادم معيّن؛ يُحفظ الاختيار فلا يُعاد تشغيله تلقائياً عند الفتح. */
@@ -197,6 +235,10 @@ object McpServerControl {
         true
     }.getOrDefault(false)
 
+    /**
+     * يتحقق أن supergateway ردّ فعلاً بنتيجة initialize (وليس HTTP 200 مع خطأ في الجسم مثل
+     * "MCP server process failed" حين يفشل الخادم الخلفي). بذلك لا تُعرض حالة «يعمل» كاذبة.
+     */
     private fun probe(endpoint: String, token: String = ""): Boolean = runCatching {
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -209,15 +251,25 @@ object McpServerControl {
         }
         try {
             connection.outputStream.use { it.write(INIT_BODY.toByteArray(Charsets.UTF_8)) }
-            connection.responseCode == 200
+            if (connection.responseCode != 200) return@runCatching false
+            val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            body.contains("\"result\"") && body.contains("serverInfo")
         } finally {
             connection.disconnect()
         }
     }.getOrDefault(false)
 
-    private fun startCommand(e: LocalMcp): String {
+    /**
+     * أمر التشغيل في Termux: تجهيز [LocalMcp.setup] مرة واحدة (بعلامة نجاح) ثم supergateway.
+     * داخلي لاختباره بلا أندرويد.
+     */
+    internal fun startCommand(e: LocalMcp): String {
         val quoted = e.command.replace("\"", "\\\"")
-        return "mkdir -p \$HOME/LionAI; nohup npx -y supergateway --stdio \"$quoted\" " +
+        val prepare = if (e.setup.isBlank()) "" else
+            "if [ ! -f \$HOME/.lionai-${e.name}-ready ]; then { ${e.setup}; } " +
+                "> \$HOME/mcp-${e.name}-install.log 2>&1 && touch \$HOME/.lionai-${e.name}-ready || exit 1; fi; "
+        return "mkdir -p \$HOME/LionAI; $prepare" +
+            "nohup npx -y supergateway --stdio \"$quoted\" " +
             "--outputTransport streamableHttp --port ${e.port} --host 127.0.0.1 " +
             "< /dev/null > \$HOME/mcp-${e.name}.log 2>&1 &"
     }

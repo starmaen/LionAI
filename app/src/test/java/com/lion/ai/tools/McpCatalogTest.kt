@@ -111,6 +111,18 @@ class McpCatalogTest {
     }
 
     @Test
+    fun wifiEntryIsRealServerWithSetup() {
+        val wifi = McpCatalog.byId("wifi-mcp")
+        assertTrue(wifi != null)
+        assertFalse(wifi!!.remote)
+        assertTrue("يشغّل سكربت المشروع الأصلي", wifi.target.contains("wifi_mcp_server.py"))
+        assertFalse("ليس حزمة npm مختلقة", wifi.target.contains("@lv24"))
+        assertTrue("يستنسخ المشروع الرسمي", wifi.setup.contains("github.com/krish2718/wifi-mcp-server"))
+        assertTrue("يثبّت mcp 1.x لأن 2.x يكسر الخادم", wifi.setup.contains("mcp>=1.0.0,<2"))
+        assertTrue(McpDomain.NETWORK in wifi.domains)
+    }
+
+    @Test
     fun officialReferenceLocalServersRemainMinimal() {
         // بعد الحذف: ما بقي محلياً هو ما لا يعوّضه شيء مدمج (ذاكرة، تفكير متسلسل، وقت).
         assertEquals(

@@ -99,6 +99,12 @@ fun LocalMcpSection() {
                         color = Color.White, fontSize = 12.sp
                     )
                     Text(entry.command, color = LG_MUTED, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 2)
+                    if (entry.setup.isNotBlank()) {
+                        Text(
+                            "🔧 يُثبَّت تلقائياً في Termux عند أول تشغيل (تحميل المشروع والاعتماديات)، ثم يبدأ الخادم.",
+                            color = LG_MUTED, fontSize = 10.sp
+                        )
+                    }
                 }
                 Button(
                     enabled = !busy && !on,
