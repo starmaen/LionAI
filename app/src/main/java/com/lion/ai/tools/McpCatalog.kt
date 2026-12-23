@@ -188,13 +188,31 @@ object McpCatalog {
         )
     )
 
+    /**
+     * خوادم محلية إضافية اختيارية — منفصلة عن [LOCAL] المرجعية الثلاثة التي يحميها اختبار
+     * officialReferenceLocalServersRemainMinimal. تُعرض في الدليل وتُدار من قسم «خوادم MCP
+     * المحلية» عبر supergateway في Termux، ولا تُضاف كخادم بعيد.
+     */
+    private val EXTRA_LOCAL = listOf(
+        McpCatalogEntry(
+            "wifi-mcp", "Wi-Fi Explorer — مسح شبكات الواي فاي", remote = false,
+            target = "npx -y @lv24/wifi-mcp",
+            needsToken = false,
+            description = "مسح حيّ لشبكات الواي فاي محلياً عبر stdio (قراءة فقط، بلا اتصال شبكي): wifi_scan وwifi_summary وwifi_channels وwifi_issues وwifi_network — قوة الإشارة، القنوات المزدحمة، نوع الأمان، والمشاكل المكتشفة. مزوّداته: linux-nmcli وmacos-scancore وwindows-netsh وdemo.",
+            domains = setOf(McpDomain.NETWORK)
+        )
+    )
+
     /** الخوادم البعيدة للعرض في واجهة الإعدادات (إضافة/حذف/فحص/توكن). */
     val REMOTE_ENTRIES: List<McpCatalogEntry> get() = REMOTE
 
     /** كل خادم محلي مرجعي (قسم «خوادم MCP المحلية»). */
     val LOCAL_ENTRIES: List<McpCatalogEntry> get() = LOCAL
 
-    val ALL: List<McpCatalogEntry> = REMOTE + LOCAL
+    /** خوادم محلية إضافية اختيارية (مثل wifi-mcp) — تُعرض مع المرجعية في الدليل. */
+    val EXTRA_LOCAL_ENTRIES: List<McpCatalogEntry> get() = EXTRA_LOCAL
+
+    val ALL: List<McpCatalogEntry> = REMOTE + LOCAL + EXTRA_LOCAL
 
     fun byId(id: String): McpCatalogEntry? =
         ALL.firstOrNull { it.id == id.trim().lowercase() }
