@@ -1,0 +1,298 @@
+--- a/app/src/main/java/com/lion/ai/tools/McpCatalog.kt
++++ b/app/src/main/java/com/lion/ai/tools/McpCatalog.kt
+@@ -24,3 +24,5 @@
+     /** زمن initialize+tools/list المقاس فعلياً (0 = لم يُقس). يُعرض للمستخدم ويرتّب البدائل. */
+-    val latencyMs: Int = 0
++    val latencyMs: Int = 0,
++    /** أمر تجهيز يُنفَّذ مرة واحدة في Termux قبل أول تشغيل لخادم محلي يحتاج تثبيتاً. */
++    val setup: String = ""
+ )
+@@ -197,7 +199,10 @@
+         McpCatalogEntry(
+-            "wifi-mcp", "Wi-Fi Explorer — مسح شبكات الواي فاي", remote = false,
+-            target = "npx -y @lv24/wifi-mcp",
+-            needsToken = false,
+-            description = "مسح حيّ لشبكات الواي فاي محلياً عبر stdio (قراءة فقط، بلا اتصال شبكي): wifi_scan وwifi_summary وwifi_channels وwifi_issues وwifi_network — قوة الإشارة، القنوات المزدحمة، نوع الأمان، والمشاكل المكتشفة. مزوّداته: linux-nmcli وmacos-scancore وwindows-netsh وdemo.",
+-            domains = setOf(McpDomain.NETWORK)
++            "wifi-mcp", "Wi-Fi MCP Server — مسح شبكات الواي فاي", remote = false,
++            target = "python3 \$HOME/wifi-mcp-server/wifi_mcp_server.py",
++            needsToken = false,
++            description = "الخادم الرسمي krish2718/wifi-mcp-server (Python): scan_wifi وget_wifi_status وget_signal_strength وlist_interfaces. يُثبَّت فعلياً في Termux تلقائياً عند أول تشغيل (git clone + pip install 'mcp<2' aiohttp) ثم يعمل عبر supergateway على 127.0.0.1. ملاحظة: iw/iwconfig تحتاج صلاحية root على أندرويد للمسح؛ list_interfaces تعمل بدون root.",
++            domains = setOf(McpDomain.NETWORK),
++            setup = "for p in git python nodejs iw wireless-tools iproute2; do pkg install -y \$p >/dev/null 2>&1 || true; done; " +
++                "[ -d \$HOME/wifi-mcp-server ] || git clone --depth 1 https://github.com/krish2718/wifi-mcp-server.git \$HOME/wifi-mcp-server; " +
++                "python3 -c 'import mcp, aiohttp' 2>/dev/null || python3 -m pip install -q 'mcp>=1.0.0,<2' aiohttp"
+         )
+--- a/app/src/main/java/com/lion/ai/tools/McpServerControl.kt
++++ b/app/src/main/java/com/lion/ai/tools/McpServerControl.kt
+@@ -12,4 +12,14 @@
+ 
+-/** خادم MCP محلي يُشغَّل عبر supergateway على منفذ خاص به، ويُدار من داخل التطبيق. */
+-data class LocalMcp(val name: String, val port: Int, val command: String, val autostart: Boolean, val token: String = "") {
++/**
++ * خادم MCP محلي يُشغَّل عبر supergateway على منفذ خاص به، ويُدار من داخل التطبيق.
++ * [setup] أمر تجهيز (git clone + pip…) يُنفَّذ مرة واحدة في Termux قبل أول تشغيل.
++ */
++data class LocalMcp(
++    val name: String,
++    val port: Int,
++    val command: String,
++    val autostart: Boolean,
++    val token: String = "",
++    val setup: String = ""
++) {
+     val endpoint: String get() = "http://127.0.0.1:$port/mcp"
+@@ -26,2 +36,4 @@
+     private const val KEY = "local_mcp_registry_v1"
++    private const val WIFI_SEED_FLAG = "local_mcp_wifi_seeded_v1"
++    private const val WIFI_NAME = "wifi-mcp"
+     private const val FIRST_PORT = 3001
+@@ -39,20 +51,34 @@
+     fun list(context: Context): List<LocalMcp> {
+-        val raw = SecurePrefs.get(context).getString(KEY, null)
++        val prefs = SecurePrefs.get(context)
++        val raw = prefs.getString(KEY, null)
++        var parsed: List<LocalMcp>
+         if (raw == null) {
+-            val seeded = listOf(
++            parsed = listOf(
+                 LocalMcp(DEFAULT_NAME, FIRST_PORT, DEFAULT_COMMAND, true, newLocalToken())
+             )
+-            save(context, seeded)
+-            return seeded
+-        }
+-        val parsed = runCatching {
+-            val arr = JSONArray(raw)
+-            (0 until arr.length()).map { i ->
+-                val o = arr.getJSONObject(i)
+-                LocalMcp(
+-                    o.getString("name"), o.getInt("port"), o.getString("command"),
+-                    o.optBoolean("autostart", true), o.optString("token")
+-                )
++            save(context, parsed)
++        } else {
++            parsed = runCatching {
++                val arr = JSONArray(raw)
++                (0 until arr.length()).map { i ->
++                    val o = arr.getJSONObject(i)
++                    LocalMcp(
++                        o.getString("name"), o.getInt("port"), o.getString("command"),
++                        o.optBoolean("autostart", true), o.optString("token"), o.optString("setup")
++                    )
++                }
++            }.getOrDefault(emptyList())
++        }
++        // بذر خادم wifi-mcp الحقيقي مرة واحدة كي يظهر في «خوادم MCP المحلية» مع زرّي تشغيل/إيقاف,
++        // حتى للمستخدمين الذين سبق أن فُتح التطبيق عندهم. حذفه المستخدم لا يُعاد بذره.
++        if (!prefs.getBoolean(WIFI_SEED_FLAG, false)) {
++            val entry = McpCatalog.byId(WIFI_NAME)
++            if (entry != null && !entry.remote && parsed.none { it.name == WIFI_NAME }) {
++                val used = parsed.map { it.port }.toSet()
++                val port = (FIRST_PORT..FIRST_PORT + 99).firstOrNull { it !in used } ?: (FIRST_PORT + 100)
++                parsed = parsed + LocalMcp(WIFI_NAME, port, entry.target, true, newLocalToken(), entry.setup)
++                save(context, parsed)
+             }
+-        }.getOrDefault(emptyList())
++            prefs.edit().putBoolean(WIFI_SEED_FLAG, true).apply()
++        }
+         // ترحيل سجلات ما قبل التوكن: خادم محلي بلا توكن يُمنح توكناً ويُحفظ فوراً
+@@ -86,2 +112,3 @@
+                     .put("token", m.token)
++                    .put("setup", m.setup)
+             )
+@@ -92,3 +119,3 @@
+     /** إضافة خادم جديد بمنفذ حر، ثم تشغيله فوراً. */
+-    fun add(context: Context, name: String, command: String): String {
++    fun add(context: Context, name: String, command: String, setup: String = ""): String {
+         val clean = name.trim().lowercase().filter { it.isLetterOrDigit() || it == '-' || it == '_' }
+@@ -97,6 +124,10 @@
+         val current = list(context)
+-        if (current.any { it.name == clean }) return "⚠️ يوجد خادم باسم $clean"
++        val existing = current.firstOrNull { it.name == clean }
++        if (existing != null) {
++            // موجود مسبقاً: يكفي تشغيله (مثلاً wifi-mcp المبذور) بدل رفض الطلب.
++            return start(context, existing)
++        }
+         val used = current.map { it.port }.toSet()
+         val port = (FIRST_PORT..FIRST_PORT + 99).firstOrNull { it !in used } ?: return "⚠️ لا منفذ متاح"
+-        val entry = LocalMcp(clean, port, cmd, true, newLocalToken())
++        val entry = LocalMcp(clean, port, cmd, true, newLocalToken(), setup)
+         save(context, current + entry)
+@@ -117,3 +148,4 @@
+         if (t.startsWith("http://") || t.startsWith("https://")) return null
+-        return add(context, name, t)
++        val setup = McpCatalog.byId(name.lowercase())?.takeIf { !it.remote }?.setup.orEmpty()
++        return add(context, name, t, setup)
+     }
+@@ -127,5 +159,8 @@
+         }
++        val typed = entry.setup.isNotBlank()
+         val sent = sendToTermux(context, startCommand(entry))
+         if (!sent.startsWith("✅")) return sent
+-        repeat(20) {
++        // الخادم الذي يحتاج تثبيتاً (git clone + pip + npx supergateway) يستغرق أول تشغيل دقائق.
++        val seconds = if (typed) 180 else 20
++        repeat(seconds) {
+             Thread.sleep(1_000)
+@@ -136,3 +171,6 @@
+         }
+-        return "⏳ أُرسل أمر تشغيل ${entry.name} ولم يستجب بعد. راجع Termux إن استمر ذلك."
++        return if (typed)
++            "⏳ جارٍ تثبيت ${entry.name} وتشغيله في Termux (git clone + pip). أول تشغيل قد يستغرق دقائق؛ " +
++                "راجع \$HOME/mcp-${entry.name}-install.log في Termux ثم اضغط «🔄 تحديث»."
++        else "⏳ أُرسل أمر تشغيل ${entry.name} ولم يستجب بعد. راجع Termux إن استمر ذلك."
+     }
+@@ -199,2 +237,6 @@
+ 
++    /**
++     * يتحقق أن supergateway ردّ فعلاً بنتيجة initialize (وليس HTTP 200 مع خطأ في الجسم مثل
++     * "MCP server process failed" حين يفشل الخادم الخلفي). بذلك لا تُعرض حالة «يعمل» كاذبة.
++     */
+     private fun probe(endpoint: String, token: String = ""): Boolean = runCatching {
+@@ -211,3 +253,5 @@
+             connection.outputStream.use { it.write(INIT_BODY.toByteArray(Charsets.UTF_8)) }
+-            connection.responseCode == 200
++            if (connection.responseCode != 200) return@runCatching false
++            val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
++            body.contains("\"result\"") && body.contains("serverInfo")
+         } finally {
+@@ -217,5 +261,13 @@
+ 
+-    private fun startCommand(e: LocalMcp): String {
++    /**
++     * أمر التشغيل في Termux: تجهيز [LocalMcp.setup] مرة واحدة (بعلامة نجاح) ثم supergateway.
++     * داخلي لاختباره بلا أندرويد.
++     */
++    internal fun startCommand(e: LocalMcp): String {
+         val quoted = e.command.replace("\"", "\\\"")
+-        return "mkdir -p \$HOME/LionAI; nohup npx -y supergateway --stdio \"$quoted\" " +
++        val prepare = if (e.setup.isBlank()) "" else
++            "if [ ! -f \$HOME/.lionai-${e.name}-ready ]; then { ${e.setup}; } " +
++                "> \$HOME/mcp-${e.name}-install.log 2>&1 && touch \$HOME/.lionai-${e.name}-ready || exit 1; fi; "
++        return "mkdir -p \$HOME/LionAI; $prepare" +
++            "nohup npx -y supergateway --stdio \"$quoted\" " +
+             "--outputTransport streamableHttp --port ${e.port} --host 127.0.0.1 " +
+--- a/app/src/main/java/com/lion/ai/tools/AiTools.kt
++++ b/app/src/main/java/com/lion/ai/tools/AiTools.kt
+@@ -2447,25 +2447,30 @@
+                 }
+-                val server = if (McpCatalog.isCatalogRef(urlRef)) {
+-                    McpCatalog.resolveServer(id, name, urlRef, args.optString("token"), args.optBoolean("enabled", true))
+-                        ?: throw IllegalArgumentException(
+-                            "الخادم «$urlRef» من الدليل خادم محلي (أوامر npx): أضفه من قسم «خوادم MCP المحلية» في إعدادات المطوّر ليُشغّل عبر supergateway في Termux."
++                val localEntry = if (McpCatalog.isCatalogRef(urlRef)) McpCatalog.byId(urlRef)?.takeIf { !it.remote } else null
++                if (localEntry != null) {
++                    // خادم محلي من الدليل (مثل wifi-mcp): يضاف ويُثبّت ويُشغّل فعلياً في Termux عبر supergateway.
++                    val result = McpServerControl.add(ctx.context, localEntry.id, localEntry.target, localEntry.setup)
++                    "$result\nالخادم المحلي ${localEntry.id} يُدار أيضاً من قسم «خوادم MCP المحلية» (تشغيل/إيقاف) ويعمل مع أي مزوّد عبر أدوات MCP."
++                } else {
++                    val server = if (McpCatalog.isCatalogRef(urlRef)) {
++                        McpCatalog.resolveServer(id, name, urlRef, args.optString("token"), args.optBoolean("enabled", true))
++                            ?: throw IllegalArgumentException("الخادم «$urlRef» غير موجود في الدليل.")
++                    } else {
++                        McpServer(
++                            id = id,
++                            name = name,
++                            url = urlRef,
++                            token = args.optString("token"),
++                            enabled = args.optBoolean("enabled", true)
+                         )
+-                } else {
+-                    McpServer(
+-                        id = id,
+-                        name = name,
+-                        url = urlRef,
+-                        token = args.optString("token"),
+-                        enabled = args.optBoolean("enabled", true)
++                    }
++                    McpClient.addServer(ctx.prefs, server)
++                    if (!server.enabled) "✅ أُضيف خادم MCP ${server.id} (معطّل)."
++                    else runCatching { withMcpAuth(ctx, server.id) { McpClient.ping(ctx.prefs, server.id) } }.fold(
++                        onSuccess = { "✅ أُضيف خادم MCP ${server.id} وتحقّقتُ منه فعلياً: $it" },
++                        onFailure = {
++                            "⚠️ أُضيف خادم MCP ${server.id} لكن فحص الاتصال فشل: ${it.message.orEmpty().take(200)}. " +
++                                "راجع الرابط/التوكن ثم mcp_ping."
++                        }
+                     )
+                 }
+-                McpClient.addServer(ctx.prefs, server)
+-                if (!server.enabled) "✅ أُضيف خادم MCP ${server.id} (معطّل)."
+-                else runCatching { withMcpAuth(ctx, server.id) { McpClient.ping(ctx.prefs, server.id) } }.fold(
+-                    onSuccess = { "✅ أُضيف خادم MCP ${server.id} وتحقّقتُ منه فعلياً: $it" },
+-                    onFailure = {
+-                        "⚠️ أُضيف خادم MCP ${server.id} لكن فحص الاتصال فشل: ${it.message.orEmpty().take(200)}. " +
+-                            "راجع الرابط/التوكن ثم mcp_ping."
+-                    }
+-                )
+             }
+--- a/app/src/main/java/com/lion/ai/providers/LocalMcpSection.kt
++++ b/app/src/main/java/com/lion/ai/providers/LocalMcpSection.kt
+@@ -101,2 +101,8 @@
+                     Text(entry.command, color = LG_MUTED, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 2)
++                    if (entry.setup.isNotBlank()) {
++                        Text(
++                            "🔧 يُثبَّت تلقائياً في Termux عند أول تشغيل (تحميل المشروع والاعتماديات)، ثم يبدأ الخادم.",
++                            color = LG_MUTED, fontSize = 10.sp
++                        )
++                    }
+                 }
+--- a/app/src/test/java/com/lion/ai/tools/McpCatalogTest.kt
++++ b/app/src/test/java/com/lion/ai/tools/McpCatalogTest.kt
+@@ -113,2 +113,14 @@
+     @Test
++    fun wifiEntryIsRealServerWithSetup() {
++        val wifi = McpCatalog.byId("wifi-mcp")
++        assertTrue(wifi != null)
++        assertFalse(wifi!!.remote)
++        assertTrue("يشغّل سكربت المشروع الأصلي", wifi.target.contains("wifi_mcp_server.py"))
++        assertFalse("ليس حزمة npm مختلقة", wifi.target.contains("@lv24"))
++        assertTrue("يستنسخ المشروع الرسمي", wifi.setup.contains("github.com/krish2718/wifi-mcp-server"))
++        assertTrue("يثبّت mcp 1.x لأن 2.x يكسر الخادم", wifi.setup.contains("mcp>=1.0.0,<2"))
++        assertTrue(McpDomain.NETWORK in wifi.domains)
++    }
++
++    @Test
+     fun officialReferenceLocalServersRemainMinimal() {
+--- a/app/src/test/java/com/lion/ai/tools/McpServerControlTest.kt
++++ b/app/src/test/java/com/lion/ai/tools/McpServerControlTest.kt
+@@ -30,2 +30,19 @@
+ 
++    @Test fun startCommandRunsSetupOnceThenSupergateway() {
++        val entry = LocalMcp("wifi-mcp", 3002, "python3 \$HOME/wifi-mcp-server/wifi_mcp_server.py", true, "tok", "git clone repo")
++        val cmd = McpServerControl.startCommand(entry)
++        assertTrue(cmd.contains("git clone repo"))
++        assertTrue("علامة نجاح التثبيت", cmd.contains(".lionai-wifi-mcp-ready"))
++        assertTrue("لا يعاد التثبيت بعد النجاح", cmd.contains("if [ ! -f"))
++        assertTrue(cmd.contains("supergateway --stdio"))
++        assertTrue(cmd.contains("--port 3002 --host 127.0.0.1"))
++        assertTrue(cmd.contains("wifi_mcp_server.py"))
++    }
++
++    @Test fun startCommandWithoutSetupKeepsPlainForm() {
++        val cmd = McpServerControl.startCommand(LocalMcp("filesystem", 3001, "npx -y @modelcontextprotocol/server-filesystem \$HOME/LionAI", true))
++        assertTrue(!cmd.contains("-ready"))
++        assertTrue(cmd.contains("supergateway --stdio"))
++    }
++
+     @Test fun generatedTokensAreUniquePerServer() {
+--- a/docs/MCP_DOMAINS_AR.md
++++ b/docs/MCP_DOMAINS_AR.md
+@@ -131,2 +131,18 @@
+ 
++## 4.ج) wifi-mcp — تثبيت حقيقي (2026-12-23)
++
++المحاولة السابقة أضافت في الدليل أمراً لحزمة npm لا وجود لها (`npx -y @lv24/wifi-mcp`),
++ولم تُثبّت الخادم ولم تُضفه إلى قائمة الخوادم المحلية، فلم يظهر في الواجهة ولم يعمل.
++الآن:
++- الدليل يشير إلى المشروع الأصلي المطلوب: `https://github.com/krish2718/wifi-mcp-server` (Python).
++- خادم `wifi-mcp` يُبذر تلقائياً في «خوادم MCP المحلية» مع زرّي تشغيل/إيقاف (علم `local_mcp_wifi_seeded_v1`).
++- عند أول تشغيل ينفّذ Termux التجهيز مرة واحدة: `git clone` للمشروع + `pip install 'mcp>=1.0.0,<2' aiohttp`
++  (تثبيت `mcp` 2.x يكسر الخادم لأن `Server.list_tools()` أُزيل منها)، ثم يشغّل `wifi_mcp_server.py`
++  عبر supergateway على منفذ خاص. علامة النجاح `~/.lionai-wifi-mcp-ready` تمنع إعادة التثبيت.
++- `mcp_add_server` بمعرّف `wifi-mcp` يضيفه ويشغّله فعلياً بدل الرفض، فيستدعيه أي مزوّد عند الحاجة.
++- الفحص `probe` يتطلب نتيجة `initialize` حقيقية في جسم الرد، فلا تُعرض «يعمل» كاذبة عند فشل الخادم الخلفي.
++- قيد أندرويد: أدوات `iw`/`iwconfig` تحتاج صلاحية root للمسح؛ `list_interfaces` (عبر `ip`) تعمل بلا root.
++  الخادم الأصلي مصمّم أساساً لتوزيعات لينكس.
++- تحقّق فعلي 2026-12-23 على Linux: initialize + tools/list (الأدوات الأربع) + list_interfaces عبر supergateway نجحت.
++
+ ## 5) ما لا يفعله هذا التغيير
