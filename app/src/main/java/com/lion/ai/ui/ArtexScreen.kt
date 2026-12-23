@@ -4,7 +4,10 @@ import android.annotation.SuppressLint
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,10 +15,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,7 +36,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -52,7 +63,9 @@ private val ARTEX_MUTED = Color(0xFF9A9A9A)
 
 /**
  * شاشة ARTEX: زرّا التشغيل والإيقاف (يُرسلان الأمر إلى Termux الخارجي عبر ArtexBridge)
- * + فتح واجهة ARTEX (127.0.0.1:8787) داخل WebView في التطبيق نفسه.
+ * + نافذة عائمة لواجهة ARTEX (127.0.0.1:8787) فوق بقية الشاشة: قابلة للسحب رأسياً لتغيير
+ * ارتفاعها وللإخفاء، بدل أن تكون جزءاً من التمرير العادي فتضيق إلى زاوية صغيرة عندما يطول
+ * نص أعلاها (كسجل التشخيص).
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -86,7 +99,8 @@ fun ArtexScreen() {
     }
     LaunchedEffect(Unit) { refresh() }
 
-    Column(Modifier.fillMaxSize().padding(12.dp)) {
+    Box(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
         Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = ARTEX_CARD)) {
             Column(Modifier.padding(12.dp)) {
                 Text("ARTEX — يعمل في Termux الخارجي", color = Color.White, fontWeight = FontWeight.Bold)
@@ -177,27 +191,75 @@ fun ArtexScreen() {
                 }
             }
         }
+    }
         if (showWeb) {
-            Spacer(Modifier.height(8.dp))
-            AndroidView(
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                factory = { ctx ->
-                    WebView(ctx).apply {
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.loadWithOverviewMode = true
-                        settings.useWideViewPort = true
-                        setBackgroundColor(android.graphics.Color.BLACK)
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(
-                                view: WebView?,
-                                request: WebResourceRequest?
-                            ): Boolean = false
-                        }
-                        loadUrl(ArtexLocal.URL_BASE)
+            val configuration = LocalConfiguration.current
+            val density = LocalDensity.current
+            val maxHeight = configuration.screenHeightDp.dp * 0.95f
+            val minHeight = 160.dp
+            var panelHeight by remember { mutableStateOf(configuration.screenHeightDp.dp * 0.65f) }
+
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(panelHeight.coerceIn(minHeight, maxHeight)),
+                color = Color(0xFF121212),
+                shadowElevation = 16.dp,
+                shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+            ) {
+                Column(Modifier.fillMaxSize()) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(28.dp)
+                            .pointerInput(Unit) {
+                                detectVerticalDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    val deltaDp = with(density) { (-dragAmount).toDp() }
+                                    panelHeight = (panelHeight + deltaDp).coerceIn(minHeight, maxHeight)
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            Modifier
+                                .width(44.dp)
+                                .height(5.dp)
+                                .background(Color(0xFF555555), RoundedCornerShape(3.dp))
+                        )
                     }
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("ARTEX", color = ARTEX_GOLD, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        TextButton(onClick = { showWeb = false }) {
+                            Text("✕ إخفاء", color = ARTEX_GOLD, fontSize = 12.sp)
+                        }
+                    }
+                    AndroidView(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        factory = { ctx ->
+                            WebView(ctx).apply {
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                settings.loadWithOverviewMode = true
+                                settings.useWideViewPort = true
+                                setBackgroundColor(android.graphics.Color.BLACK)
+                                webViewClient = object : WebViewClient() {
+                                    override fun shouldOverrideUrlLoading(
+                                        view: WebView?,
+                                        request: WebResourceRequest?
+                                    ): Boolean = false
+                                }
+                                loadUrl(ArtexLocal.URL_BASE)
+                            }
+                        }
+                    )
                 }
-            )
+            }
         }
     }
 }
