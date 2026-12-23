@@ -1751,7 +1751,10 @@ fun LionApp() {
                 answerLengthSuffix() +
                 (if (sources.isNotEmpty()) "\n\n" + LLM_GROUNDED_RULES else "") + githubNote + toolsNote +
                 mcpAwareness + siteAwareness +
-                continuityBlock
+                continuityBlock +
+                // LION-SEARCH-PROMISE: هذا المسار المباشر لا يمرّر أي أدوات للمزود، فنُبطل تعليمات
+                // «ابحث بـ web_search» التي كانت تجعل الرد «سأبحث عن…» بلا بحث ولا جواب.
+                (if (!agentRequested) "\n\n" + com.lion.ai.providers.LLM_DIRECT_NO_TOOLS_NOTE else "")
             val baseLlmPromptBase = if (sources.isEmpty()) {
                 prompt
             } else {
@@ -2002,6 +2005,40 @@ fun LionApp() {
                         via = route.via,
                         chatId = chatId
                     )
+                }
+                // LION-SEARCH-PROMISE: إن كان الرد مجرد وعد بالبحث («سأبحث عن…») بلا جواب، أعِد سؤال
+                // المزود بتعليمة «أجب الآن من المصادر» وبلا أدوات؛ وإن عاد بوعد آخر (أو فشل) فأعرض
+                // خلاصة المصادر الفعلية بعناوينها وروابطها بدل ترك المستخدم بجملة وعد بلا نتيجة.
+                if (agentResult == null && AnswerGuard.looksLikeSearchPromise(r)) {
+                    toolStatus[chatId] = "🔎 أُكمل البحث وأصوغ الجواب من المصادر…"
+                    val fixPrompt = promptForApi + "\n\n" + AnswerGuard.SEARCH_NOW_NOTE
+                    val fixSystem = systemPrompt + (if (agentRequested) "\n\n" + com.lion.ai.providers.LLM_DIRECT_NO_TOOLS_NOTE else "")
+                    val retried = withContext(Dispatchers.IO) {
+                        runCatching {
+                            LlmClient.ask(
+                                message = fixPrompt,
+                                apiKey = keyOf(route.provider),
+                                provider = route.provider,
+                                history = requestHistory,
+                                modelOverride = route.model,
+                                accountId = accountId(),
+                                image = turnImage,
+                                systemPrompt = fixSystem,
+                                readTimeoutMs = attemptCap,
+                                chatModeHint = chatMode,
+                                via = route.via,
+                                chatId = chatId
+                            )
+                        }.getOrDefault("")
+                    }
+                    r = if (retried.isNotBlank() && !LlmClient.isErrorReply(retried) &&
+                        !AnswerGuard.looksLikeSearchPromise(retried) &&
+                        !AnswerGuard.isLowQuality(retried, kind, prompt)
+                    ) {
+                        retried
+                    } else {
+                        WebGrounding.sourcesDigest(sources)
+                    }
                 }
                 // شبكة أمان: إن اعتذر أي مزود بعدم توفر الإنترنت أو الأدوات، أعد تشغيل الدور عبر ToolAgent تلقائياً.
                 if (agentResult == null && isProviderToolOrNetApology(r)) {

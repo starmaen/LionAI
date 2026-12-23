@@ -87,6 +87,32 @@ object AnswerGuard {
         return symbols * 4 > visible.length
     }
 
+    /**
+     * LION-SEARCH-PROMISE: رد مجرد وعد بالبحث بلا جواب («سأبحث عن…»، «دعني أبحث…»، "I'll search…").
+     * يظهر حين يعتقد المزود أن لديه أداة بحث، فينهي الرد بجملة وعد ولا يبحث ولا يجيب.
+     */
+    private val SEARCH_PROMISE = Regex(
+        "^(?:حسنا|تمام|حاضر|بالتاكيد|بالطبع|تفضل|طيب|ok|okay|sure|alright)?[\\s،,.:!-]*" +
+            "(?:سابحث|سوف ابحث|ساقوم بالبحث|ساقوم بذلك|ساتحقق|سوف اتحقق|ساذهب للبحث|" +
+            "دعني ابحث|دعونا نبحث|لنبحث|جاري البحث|ابحث الان|ابدا البحث|سابدا البحث|سابدا بالبحث|" +
+            "i'?ll (?:search|look|check|find|fetch)|i will (?:search|look|check|find|fetch)|" +
+            "let me (?:search|look|check|find|fetch)|searching (?:the web|for)|looking (?:that |it )?up)"
+    )
+
+    fun looksLikeSearchPromise(reply: String): Boolean {
+        val norm = TextNorm.forMatch(reply)
+        if (norm.isEmpty() || norm.length > 200 || norm.contains("[1]") || norm.contains("```")) return false
+        // جواب فيه تفاصيل بعد الوعد («سأبحث… : إليك الجدول») ليس وعداً مجرداً؛ نكتفي بالجملة القصيرة.
+        if (norm.contains(":") || norm.contains("\n") || norm.split(' ').size > 10) return false
+        return SEARCH_PROMISE.containsMatchIn(norm)
+    }
+
+    /** تُلحق بطلب إعادة السؤال حين يرد المزود بوعد بحث بدل الجواب. */
+    const val SEARCH_NOW_NOTE =
+        "[تعليمات إلزامية: لا تكتب «سأبحث» ولا تعد بالبحث؛ البحث أُجري فعلاً والمصادر أعلاه نتيجته. " +
+            "أجب الآن مباشرة بالعربية من المقتطفات المحقونة، وإن لم تكفِ فاذكر عناوين ما وجدته وروابطه وقل بصراحة " +
+            "إن التفاصيل المطلوبة غير متاحة، بدل الوعد بالبحث.]"
+
     /** تكرار نفس أربع كلمات ثلاث مرات = حلقة نماذج شائعة. */
     private fun hasLoop(t: String): Boolean {
         val words = TextNorm.forMatch(t).split(Regex("\\s+")).filter { it.length > 2 }

@@ -92,6 +92,17 @@ object WebGrounding {
     private const val DEEP_EXCERPT_CHARS = 1_400
     /** سقف السياق الموحّد لكل مصادر الرد (ويب + MCP) قبل الحقن في الطلب. */
     private const val TOTAL_SOURCE_CHARS = 7_000
+    /** خلاصة احتياطية بلا نموذج حين يفشل المزود عن الإجابة من المصادر: العناوين والروابط فقط. */
+    fun sourcesDigest(sources: List<WebSource>): String =
+        if (sources.isEmpty()) {
+            "لم أجد نتائج حديثة عن سؤالك الآن. جرّب إعادة صياغته أو المحاولة بعد قليل."
+        } else {
+            "لم أتمكن من توليد ملخص الآن، لكن هذه أهم المصادر التي وصلت عن سؤالك:\n" +
+                sources.take(5).joinToString("\n") { s ->
+                    "• ${s.title}\n${s.url}" + if (s.snippet.isNotBlank()) "\n  ${s.snippet.take(220)}" else ""
+                }
+        }
+
     /** نص المصدر الواجب الإبقاء عليه كحد أدنى قبل حذفه لصالح آخر. */
     private const val MIN_USEFUL_SNIPPET = 120
     private const val FILE_MARK = "محتوى الملف ("
@@ -102,7 +113,8 @@ object WebGrounding {
 
     private val QUESTION_PREFIXES = listOf(
         "أخبرني عن", "اخبرني عن", "حدثني عن", "ابحث لي عن", "ابحث عن",
-        "ما هو", "ما هي", "ما معنى", "من هو", "من هي", "قل لي عن",
+        "ما هو", "ما هي", "ما معنى", "من هو", "من هي", "قل لي عن", "من فضلك", "لو سمحت",
+        "ماهو", "ماهي", "ايش", "وش", "شو", "هل",
         "اشرح لي", "اشرح", "أريد معرفة", "اريد معرفة"
     )
 
@@ -263,6 +275,14 @@ object WebGrounding {
             // مواقع المستخدم تُجلب أدناه بمهمة مستقلة؛ لا تُجلب مرتين (includeUserSites=false).
             runCatching { GlobalSearch.search(q, MAX_SOURCES, includeUserSites = false) }.getOrDefault(emptyList())
         }
+        // LION-FIXTURES: جدول المباريات الفعلي (مواعيد/نتائج) من LiveScore عند سؤال الجدول/المواعيد.
+        val fixtures: Deferred<List<WebSource>>? = if (MatchSchedule.isFixturesQuery(query)) {
+            async<List<WebSource>>(Dispatchers.IO) {
+                runCatching { MatchSchedule.sources(query) }.getOrDefault(emptyList())
+            }
+        } else {
+            null
+        }
         // خوادم MCP (Context7/DeepWiki/بحث): مصادر إضافية تلقائية لكل المزودات، بمهلة وتبريد داخليين.
                 val mcp = async<List<WebSource>>(Dispatchers.IO) {
             runCatching { McpGrounding.sources(q, technical) }.getOrDefault(emptyList())
@@ -287,6 +307,7 @@ object WebGrounding {
         var rawGeneric = 0
         val all = buildList {
             newsJob?.let { addAll(awaitBudgeted(it, budgetDeadline, emptyList())) }
+            fixtures?.let { addAll(awaitBudgeted(it, budgetDeadline, emptyList())) }
             // LION-RELEVANCE: نتائج الويب العامة (ويكيبيديا/المحركات/البحث الموجّه) تمرّ بفلتر الصلة؛
             // مصادر MCP والأخبار ومواقع المستخدم وGitHub/Stack Overflow/الأوراق منتقاة بالموضوع فتبقى.
             for (job in listOf(wikipedia, web, global)) {
@@ -302,7 +323,7 @@ object WebGrounding {
             addAll(awaitBudgeted(sites, budgetDeadline, emptyList()))
         }
         // تحرير خيوط المهام التي لم تكتمل بعد انتهاء الميزانية.
-        listOfNotNull(newsJob, wikipedia, web, global, github, stack, xda, papers, mcp, sites)
+        listOfNotNull(newsJob, fixtures, wikipedia, web, global, github, stack, xda, papers, mcp, sites)
             .forEach { if (!it.isCompleted) it.cancel() }
         if (all.isEmpty()) {
             // وصلت نتائج لكنها بلا صلة بالسؤال: لا مصادر خير من مضلِّلة، ولا جولة بحث ثانية بطيئة.
@@ -331,6 +352,11 @@ object WebGrounding {
         val lang = if (q.any { it in '\u0600'..'\u06FF' }) "ar" else "en"
         val wikiJob = TimeBox.start(emptyList<WebSource>()) { searchWikipedia(q, lang) }
         val webJob = TimeBox.start(emptyList<WebSource>()) { searchWeb(q) }
+        // LION-FIXTURES: جدول المباريات الحقيقي ينطلق مع بقية القنوات؛ سؤال «جدول مباريات اليوم»
+        // كان يصل بعناوين فقط فيقول النموذج «سأبحث» ولا يجد الجدول.
+        val fixturesJob = TimeBox.start(emptyList<WebSource>()) {
+            runCatching { MatchSchedule.sources(q) }.getOrDefault(emptyList())
+        }
         val siteJob = TimeBox.start(emptyList<WebSource>()) {
             runCatching { SiteRegistry.sources(q) }.getOrDefault(emptyList())
         }
@@ -342,11 +368,12 @@ object WebGrounding {
         }.orEmpty()
         val wiki = TimeBox.await(wikiJob, TimeBox.remaining(deadline), emptyList())
         val web = TimeBox.await(webJob, TimeBox.remaining(deadline), emptyList())
+        val fixtures = TimeBox.await(fixturesJob, TimeBox.remaining(deadline), emptyList())
         val sites = TimeBox.await(siteJob, TimeBox.remaining(deadline), emptyList())
         val mcp = TimeBox.await(mcpJob, TimeBox.remaining(deadline), emptyList())
-        // المصادر العامة تمر بفلتر الصلة؛ الأخبار ومواقع المستخدم وMCP منتقاة بالموضوع فتبقى.
-        val found = news + QueryGate.filterRelevant(q, wiki + web) + sites + mcp
-        if (wiki.isEmpty() && web.isEmpty() && news.isEmpty() && sites.isEmpty() && mcp.isEmpty()) {
+        // المصادر العامة تمر بفلتر الصلة؛ الأخبار والجدول ومواقع المستخدم وMCP منتقاة بالموضوع فتبقى.
+        val found = news + fixtures + QueryGate.filterRelevant(q, wiki + web) + sites + mcp
+        if (wiki.isEmpty() && web.isEmpty() && news.isEmpty() && fixtures.isEmpty() && sites.isEmpty() && mcp.isEmpty()) {
             // كل المحركات الأساسية سقطت (حجب/بلا شبكة): ملخص فوري بميزانية صغيرة لا يتجاوزها.
             val rescueJob = TimeBox.start(emptyList<WebSource>()) { searchDuckDuckGo(q) }
             return QueryGate.filterRelevant(q, TimeBox.await(rescueJob, FAST_RESCUE_MS, emptyList()))
@@ -486,6 +513,11 @@ object WebGrounding {
         return buildString {
             if (sources.any { it.origin == "news" }) {
                 appendLine(WebNews.DIRECTIVE)
+                appendLine()
+            }
+            if (sources.any { it.origin == "fixtures" }) {
+                appendLine("=== جدول مباريات من LiveScore ===")
+                appendLine("البيانات أدناه جدول مباريات حيّ عن تاريخ بعينه. اعتمدها كما هي: إن وردت «لا توجد مباريات» فقل ذلك بوضوح، ولا تخترع مباريات أو مواعيد غير مذكورة.")
                 appendLine()
             }
             if (hasMcpSources(sources)) {
@@ -717,6 +749,8 @@ object WebGrounding {
         if (host.endsWith("xda-developers.com")) value += 2
         // توثيق MCP محدّث وبنص كامل مقتطع للسؤال: يُقدَّم على مقتطفات البحث العامة.
         if (host.endsWith("context7.com") || host.endsWith("deepwiki.com")) value += 3
+        // LION-FIXTURES: جدول المباريات بيانات مباشرة عن السؤال فلا يُزاح ببقية النتائج.
+        if (source.origin == "fixtures") value += 6
         if (source.snippet.length >= 60) value += 1
         return value
     }
