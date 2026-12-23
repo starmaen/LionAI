@@ -17,6 +17,7 @@ jobs:
 
       - name: Apply patch and push
         run: |
+          sed -i 's/^المحاولة السابقة أضافت/+المحاولة السابقة أضافت/' tools/patches/wifi-mcp-fix.patch
           git apply --whitespace=nowarn tools/patches/wifi-mcp-fix.patch
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
