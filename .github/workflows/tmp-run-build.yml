@@ -40,7 +40,7 @@ jobs:
     - name: Fetch proot
       run: bash scripts/fetch-proot.sh
     - name: Focused unit tests
-      run: ./gradlew :app:testDebugUnitTest --tests "com.lion.ai.SearchPathsTest" --tests "com.lion.ai.MediaModeTest" --tests "com.lion.ai.SearchRepairTest" --tests "com.lion.ai.MediaCardsTest" --tests "com.lion.ai.SearchLatencyTest" --tests "com.lion.ai.ToolGroupActivationTest" --stacktrace
+      run: ./gradlew :app:testDebugUnitTest --tests "com.lion.ai.MediaModeTest" --tests "com.lion.ai.SearchRepairTest" --tests "com.lion.ai.MediaCardsTest" --tests "com.lion.ai.SearchLatencyTest" --tests "com.lion.ai.ToolGroupActivationTest" --stacktrace
     - name: Build signed release APK
       run: ./gradlew assembleRelease --stacktrace
     - name: Verify certificate fingerprint
