@@ -413,7 +413,7 @@ object McpToolIndex {
 
     /** بعد إعادة تشغيل التطبيق: يبقى الخادم في مجاله قبل أن يكتمل جلب أدواته من جديد. */
     private fun restoreLearned(prefs: SharedPreferences, servers: List<McpServer>) {
-        servers.filter { it.id !in snapshots }.forEach { server ->
+        servers.filter { !snapshots.containsKey(it.id) }.forEach { server ->
             val saved = prefs.getString(TOOL_NAMES_KEY + server.id, "").orEmpty()
             if (saved.isNotBlank()) McpDomains.learn(server.id, saved.split(','))
         }
