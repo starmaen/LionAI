@@ -1054,11 +1054,11 @@ val BUILTIN_PROVIDERS = listOf(
     ProviderInfo(
         id = "pollinations",
         label = "Pollinations",
-        tagline = "مجاني بالكامل — صور من النص بدون مفتاح",
+        tagline = "مجاني — توليد صور بلا مفتاح، ومفتاح مجاني لتعديل ودمج الصور بالذكاء الاصطناعي",
         docsUrl = "https://pollinations.ai",
         defaultModel = "default",
         shortName = "Pollinations",
-        modelHint = "توليد صور مجاني وسريع؛ لا يحتاج حساباً.",
+        modelHint = "توليد الصور يعمل بلا حساب. أضف مفتاحاً مجانياً من enter.pollinations.ai/keys لتفعيل أداة image_ai (تعديل صورة بأمر نصي، دمج عدة صور، نقل أسلوب فني) بنموذج مفتوح المصدر.",
         models = listOf("default"),
         keyless = true,
         category = "image",

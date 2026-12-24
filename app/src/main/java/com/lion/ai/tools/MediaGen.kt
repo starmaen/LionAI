@@ -34,21 +34,15 @@ object MediaGen {
 
     fun clampSide(value: Int): Int = value.coerceIn(256, 1536)
 
-    /** حاجب: يُستدعى من خيط الأدوات لا الرئيسي. */
-    fun generateImage(ctx: ToolContext, args: JSONObject): String {
-        val prompt = args.optString("prompt").trim()
-        require(prompt.isNotEmpty()) { "حدّد prompt: وصفاً للصورة المطلوبة" }
-        val width = clampSide(args.optInt("width", 1024))
-        val height = clampSide(args.optInt("height", 1024))
-        val seed = if (args.has("seed") && args.optInt("seed", 0) != 0) args.optInt("seed") else (System.currentTimeMillis() % 1_000_000).toInt()
-
+    /** توليد بلا مفتاح (المسار المجاني القديم). يعيد بايتات الصورة. حاجب: من خيط الأدوات. */
+    internal fun fetchKeyless(prompt: String, width: Int, height: Int, seed: Int): ByteArray {
         val conn = (URL(requestUrl(prompt, width, height, seed)).openConnection() as HttpURLConnection).apply {
             connectTimeout = 20_000
             readTimeout = 90_000
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", "LionAI/1.0")
         }
-        val bytes = try {
+        return try {
             val code = conn.responseCode
             if (code !in 200..299) throw IllegalStateException("تعذر توليد الصورة (HTTP $code). جرّب وصفاً أقصر أو أعد المحاولة بعد قليل.")
             val out = ByteArrayOutputStream()
@@ -65,11 +59,28 @@ object MediaGen {
         } finally {
             conn.disconnect()
         }
+    }
+
+    /** يحفظ بايتات صورة صالحة في media/ ويعيد الملف (الامتداد من المحتوى لا من الاسم). */
+    internal fun saveImageFile(ctx: ToolContext, bytes: ByteArray, prefix: String = "gen"): File {
         val ext = sniffExtension(bytes)
             ?: throw IllegalStateException("الاستجابة ليست صورة صالحة. أعد المحاولة بوصف مختلف.")
         val dir = File(FileTools.root(ctx.context).toString(), "media").apply { mkdirs() }
-        val file = File(dir, "gen-${System.currentTimeMillis()}.$ext")
+        val file = File(dir, "$prefix-${System.currentTimeMillis()}.$ext")
         file.writeBytes(bytes)
+        return file
+    }
+
+    /** حاجب: يُستدعى من خيط الأدوات لا الرئيسي. */
+    fun generateImage(ctx: ToolContext, args: JSONObject): String {
+        val prompt = args.optString("prompt").trim()
+        require(prompt.isNotEmpty()) { "حدّد prompt: وصفاً للصورة المطلوبة" }
+        val width = clampSide(args.optInt("width", 1024))
+        val height = clampSide(args.optInt("height", 1024))
+        val seed = if (args.has("seed") && args.optInt("seed", 0) != 0) args.optInt("seed") else (System.currentTimeMillis() % 1_000_000).toInt()
+
+        val bytes = fetchKeyless(prompt, width, height, seed)
+        val file = saveImageFile(ctx, bytes)
         val relative = FileTools.relative(ctx.context, file)
         return "✅ وُلِّدت الصورة ($width×$height) وحُفظت في $relative\n" + FileDelivery.marker(relative)
     }

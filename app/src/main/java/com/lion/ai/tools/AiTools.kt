@@ -184,6 +184,7 @@ object AiTools {
         Def("site_toggle", ToolGroup.WEB, """{"site":"site.com","enabled":true}""", "تفعيل أو تعطيل موقع في قاعدة المواقع: المعطّل يبقى محفوظاً لكنه لا يدخل البحث ولا فهرس المزود"),
         Def("site_search", ToolGroup.WEB, """{"query":"...","category":""}""", "البحث داخل المواقع المضافة في قاعدة المواقع (يُستعمل لطلب فيلم أو أغنية أو بث مباراة أو تطبيق أو خبر أو بحث علمي من مواقع المستخدم)؛ category اختياري. للبث المباشر: category=sports ثم اكتب [[MEDIA:رابط صفحة البث]] فيستخرج التطبيق البث الحقيقي ويشغّله حيّاً"),
         Def("image_generate", ToolGroup.WEB, """{"prompt":"a red lion at sunset, digital art","width":1024,"height":1024}""", "توليد صورة من وصف نصي (الوصف بالإنجليزية يعطي نتيجة أفضل) وحفظها في media/ وعرضها في الدردشة بطاقة قابلة للتنزيل والمشاركة"),
+        Def("image_ai", ToolGroup.MEDIA, """{"prompt":"ضع الأسد في حديقة عند الغروب بأسلوب لوحة زيتية","images":["uploads/photo.jpg","uploads/style.jpg"],"width":1024,"height":1024}""", "توليد وتعديل ودمج الصور بالذكاء الاصطناعي بنموذج مفتوح المصدر (FLUX.2 klein 4B): بلا صور تولّد صورة من الوصف؛ مع صورة واحدة (path أو images) تعدّلها بأمر نصي (إزالة/إضافة عناصر، تغيير الخلفية أو الملابس أو النص)؛ مع عدة صور (حتى 8) تدمج عناصرها في مشهد واحد أو تنقل الأسلوب الفني بينها. النتيجة في media/ والأصل لا يتغير. التوليد بلا مفتاح يعمل فوراً، والتعديل والدمج يحتاجان مفتاح Pollinations المجاني من إعدادات المزودات"),
         Def("web_images", ToolGroup.WEB, """{"url":"https://site.com/news-article","query":""}""", "روابط صور حقيقية لعرضها في الرد: url لصفحة خبر (صورة الخبر الرئيسية) أو query لبحث صور حرة؛ تعيد أسطر ![..](..) جاهزة للصق فتظهر للمستخدم"),
         Def("web_api", ToolGroup.WEB, """{"url":"https://...","method":"GET","body":"","content_type":"application/json"}""", "استدعاء API وإرجاع JSON/نص"),
         Def("web_download", ToolGroup.WEB, """{"url":"https://...","name":"file.bin"}""", "تنزيل ملف إلى مساحة العمل"),
@@ -564,6 +565,8 @@ object AiTools {
                 "media_present", "media_do", "media_capabilities", "mcp_find", "mcp_call",
         // LION-MEDIA-STUDIO: أدوات التعديل الثلاث تبقى ظاهرة للوكيل في كل خطوة فلا يعتذر عن المونتاج.
         "image_edit", "video_edit", "audio_edit",
+        // توليد وتعديل ودمج الصور بالذكاء الاصطناعي: لا يسقطه اقتطاع Top-K في محادثات الميديا.
+        "image_ai",
         // LION-LIVE-BUDGET: live_play وiptv_search ليسا هنا. TOPK_ALWAYS يمنح صاحبه Int.MAX_VALUE
         // فلا يمكن اقتطاعهما أبداً، وكل اسم هنا يزحف بقائمة الأدوات في تعليمات كل خطوة.
         // بقاؤهما في LEAN_TOOLS يكفي: المزود المضغوط يراهما بمخططهما، والبقية عبر tools_schema.
@@ -685,6 +688,8 @@ object AiTools {
                 // الصيغ بعد تطبيع TextNorm (ة→ه، أ→ا، بلا تشكيل).
                 "صوره|صور|صوري|image|photo|picture|logo|poster|thumbnail|wallpaper|drawing|" +
                 "توليد|generate|ارسم|تصميم|design|" +
+                // تعديل ودمج الصور بالذكاء الاصطناعي: image_ai في مجموعة MEDIA.
+                "اعدل الصوره|عدل الصوره|عدل الصور|تعديل الصوره|تعديل الصور|دمج الصور|دمج صورتين|غير الخلفيه|نقل الاسلوب|image edit|blend|style transfer|" +
                 "ابحث|بحث|موجز|نشره|search|latest|current|today|price|" +
                 "خبر|اخبار|news|article|مقال|مقالات|صحيفه|مجله|تقرير)"
         )
@@ -709,7 +714,8 @@ object AiTools {
         }
         val mediaExtra = Regex(
             "(صوت|صوتيه|صوتي|فيديو|يوتيوب|youtube|youtu\\.be|audio|video|media|tts|stt|whisper|ffmpeg|" +
-                "موسيقى|اغنيه|تحويل|استخراج|تفريغ|ترجمه صوتيه|توليد صوره|ارسم|ولّد|ولد)"
+                "موسيقى|اغنيه|تحويل|استخراج|تفريغ|ترجمه صوتيه|توليد صوره|ارسم|ولّد|ولد|" +
+                "اعدل الصوره|عدل الصوره|عدل الصور|تعديل الصوره|تعديل الصور|دمج الصور|دمج صورتين|غير الخلفيه|نقل الاسلوب|image edit|blend|style transfer)"
         )
         if (mediaExtra.containsMatchIn(t)) groups.add(ToolGroup.MEDIA)
         val mcpExtra = Regex("(\\bmcp\\b|context7|deepwiki|\\bexa\\b|jina|keenable|parallel|خادم mcp|خوادم mcp)")
@@ -1374,6 +1380,7 @@ object AiTools {
         "web_search" to listOf("query"),
         "news_search" to listOf("query"),
         "image_generate" to listOf("prompt"),
+        "image_ai" to listOf("prompt"),
         "web_api" to listOf("url"),
         "web_download" to listOf("url"),
         "docs_lookup" to listOf("query"),

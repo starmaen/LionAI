@@ -378,6 +378,7 @@ internal suspend fun AiTools.aiRunConnectors(
                 }
             }
             "image_generate" -> MediaGen.generateImage(ctx, args)
+            "image_ai" -> ImageAI.run(ctx, args)
             "web_images" -> WebImages.run(args)
             "web_api" -> {
                 val raw = WebTools.httpRequest(
