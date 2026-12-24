@@ -71,7 +71,7 @@ object SpeechTools {
         var ok = false
         return try {
             engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) {}
+                override fun onStart(utteranceId: String?) = Unit
                 override fun onDone(utteranceId: String?) {
                     ok = true
                     latch.countDown()
