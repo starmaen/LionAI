@@ -376,7 +376,7 @@ internal fun MediaPickerSheet(
         }
     }
     val hits = remember(entries, query) {
-        com.lion.ai.media.MediaLibrary.search(entries, query).take(12)
+        com.lion.ai.media.MediaLibrary.smartSearch(entries, query).take(12)
     }
 
     ModalBottomSheet(

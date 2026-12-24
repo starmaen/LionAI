@@ -1016,6 +1016,74 @@
   "connector": null
  },
  {
+  "name": "media_translate",
+  "group": "media",
+  "args": {
+   "text": "مرحبا",
+   "path": "",
+   "to": "en",
+   "dub": false,
+   "video": "",
+   "lang": "ar",
+   "save": false
+  },
+  "description": "ترجمة النصوص وملفات الترجمة SRT/VTT إلى أي لغة عبر المزود النشط؛ مع dub=true يحوّل الترجمة إلى صوت بمحرك النطق في الجهاز، وإن مرّرت video يدمج الصوت المترجم مع الفيديو (ffmpeg). الأصل لا يتغيّر",
+  "write": false,
+  "connector": null
+ },
+ {
+  "name": "media_summarize",
+  "group": "media",
+  "args": {
+   "path": "",
+   "url": "",
+   "text": "",
+   "chapters": 5
+  },
+  "description": "تلخيص فيديو/ملف صوتي أو رابط يوتيوب وتوليد فصول زمنية: يستخدم النص أو ملف ترجمة SRT/VTT بجانب الفيديو أو ترجمة يوتيوب التلقائية أو تحليل إطارات الفيديو كاحتياط؛ يحفظ الملخص في media/",
+  "write": false,
+  "connector": null
+ },
+ {
+  "name": "media_shorts",
+  "group": "media",
+  "args": {
+   "path": "uploads/long.mp4",
+   "count": 3,
+   "duration_sec": 45,
+   "vertical": true,
+   "caption": true,
+   "segments": [
+    {
+     "start_ms": 0,
+     "end_ms": 30000,
+     "title": "عنوان المقطع"
+    }
+   ]
+  },
+  "description": "قص فيديو إلى مقاطع قصيرة (Shorts/Reels) للنشر: مقاطع تلقائية متساوية أو بمدة محددة، أو مقاطع يحددها المستخدم في segments بعنوان لكل مقطع؛ قص عمودي 9:16 وكتابة العنوان على الفيديو افتراضياً؛ تُحفظ في media/ والأصل لا يتغيّر",
+  "write": true,
+  "connector": null
+ },
+ {
+  "name": "media_batch",
+  "group": "media",
+  "args": {
+   "urls": [
+    "https://www.youtube.com/watch?v=...",
+    "https://www.youtube.com/playlist?list=..."
+   ],
+   "what": "audio",
+   "folder": "",
+   "playlist": true,
+   "limit": 10,
+   "save_to_device": false
+  },
+  "description": "تنزيل دفعة روابط يوتيوب أو قائمة تشغيل كاملة في طلب واحد إلى مجلد منظم media/batch-… وتسجيلها في المكتبة مع قائمة تشغيل M3U؛ what=audio أغنية أو video فيديو؛ folder اسم المجلد؛ save_to_device=true ينسخها لذاكرة الهاتف",
+  "write": true,
+  "connector": null
+ },
+ {
   "name": "image_read",
   "group": "media",
   "args": {

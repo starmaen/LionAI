@@ -110,10 +110,10 @@ object MediaOps {
         "ffprobe -v error -select_streams v:0 -show_entries stream=width,height,codec_name -show_entries format=duration,size,format_name " +
             "-of default=noprint_wrappers=1 " + quote(path)
 
-    /** أمر yt-dlp: تنزيل فيديو أو صوت من يوتيوب/روابط الاستضافة. */
-    fun ytDlpCommand(url: String, outputTemplate: String, audioOnly: Boolean, format: String = ""): String {
+    /** أمر yt-dlp: تنزيل فيديو أو صوت من يوتيوب/روابط الاستضافة. playlist=true ينزّل القائمة كاملة. */
+    fun ytDlpCommand(url: String, outputTemplate: String, audioOnly: Boolean, format: String = "", playlist: Boolean = false): String {
         val parts = mutableListOf(
-            "yt-dlp", "--no-playlist", "--no-warnings", "--no-progress", "-o", quote(outputTemplate)
+            "yt-dlp", if (playlist) "--yes-playlist" else "--no-playlist", "--no-warnings", "--no-progress", "-o", quote(outputTemplate)
         )
         if (audioOnly) {
             parts += listOf("-x", "--audio-format", extensionFor(format.ifBlank { "mp3" }, "mp3"), "--audio-quality", "0")

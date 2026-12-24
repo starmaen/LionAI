@@ -57,6 +57,7 @@ import com.lion.ai.media.MediaLinks
 import com.lion.ai.media.MediaPaths
 import com.lion.ai.media.MediaPlayback
 import com.lion.ai.media.MediaPlaybackService
+import com.lion.ai.media.MediaStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -109,11 +110,35 @@ internal fun InlineMediaPlayer(
         onDispose { stop() }
     }
 
+    // متابعة تلقائية: يحفظ موضع كل وسيط أثناء التشغيل ويستأنفه عند العودة للبطاقة.
+    DisposableEffect(plan.url) {
+        onDispose {
+            val s = MediaPlayback.state()
+            if (s.url == plan.url && s.positionMs > 1500 && s.durationMs > 0 && s.positionMs < s.durationMs - 800) {
+                MediaStore.rememberPosition(context, s.url, s.positionMs)
+            }
+        }
+    }
+
     LaunchedEffect(state.playing) {
+        var ticks = 0
         while (state.playing) {
             MediaPlayback.tick()
+            if (state.url == plan.url && state.positionMs > 1500 && state.durationMs > 0 &&
+                state.positionMs < state.durationMs - 800
+            ) {
+                ticks++
+                if (ticks % 10 == 0) MediaStore.rememberPosition(context, state.url, state.positionMs)
+            }
             delay(500)
         }
+    }
+
+    // يستأنف من آخر موضع محفوظ (إن كان الاستئناف مفعلاً) بدل البدء من الصفر.
+    fun playHere() {
+        val saved = if (MediaStore.playerSettings(context).resume) MediaStore.positionFor(context, plan.url) else 0L
+        val resume = saved.coerceAtLeast(plan.startSec * 1000L)
+        if (!MediaPlayback.play(context, plan.url, title, plan.startSec, resume)) onFullScreen()
     }
 
     val isThis = state.url == plan.url
@@ -204,7 +229,7 @@ internal fun InlineMediaPlayer(
                             }
                         } else {
                             CoverWithPlay(url = plan.url, title = title) {
-                                if (!MediaPlayback.play(context, plan.url, title, plan.startSec)) onFullScreen()
+                                playHere()
                             }
                         }
                 }
@@ -275,9 +300,7 @@ internal fun InlineMediaPlayer(
                     title = title,
                     state = state,
                     mine = isThis,
-                    onPlay = {
-                        if (!MediaPlayback.play(context, plan.url, title, plan.startSec)) onFullScreen()
-                    },
+                    onPlay = { playHere() },
                     onToggle = { MediaPlayback.toggle() },
                     onSeek = { MediaPlayback.seekTo(it) },
                     onSkip = { MediaPlayback.skip(it) },

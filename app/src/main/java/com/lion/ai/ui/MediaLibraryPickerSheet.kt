@@ -88,7 +88,7 @@ internal fun MediaLibraryPickerSheet(
     }
 
     val shown = remember(entries, filter, query) {
-        MediaLibrary.search(MediaLibrary.ofKind(entries, filter), query)
+        MediaLibrary.smartSearch(MediaLibrary.ofKind(entries, filter), query)
     }
 
     ModalBottomSheet(

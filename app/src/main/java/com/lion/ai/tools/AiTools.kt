@@ -223,6 +223,10 @@ object AiTools {
         Def("live_play", ToolGroup.MEDIA, """{"url":"https://site/live/match-123","title":"اسم المباراة","budget_ms":25000}""", "بث مباشر حقيقي: يجلب صفحة البث ويستخرج رابط m3u8/mpd منها (بما في ذلك روابط JS المشفَّرة base64/atob/hex داخل iframe) ويؤكد أنه بث فعلي قبل التشغيل، ثم يعيد [[MEDIA:..]] للرابط الحقيقي. استخدمها لكل مباراة/قناة/حدث مباشر بدل تمرير الصفحة. عند الفشل تعيد التشخيص الحقيقي (403/iframe/صفحة خطأ) ورابط المتصفح كاحتياط"),
         Def("iptv_search", ToolGroup.MEDIA, """{"query":"الجزيرة","category":"sports|arabic|news|movies|music|kids|documentary|syria","limit":8,"verify":false,"fresh":false}""", "قنوات IPTV مجانية بلا اشتراك ولا مفتاح من قوائم M3U العامة (iptv-org): بحث بالاسم أو فئة كاملة، كل قناة بعلامة [[MEDIA:..]] جاهزة للتشغيل. verify=true يؤكد أن القناة تبث الآن قبل عرضها (أبطأ لكنه يمنع الروابط الميتة)"),
         Def("iptv_playlist", ToolGroup.MEDIA, """{"categories":"arabic,sports","query":"","limit":60,"name":"lion-playlist"}""", "يبني ملف M3U من قنوات مختارة/فئة ويحفظه في مساحة العمل ليُفتح في أي مشغّل IPTV، ويسجل ملفاً قابلاً للمشاركة", true),
+        Def("media_translate", ToolGroup.MEDIA, """{"text":"مرحبا","path":"","to":"en","dub":false,"video":"","lang":"ar","save":false}""", "ترجمة النصوص وملفات الترجمة SRT/VTT إلى أي لغة عبر المزود النشط؛ مع dub=true يحوّل الترجمة إلى صوت بمحرك النطق في الجهاز، وإن مرّرت video يدمج الصوت المترجم مع الفيديو (ffmpeg). الأصل لا يتغيّر"),
+        Def("media_summarize", ToolGroup.MEDIA, """{"path":"","url":"","text":"","chapters":5}""", "تلخيص فيديو/ملف صوتي أو رابط يوتيوب وتوليد فصول زمنية: يستخدم النص أو ملف ترجمة SRT/VTT بجانب الفيديو أو ترجمة يوتيوب التلقائية أو تحليل إطارات الفيديو كاحتياط؛ يحفظ الملخص في media/"),
+        Def("media_shorts", ToolGroup.MEDIA, """{"path":"uploads/long.mp4","count":3,"duration_sec":45,"vertical":true,"caption":true,"segments":[{"start_ms":0,"end_ms":30000,"title":"عنوان المقطع"}]}""", "قص فيديو إلى مقاطع قصيرة (Shorts/Reels) للنشر: مقاطع تلقائية متساوية أو بمدة محددة، أو مقاطع يحددها المستخدم في segments بعنوان لكل مقطع؛ قص عمودي 9:16 وكتابة العنوان على الفيديو افتراضياً؛ تُحفظ في media/ والأصل لا يتغيّر", true),
+        Def("media_batch", ToolGroup.MEDIA, """{"urls":["https://www.youtube.com/watch?v=...","https://www.youtube.com/playlist?list=..."],"what":"audio","folder":"","playlist":true,"limit":10,"save_to_device":false}""", "تنزيل دفعة روابط يوتيوب أو قائمة تشغيل كاملة في طلب واحد إلى مجلد منظم media/batch-… وتسجيلها في المكتبة مع قائمة تشغيل M3U؛ what=audio أغنية أو video فيديو؛ folder اسم المجلد؛ save_to_device=true ينسخها لذاكرة الهاتف", true),
 
         Def("image_read", ToolGroup.MEDIA, """{"path":"uploads/screenshot.png","mode":"auto","question":"","more":[],"pages":"1","engine":"auto","max_chars":12000}""", "قراءة وتحليل صورة (أو صفحات PDF ممسوحة) بأي صيغة وإرجاعها كنص حتى لو كان مزودك لا يرى الصور: mode=auto|ocr|describe|ui|table|error؛ more=صور إضافية (حتى 6)؛ question لتركيز التحليل؛ engine=auto|vision|local"),
         Def("pdf_info", ToolGroup.FILES, """{"path":"uploads/a.pdf"}""", "عدد صفحات PDF وبياناته"),
@@ -1381,6 +1385,8 @@ object AiTools {
         "news_search" to listOf("query"),
         "image_generate" to listOf("prompt"),
         "image_ai" to listOf("prompt"),
+        "media_translate" to listOf("to"),
+        "media_shorts" to listOf("path"),
         "web_api" to listOf("url"),
         "web_download" to listOf("url"),
         "docs_lookup" to listOf("query"),
@@ -1660,6 +1666,20 @@ object AiTools {
             }
             "speak_text" -> {
                 if (args.optString("text").trim().isBlank()) problems.add("«text» مطلوب للنطق")
+            }
+            "media_translate" -> {
+                if (args.optString("text").trim().isBlank() && args.optString("path").trim().isBlank()) {
+                    problems.add("حدّد «text» للترجمة أو «path» لملف نص/ترجمة")
+                }
+            }
+            "media_summarize" -> {
+                if (args.optString("text").trim().isBlank() && args.optString("path").trim().isBlank() && args.optString("url").trim().isBlank()) {
+                    problems.add("حدّد «path» لملف فيديو/صوت/ترجمة أو «url» ليوتيوب أو «text»")
+                }
+            }
+            "media_batch" -> {
+                val hasUrls = (args.optJSONArray("urls")?.length() ?: 0) > 0 || args.optString("url").trim().isNotBlank()
+                if (!hasUrls) problems.add("حدّد «urls» (قائمة روابط) أو «url» واحداً")
             }
             "listen_speech" -> {
                 val t = args.optInt("timeout_sec", 8)

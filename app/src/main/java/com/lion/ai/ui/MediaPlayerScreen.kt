@@ -125,11 +125,10 @@ fun MediaPlayerScreen(
     var startSec by remember(request) { mutableStateOf(request.startSec) }
     val scope = rememberCoroutineScope()
     val settings = remember { MediaStore.playerSettings(context) }
-    val lastPlayed = remember { MediaStore.lastPlayed(context) }
     val resumeMs = remember(request) {
         // المطابقة على المسار المحلول: المكتبة تعيد مساراً نسبياً والتشغيل يحفظ file:// مطلق.
         val resolvedUrl = MediaPaths.resolve(context, request.url)
-        if (settings.resume && lastPlayed.url == resolvedUrl) lastPlayed.positionMs else 0L
+        if (settings.resume) MediaStore.positionFor(context, resolvedUrl) else 0L
     }
 
     DisposableEffect(mode) {
@@ -928,7 +927,7 @@ internal fun MediaLibrarySheet(onPick: (MediaLibrary.Entry) -> Unit, onClose: ()
     LaunchedEffect(Unit) {
         entries = withContext(Dispatchers.IO) { MediaStore.syncFromDisk(context) }
     }
-    val shown = remember(entries, query, kind) { MediaLibrary.search(MediaLibrary.ofKind(entries, kind), query) }
+    val shown = remember(entries, query, kind) { MediaLibrary.smartSearch(MediaLibrary.ofKind(entries, kind), query) }
     Column(Modifier.fillMaxSize().background(Color(0xFF101010)).padding(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("📂 مكتبة الوسائط", color = Color(0xFFEDEDED), fontSize = 14.sp, fontWeight = FontWeight.Bold)

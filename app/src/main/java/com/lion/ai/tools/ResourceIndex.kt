@@ -23,7 +23,7 @@ object ResourceIndex {
 
     private val BUILTIN: Map<Group, String> = mapOf(
         Group.SEARCH to "web_search، news_search (category=politics|world|culture|sports|business|science|tech)، web_fetch",
-        Group.MEDIA to "media_do، image_generate، image_ai، image_edit، video_edit، audio_edit، live_play، iptv_search",
+        Group.MEDIA to "media_do، image_generate، image_ai، image_edit، video_edit، audio_edit، media_translate، media_summarize، media_shorts، media_batch، live_play، iptv_search",
         Group.DEV to "file_*، code_run، shell_exec، أدوات Git/GitHub"
     )
 

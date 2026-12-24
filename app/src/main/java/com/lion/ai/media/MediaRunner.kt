@@ -146,18 +146,35 @@ object MediaRunner {
     }.getOrDefault(false)
 
     /** تنزيل من يوتيوب/استضافة عبر yt-dlp. */
-    fun fetchWithYtDlp(context: Context, url: String, audioOnly: Boolean, format: String = ""): File? {
-        val dir = outputDir(context)
+    fun fetchWithYtDlp(context: Context, url: String, audioOnly: Boolean, format: String = ""): File? =
+        fetchManyWithYtDlp(context, url, audioOnly, format).lastOrNull()
+
+    /**
+     * مثل [fetchWithYtDlp] لكنه ينزّل كل ما أنشأه الأمر (فيديو مفرد أو قائمة تشغيل كاملة)
+     * ويدعم مجلداً فرعياً داخل media/ لتنظيم الدفعات.
+     */
+    fun fetchManyWithYtDlp(
+        context: Context,
+        url: String,
+        audioOnly: Boolean,
+        format: String = "",
+        subdir: String = "",
+        playlist: Boolean = false
+    ): List<File> {
+        val dir = if (subdir.isBlank()) outputDir(context)
+        else File(FileTools.root(context), subdir.trim().trimStart('/')).apply { mkdirs() }
         val ext = MediaOps.extensionFor(format.ifBlank { if (audioOnly) "mp3" else "mp4" }, if (audioOnly) "mp3" else "mp4")
         val template = File(dir, "%(title).80B.%(ext)s").absolutePath
-        val command = MediaOps.ytDlpCommand(url, template, audioOnly, format)
+        val command = MediaOps.ytDlpCommand(url, template, audioOnly, format, playlist)
+        val before = dir.listFiles()?.associate { it.name to it.lastModified() }.orEmpty()
+        val started = System.currentTimeMillis() - 2000L
         val result = run(context, command, YTDLP, 900)
-        if (!result.ok) return null
-        // أحدث ملف أنشأته الأداة.
-        return dir.listFiles()
-            ?.filter { it.isFile && it.extension.lowercase() == ext }
-            ?.maxByOrNull { it.lastModified() }
-            ?: dir.listFiles()?.filter { it.isFile }?.maxByOrNull { it.lastModified() }
+        if (!result.ok && !dir.listFiles().orEmpty().any { it.isFile && it.lastModified() >= started }) return emptyList()
+        val created = dir.listFiles().orEmpty().filter { f ->
+            f.isFile && f.length() > 0 && (before[f.name] != f.lastModified() || f.lastModified() >= started)
+        }.filter { it.extension.lowercase() != "part" && it.extension.lowercase() != "ytdl" }
+        val preferred = created.filter { it.extension.lowercase() == ext }
+        return (if (preferred.isNotEmpty()) preferred else created).sortedBy { it.lastModified() }
     }
 
     /**

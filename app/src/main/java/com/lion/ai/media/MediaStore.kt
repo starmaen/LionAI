@@ -21,6 +21,7 @@ object MediaStore {
     private const val KEY_SET_SPEED = "set_speed"
     private const val KEY_SET_RESUME = "set_resume"
     private const val KEY_SET_AUTOPLAY = "set_autoplay"
+    private const val KEY_POSITIONS = "positions_v1"
 
     fun prefsOf(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -76,11 +77,20 @@ object MediaStore {
      */
     fun syncFromDisk(context: Context): List<MediaLibrary.Entry> {
         val stored = library(context)
-        val onDisk = runCatching { MediaRunner.outputDir(context).listFiles() }.getOrNull().orEmpty()
+        val root = runCatching { MediaRunner.outputDir(context) }.getOrNull() ?: return stored
+        // ملفات media/ بما فيها المجلدات الفرعية (media/audio وmedia/video وmedia/batch) — مع تجاهل
+        // المجلدات المؤقتة frames/subs وملفات العناوين المؤقتة.
+        val onDisk = runCatching {
+            root.walkTopDown().filter { f ->
+                f.isFile && f.length() > 0 &&
+                    f.parentFile?.name != "frames" && f.parentFile?.name != "subs" &&
+                    !f.name.startsWith("caption-") && !f.name.startsWith("short-caption-")
+            }.toList()
+        }.getOrNull().orEmpty()
         if (onDisk.isEmpty()) return stored
         val known = stored.map { it.path }.toSet()
         var merged = stored
-        onDisk.filter { it.isFile && it.length() > 0 }.sortedByDescending { it.lastModified() }.forEach { file ->
+        onDisk.sortedByDescending { it.lastModified() }.forEach { file ->
             val relative = MediaRunner.relative(context, file)
             if (relative !in known) {
                 merged = MediaLibrary.add(
@@ -127,13 +137,35 @@ object MediaStore {
         )
     }
 
-    /** يذكّر موضع المستخدم ليسهل الاستئناف من حيث توقّف. */
+    /** الموضع المحفوظ لرابط معيّن (لمتابعة كل وسيط من حيث توقّف، لا آخر وسيط فقط). */
+    fun positionFor(context: Context, url: String): Long {
+        if (url.isBlank()) return 0L
+        val last = lastPlayed(context)
+        if (last.url == url) return last.positionMs
+        val obj = runCatching { org.json.JSONObject(prefsOf(context).getString(KEY_POSITIONS, "{}").orEmpty()) }.getOrNull()
+            ?: return 0L
+        val item = obj.optJSONObject(url) ?: return 0L
+        return item.optLong("pos", 0L)
+    }
+
+    /** يذكّر موضع المستخدم ليسهل الاستئناف من حيث توقّف (آخر وسيط + خريطة لكل رابط). */
     fun rememberPosition(context: Context, url: String, positionMs: Long) {
         if (url.isBlank()) return
-        prefsOf(context).edit()
+        val now = System.currentTimeMillis()
+        val p = prefsOf(context)
+        val obj = runCatching { org.json.JSONObject(p.getString(KEY_POSITIONS, "{}").orEmpty()) }.getOrNull() ?: org.json.JSONObject()
+        obj.put(url, org.json.JSONObject().put("pos", positionMs.coerceAtLeast(0L)).put("at", now))
+        // أحدث 100 رابط فقط لتفادي تضخّم الإعدادات.
+        val keys = obj.keys().asSequence().toList()
+        if (keys.size > 100) {
+            keys.sortedBy { obj.optJSONObject(it)?.optLong("at", 0L) ?: 0L }.drop(keys.size - 100)
+                .forEach { obj.remove(it) }
+        }
+        p.edit()
             .putString(KEY_LAST_URL, url)
             .putLong(KEY_LAST_POS, positionMs)
-            .putLong(KEY_LAST_AT, System.currentTimeMillis())
+            .putLong(KEY_LAST_AT, now)
+            .putString(KEY_POSITIONS, obj.toString())
             .apply()
     }
 
