@@ -16,7 +16,7 @@ package com.lion.ai.web
 object SearchRouter {
 
     enum class Domain {
-        POLITICS, SPORTS, MUSIC, MOVIES, NEWS, SCIENCE, RESEARCH, DEVS, APPS, CULTURE, ARTS, SOCIETY, GENERAL
+        POLITICS, SPORTS, MUSIC, MOVIES, NEWS, BUSINESS, SCIENCE, RESEARCH, DEVS, APPS, CULTURE, ARTS, SOCIETY, GENERAL
     }
 
     /** خطة بحث واحدة لسؤال واحد. */
@@ -73,6 +73,15 @@ object SearchRouter {
             "خبر" to 3, "اخبار" to 3, "عاجل" to 3, "تقرير" to 1, "تطورات" to 2, "مستجدات" to 3,
             "news" to 3, "breaking" to 3, "headline" to 3, "headlines" to 3, "latest" to 1
         ),
+        // LION-ECONOMY: كانت أسئلة الاقتصاد/الأسهم/النفط/العملات تصنف «عاماً» فلا أخبار ولا
+        // مواقع اقتصادية تُستدعى. الآن مجال مستقل له تصنيفه وخلاصاته.
+        Domain.BUSINESS to listOf(
+            "اقتصاد" to 3, "اقتصادي" to 3, "اقتصاديه" to 3, "اسهم" to 3, "سهم" to 2, "بورصه" to 3,
+            "نفط" to 3, "ذهب" to 2, "عمله" to 1, "عملات" to 2, "دولار" to 2, "بيتكوين" to 3,
+            "تضخم" to 3, "بنك" to 2, "بنوك" to 2, "ميزانيه" to 2, "تجاره" to 2, "شركه" to 1,
+            "market" to 2, "stocks" to 3, "economy" to 3, "economic" to 3, "inflation" to 3,
+            "bitcoin" to 3, "oil" to 2, "gold" to 2, "dollar" to 2, "finance" to 3, "business" to 3, "trade" to 2
+        ),
         Domain.POLITICS to listOf(
             "سياسه" to 3, "سياسي" to 3, "سياسيه" to 3, "رئيس" to 2, "رئاسه" to 2, "حكومه" to 3,
             "وزير" to 2, "وزاره" to 2, "انتخابات" to 3, "برلمان" to 3, "دبلوماسي" to 3, "عقوبات" to 3,
@@ -125,7 +134,7 @@ object SearchRouter {
     /** نظام التفضيل عند التعادل: الأخص أولاً. */
     private val TIE_ORDER = listOf(
         Domain.MUSIC, Domain.MOVIES, Domain.SPORTS, Domain.DEVS, Domain.APPS, Domain.RESEARCH,
-        Domain.SCIENCE, Domain.POLITICS, Domain.NEWS, Domain.ARTS, Domain.CULTURE, Domain.SOCIETY
+        Domain.SCIENCE, Domain.POLITICS, Domain.BUSINESS, Domain.NEWS, Domain.ARTS, Domain.CULTURE, Domain.SOCIETY
     )
 
     private val LIVE = listOf("بث مباشر", "مباشر", "بث", "نقل مباشر", "live", "stream", "streaming", "يلا شوت", "بث حي")
@@ -215,6 +224,7 @@ object SearchRouter {
             Domain.MUSIC -> listOf("music")
             Domain.MOVIES -> listOf("movies")
             Domain.NEWS -> listOf("news", "politics", "society")
+            Domain.BUSINESS -> listOf("business", "news")
             Domain.SCIENCE -> listOf("science", "research")
             Domain.RESEARCH -> listOf("research", "science")
             Domain.DEVS -> listOf("devs")
@@ -233,7 +243,7 @@ object SearchRouter {
             else -> play || video || live
         }
         val news = newsToo || when (domain) {
-            Domain.POLITICS, Domain.NEWS, Domain.SPORTS, Domain.SCIENCE, Domain.SOCIETY -> true
+            Domain.POLITICS, Domain.NEWS, Domain.BUSINESS, Domain.SPORTS, Domain.SCIENCE, Domain.SOCIETY -> true
             Domain.GENERAL -> recency // السؤال العام لا يستدعي الأخبار إلا إن بدا راهناً (اليوم/الآن/آخر…).
             else -> false
         }
@@ -276,6 +286,7 @@ object SearchRouter {
         Domain.MUSIC -> "أغاني"
         Domain.MOVIES -> "أفلام ومسلسلات"
         Domain.NEWS -> "أخبار"
+        Domain.BUSINESS -> "اقتصاد وأسواق"
         Domain.SCIENCE -> "علوم"
         Domain.RESEARCH -> "أبحاث"
         Domain.DEVS -> "برمجة وتقنية"

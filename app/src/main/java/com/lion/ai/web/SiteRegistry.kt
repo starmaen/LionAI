@@ -48,7 +48,7 @@ object SiteRegistry {
     /** التصنيفات: الستة الأصلية + سبعة تغطي السياسة والمجتمع والفن والثقافة والعلوم والأبحاث والمطورين. */
     val CATEGORIES = listOf(
         "movies", "music", "sports", "apps", "news", "general",
-        "politics", "society", "arts", "culture", "science", "research", "devs"
+        "politics", "business", "society", "arts", "culture", "science", "research", "devs"
     )
 
     /** أسماء عربية للعرض في الواجهة والفهرس. */
@@ -59,6 +59,7 @@ object SiteRegistry {
         "apps" to "متاجر تطبيقات",
         "news" to "أخبار",
         "politics" to "سياسة",
+        "business" to "اقتصاد وأسواق",
         "society" to "مجتمع",
         "arts" to "فنون",
         "culture" to "ثقافة",
@@ -111,6 +112,7 @@ object SiteRegistry {
             Regex("خبر|اخبار|أخبار|news").containsMatchIn(t) -> "news"
             // الجديدة: تُفحص بعد الأصلية كي لا تخطف كلماتها تصنيفاً قديماً.
             Regex("سياس|حكوم|برلمان|انتخاب|دبلوماس|politic|government|parliament|election").containsMatchIn(t) -> "politics"
+            Regex("اقتصاد|اسهم|أسهم|بورص|نفط|عملات|عملة|تضخم|بيتكوين|econom|market|stocks|finance|business|crypto").containsMatchIn(t) -> "business"
             Regex("مجتمع|اجتماعي|حقوق|مدني|society|social|civil|human right").containsMatchIn(t) -> "society"
             Regex("فن|فنون|رسم|تصوير|موسيقى كلاسيك|مسرح|art|painting|gallery|theatre").containsMatchIn(t) -> "arts"
             Regex("ثقاف|تراث|تاريخ|أدب|ادب|شعر|كتب|مكتبة|culture|heritage|history|literature|book|library").containsMatchIn(t) -> "culture"

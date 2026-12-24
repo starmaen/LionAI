@@ -58,9 +58,9 @@ object GlobalSearch {
      * LION-PATH-SPLIT: سقف الموجة الأولى في المسار العام السريع. القنوات تعمل معاً لكن
      * انتظارها يُقتطع عند هذا الحدّ فتصل نتائج المحركات الأساسية في وقتها مهما تعطّل واحدٌ منها.
      */
-    private const val FAST_FIRST_WAVE_MS = 6_000L
+    private const val FAST_FIRST_WAVE_MS = 4_500L
 
-    private const val FALLBACK_WAVE_MS = 2_500L
+    private const val FALLBACK_WAVE_MS = 1_800L
 
     /** نطاق مستقل لقنوات المسار السريع: لا ينتظره coroutineScope فعدم اكتمال قناة لا يؤخّر الرد. */
     private val FAST_SCOPE = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -118,7 +118,7 @@ object GlobalSearch {
         }
         add(1, newsOn) { searchGoogleRss(q, lang) }
         add(2, newsOn) { searchBingNewsRss(q) }
-        if (!fast) add(3, true) { NewsHub.search(q, limit = 5) } // يحدد مجاله بنفسه ويعيد فارغاً إن لم يطابق.
+        if (!fast) add(3, plan.news) { NewsHub.search(q, limit = 5) } // يحدد مجاله بنفسه ويعيد فارغاً إن لم يطابق.
         add(4, plan.encyclopedia) { searchWikipedia(q, lang) }
         add(5, true) { searchDuckDuckGoHtml(q) }
         add(6, true) { searchBingWeb(q) }
@@ -126,24 +126,24 @@ object GlobalSearch {
         add(8, false) { searchDuckDuckGoLite(q) }
         add(9, plan.encyclopedia) { searchDuckDuckGoInstant(q) }
         add(10, false) { searchWikipedia(q, if (lang == "ar") "en" else "ar") }
-        // LION-PATH-SPLIT: مجتمعات ومصادر المطورين والأبحاث والمحركات الثانوية — مسارا
-        // الميديا والمطوّر فقط، لا المسار العام السريع.
-        if (!fast) {
-            add(11, plan.community) { searchReddit(q) }
-            add(devRank, plan.dev) { searchHackerNews(q) }
-            add(devRank + 1, plan.dev) { searchStackOverflow(q) }
-            add(devRank + 2, plan.dev) { searchGitHub(q) }
-            add(if (plan.academic) 3 else 15, researchOn) {
-                if (researchOn) ResearchKit.webSources(q) else emptyList()
-            }
-            add(16, true) { EngineSearch.search("google", q, 4) }
-            listOf("yahoo", "yandex", "mojeek").forEach { id -> add(17, false) { EngineSearch.search(id, q, 4) } }
+        // LION-FAST-FANOUT: كانت هذه القنوات (المجتمعات ومصادر المطورين والأبحاث والمحركات
+        // الثانوية) مستثناة من الوضع العام، فيقتصر web_search على Bing/DDG وويكيبيديا. الآن
+        // تدخل كلها الموجة الأولى بحسب مجال السؤال وتعمل بالتوازي ضمن سقف زمني واحد.
+        add(11, plan.community) { searchReddit(q) }
+        add(devRank, plan.dev) { searchHackerNews(q) }
+        add(devRank + 1, plan.dev) { searchStackOverflow(q) }
+        add(devRank + 2, plan.dev) { searchGitHub(q) }
+        add(if (plan.academic) 3 else 15, researchOn) {
+            if (researchOn) ResearchKit.webSources(q) else emptyList()
         }
+        add(16, true) { EngineSearch.search("google", q, 4) }
+        listOf("yahoo", "yandex", "mojeek").forEach { id -> add(17, false) { EngineSearch.search(id, q, 4) } }
 
         // مواقع المستخدم (LION-SITES-FIRST): تُطلق فوراً وبميزانية زمنية، واختيارها بحسب تصنيف السؤال
         // داخل SiteRegistry.sources. لا تُطلب حين يكون الاستعلام نفسه site: (كان يسبب دوراناً بلا نهاية).
-        // LION-PATH-SPLIT: مواقع المستخدم جزء من مسارَي الميديا والأخبار — لا تدخل المسار العام السريع.
-        val withSites = includeUserSites && !fast && !query.trimStart().startsWith("site:", ignoreCase = true)
+        // LION-FAST-FANOUT: مواقع المستخدم المفعّلة تدخل أيضاً الوضع العام (كانت مستثناة) —
+        // فهرس المستخدم كله متاح، بميزانية أقصر في المسار السريع.
+        val withSites = includeUserSites && !query.trimStart().startsWith("site:", ignoreCase = true)
         val userSites = if (withSites) {
             TimeBox.start(emptyList<WebSource>()) { SiteRegistry.sources(q) }
         } else {
@@ -162,12 +162,14 @@ object GlobalSearch {
             }
         }
         collect(firstWave, FAST_FIRST_WAVE_MS)
-        val sitesFound = userSites?.let { TimeBox.await(it, USER_SITES_BUDGET_MS, emptyList()) }.orEmpty()
+        val sitesFound = userSites?.let {
+            TimeBox.await(it, if (fast) 3_500L else USER_SITES_BUDGET_MS, emptyList())
+        }.orEmpty()
 
         fun merged(): List<WebSource> = sitesFound + collected.sortedBy { it.first }.flatMap { it.second }
-        // LION-PATH-SPLIT: في المسار السريع لا تُطلق موجة ثانية إلا عند غياب النتائج كلياً —
-        // كانت أي نتيجة ضعيفة (<4) تشغّل خمس قنوات إضافية فتُضاعف زمن جواب السؤال العادي.
-        val needFallback = if (fast) dedupe(merged()).isEmpty() else dedupe(merged()).size < MIN_ENOUGH_RESULTS
+        // LION-FAST-FANOUT: المسار السريع لا يكتفي بالصفر — إن قلّت النتائج عن [MIN_ENOUGH_RESULTS]
+        // تُطلق بقية القنوات بميزانية قصيرة، فيبقى السؤال ضيق النتائج واسعاً بلا أن ينتظر سؤال جيد.
+        val needFallback = dedupe(merged()).size < MIN_ENOUGH_RESULTS
         if (needFallback) {
             val rest = channels.filterNot { it.firstWave }
             rest.forEach { it.job.start() }
@@ -308,7 +310,7 @@ object GlobalSearch {
         return SearchResilience.parseBingHtml(html, max)
     }
 
-    private fun searchDuckDuckGoHtml(query: String): List<WebSource> {
+    internal fun searchDuckDuckGoHtml(query: String): List<WebSource> {
         val enc = URLEncoder.encode(query, "UTF-8")
         val html = fetchText("https://html.duckduckgo.com/html/?q=$enc") ?: return emptyList()
         val linkRegex = Regex(
@@ -330,7 +332,7 @@ object GlobalSearch {
         }
     }
 
-    private fun searchDuckDuckGoLite(query: String): List<WebSource> {
+    internal fun searchDuckDuckGoLite(query: String): List<WebSource> {
         val enc = URLEncoder.encode(query, "UTF-8")
         val html = fetchText("https://lite.duckduckgo.com/lite/?q=$enc") ?: return emptyList()
         val linkRegex = Regex(
@@ -370,14 +372,14 @@ object GlobalSearch {
         return out
     }
 
-    private fun searchBrave(query: String): List<WebSource> {
+    internal fun searchBrave(query: String, max: Int = 6): List<WebSource> {
         val enc = URLEncoder.encode(query, "UTF-8")
         val html = fetchText("https://search.brave.com/search?q=$enc&source=web") ?: return emptyList()
         val linkRegex = Regex(
             """<a[^>]*href="(https?://[^"]+)"[^>]*class="[^"]*heading-serpresult[^"]*"[^>]*>(.*?)</a>""",
             setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
         )
-        return linkRegex.findAll(html).take(4).mapNotNull { m ->
+        return linkRegex.findAll(html).take(max).mapNotNull { m ->
             val url = m.groupValues[1].trim()
             val title = stripHtml(m.groupValues[2])
             if (title.isNotBlank() && !url.contains("brave.com")) WebSource(title, url, "") else null
