@@ -2352,8 +2352,14 @@ object AiTools {
                 }
             }
             "mcp_groups" -> {
+                val index = ResourceIndex.describe(
+                    McpClient.servers(ctx.prefs),
+                    com.lion.ai.web.SiteRegistry.load(ctx.prefs),
+                    McpToolIndex::toolNames,
+                    McpDomain.fromId(args.optString("domain"))?.let { ResourceIndex.groupOf(it) }
+                )
                 val servers = McpClient.servers(ctx.prefs)
-                if (servers.isEmpty()) {
+                index + "\n" + if (servers.isEmpty()) {
                     "لا خوادم MCP مضافة. استخدم mcp_catalog لعرض الخوادم الجاهزة مصنّفة بالمجالات ثم mcp_add_server."
                 } else {
                     val query = args.optString("query").trim()

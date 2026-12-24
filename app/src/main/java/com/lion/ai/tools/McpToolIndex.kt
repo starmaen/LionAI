@@ -158,10 +158,12 @@ object McpToolIndex {
             )
         }
         snapshots[serverId] = Snapshot(System.currentTimeMillis(), list)
+        McpDomains.learn(serverId, list.map { it.name })
         failures.remove(serverId)
     }
 
     fun clear(serverId: String) {
+        McpDomains.forget(serverId)
         snapshots.remove(serverId)
         failures.remove(serverId)
     }
@@ -171,6 +173,7 @@ object McpToolIndex {
      * بدل الانتظار حتى نهاية TTL أو الادّعاء بأن الأدوات متاحة.
      */
     fun fail(serverId: String, message: String) {
+        // فشل عابر لا يمحو المجال المتعلَّم من أدواته.
         snapshots.remove(serverId)
         failures[serverId.trim()] = Failure(System.currentTimeMillis(), message.take(200))
     }
@@ -387,6 +390,7 @@ object McpToolIndex {
      */
     fun planFor(prefs: SharedPreferences, query: String, max: Int = McpDomains.MAX_SERVERS): McpPlan {
         val all = runCatching { McpClient.servers(prefs) }.getOrDefault(emptyList())
+        restoreLearned(prefs, all)
         if (!domainRouting(prefs)) {
             val live = all.filter { it.enabled }
             return McpPlan(emptySet(), live, "توجيه المجالات متوقف من الإعدادات: كل الخوادم المفعّلة معروضة.")
@@ -405,6 +409,20 @@ object McpToolIndex {
         )
     }
 
+    private const val TOOL_NAMES_KEY = "mcp_tool_names_"
+
+    /** بعد إعادة تشغيل التطبيق: يبقى الخادم في مجاله قبل أن يكتمل جلب أدواته من جديد. */
+    private fun restoreLearned(prefs: SharedPreferences, servers: List<McpServer>) {
+        servers.filter { it.id !in snapshots }.forEach { server ->
+            val saved = prefs.getString(TOOL_NAMES_KEY + server.id, "").orEmpty()
+            if (saved.isNotBlank()) McpDomains.learn(server.id, saved.split(','))
+        }
+    }
+
+    /** أسماء أدوات خادم كما أعلنها (للفهرس الموحّد). */
+    fun toolNames(serverId: String): List<String> =
+        snapshots[serverId.trim()]?.tools?.map { it.name }.orEmpty()
+
     /** مفتاح توجيه المجالات (مفعّل افتراضياً): خادم المجال المختص وحده يُعرض للمزوّد. */
     const val PREF_DOMAIN_ROUTING = "mcp_domain_routing"
 
@@ -416,10 +434,11 @@ object McpToolIndex {
      * فارغة إن لم يكن في المجال خادم — لا كتلة أصلاً، فلا حشو ولا استدعاءات متعثّرة.
      */
     fun promptBlock(prefs: SharedPreferences, query: String = ""): String {
+        // قبل أي خروج مبكر: الخادم المضاف حديثاً لا يُصنَّف حتى تُجلب أدواته.
+        refreshAsync(prefs)
         val plan = planFor(prefs, query)
         if (plan.isEmpty) return ""
         val servers = plan.servers
-        refreshAsync(prefs)
         val sb = StringBuilder()
         sb.append("\n\n=== خوادم MCP المختصة بهذا الطلب ===\n")
         sb.append("🗂️ ").append(plan.note).append('\n')
@@ -487,6 +506,8 @@ object McpToolIndex {
      * فارغة إن لم يكن للمجال خادم — فلا حشو في التعليمات.
      */
     fun awarenessBlock(prefs: SharedPreferences, query: String = ""): String {
+        // قبل أي خروج مبكر: الخادم المضاف حديثاً لا يُصنَّف حتى تُجلب أدواته.
+        refreshAsync(prefs)
         val plan = planFor(prefs, query)
         if (plan.isEmpty) return ""
         val sb = StringBuilder()
@@ -534,6 +555,9 @@ object McpToolIndex {
                 try {
                     val t0 = System.currentTimeMillis()
                     McpClient.listTools(prefs, server.id)
+                    snapshots[server.id]?.tools?.let { tools ->
+                        prefs.edit().putString(TOOL_NAMES_KEY + server.id, tools.joinToString(",") { it.name }).apply()
+                    }
                     val ms = System.currentTimeMillis() - t0
                     lastLatency[server.id] = ms
                     if (ms >= SLOW_ROUND_TRIP_MS) {
