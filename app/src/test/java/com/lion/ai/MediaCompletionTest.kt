@@ -52,6 +52,52 @@ class MediaCompletionTest {
     }
 
     @Test
+    fun imageAiMultipartCarriesPromptModelAndAllImages() {
+        val jpg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte()) + ByteArray(8)
+        val png = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte()) + ByteArray(8)
+        val body = String(
+            com.lion.ai.tools.ImageAI.buildMultipart(
+                "BOUND", "replace sky with sunset", "black-forest-labs/flux.2-klein-4b", "1024x768",
+                listOf(jpg, png)
+            ), Charsets.ISO_8859_1
+        )
+        assertTrue(body.contains("name=\"prompt\"\r\n\r\nreplace sky with sunset"))
+        assertTrue(body.contains("name=\"model\"\r\n\r\nblack-forest-labs/flux.2-klein-4b"))
+        assertTrue(body.contains("name=\"size\"\r\n\r\n1024x768"))
+        assertTrue(body.contains("filename=\"ref0.jpg\""))
+        assertTrue(body.contains("filename=\"ref1.png\""))
+        assertTrue(body.contains("Content-Type: image/jpeg"))
+        assertTrue(body.contains("Content-Type: image/png"))
+        assertTrue(body.endsWith("--BOUND--\r\n"))
+    }
+
+    @Test
+    fun imageAiParsesBase64AndUrlAndCollectsImages() {
+        val res = com.lion.ai.tools.ImageAI.parseResponse(
+            """{"data":[{"b64_json":"QUJD"},{"url":"https://x.test/a.png"},{"url":"ftp://bad"},{}]}"""
+        )
+        assertEquals(2, res.size)
+        assertEquals("b64", res[0].kind)
+        assertEquals("QUJD", res[0].value)
+        assertEquals("url", res[1].kind)
+        assertEquals("https://x.test/a.png", res[1].value)
+        assertTrue(com.lion.ai.tools.ImageAI.parseResponse("""{"choices":[]}""").isEmpty())
+        val args = JSONObject("""{"prompt":"x","path":"uploads/a.jpg","images":["uploads/b.png","uploads/a.jpg"]}""")
+        assertEquals(listOf("uploads/a.jpg", "uploads/b.png"), com.lion.ai.tools.ImageAI.imagePaths(args))
+        assertEquals("نسخة", com.lion.ai.tools.ImageAI.errorOf("""{"error":{"message":"نسخة"}}"""))
+    }
+
+    @Test
+    fun imageAiIsRegisteredInMediaGroupWithPromptValidation() {
+        val def = com.lion.ai.tools.AiTools.byName["image_ai"]
+        assertTrue(def != null)
+        assertEquals(com.lion.ai.tools.ToolGroup.MEDIA, def!!.group)
+        assertTrue(def.description.contains("FLUX.2 klein"))
+        assertTrue(com.lion.ai.tools.AiTools.REQUIRED_STRINGS["image_ai"]?.contains("prompt") == true)
+        assertTrue(com.lion.ai.agent.ToolAgent.LEAN_TOOLS.contains("image_ai"))
+    }
+
+    @Test
     fun videoFrameCountScalesWithDuration() {
         assertEquals(1, Attachments.videoFrameCount(0))
         assertEquals(3, Attachments.videoFrameCount(3_000))
