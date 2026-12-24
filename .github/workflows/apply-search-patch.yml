@@ -1,0 +1,29 @@
+name: Apply search patch
+
+on:
+  push:
+    branches: [ fix/search-fanout-enrich ]
+    paths:
+      - patch/search-fanout.patch
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: fix/search-fanout-enrich
+          fetch-depth: 0
+      - name: Apply patch, drop helper files, push
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git apply --whitespace=nowarn patch/search-fanout.patch
+          git rm -q patch/search-fanout.patch .github/workflows/apply-search-patch.yml
+          git add -A
+          git commit -m "fix(search): widen general search fan-out and enrich top pages"
+          git push origin HEAD:refs/heads/fix/search-fanout-enrich
