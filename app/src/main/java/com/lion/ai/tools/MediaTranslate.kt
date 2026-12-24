@@ -11,12 +11,13 @@ import java.io.File
 
 /**
  * أداة `media_translate`: ترجمة النصوص وملفات الترجمة (SRT/VTT) إلى أي لغة عبر المزود النشط،
- * مع دبلجة اختيارية: تحويل النص المترجم إلى ملف صوتي بمحرك النطق في الجهاز، ودمجه في فيديو
- * عبر ffmpeg عند تمرير video. الأصل لا يُمسّ.
+ * مع دبلجة اختيارية: تحويل النص المترجم كاملاً إلى صوت بمحرك النطق (بتوقيت الترجمة إن وُجد)،
+ * ودمجه في فيديو عبر ffmpeg عند تمرير video. الأصل لا يُمسّ.
  */
 object MediaTranslate {
-    private const val MAX_CHARS = 12_000
+    private const val MAX_CHARS = 200_000
     private const val CHUNK = 4_000
+    private const val SPEECH_CHUNK = 3_900
 
     internal fun prompt(target: String, subtitle: Boolean): String = buildString {
         append("أنت مترجم محترف دقيق. ترجم النص المرفق إلى اللغة: $target.\n")
@@ -50,19 +51,56 @@ object MediaTranslate {
     /** ترجمة نص عادي على دفعات لتجاوز حدود الطول. */
     internal fun translatePlain(ctx: ToolContext, text: String, target: String): String {
         if (text.isBlank()) return ""
-        if (text.length <= CHUNK) {
-            val reply = ask(ctx, "ترجم النص التالي إلى $target:\n\n$text", prompt(target, subtitle = false))
-            if (LlmClient.isErrorReply(reply)) return reply
-            return cleanReply(reply)
-        }
-        val parts = splitChunks(text, CHUNK)
         val out = ArrayList<String>()
-        for (part in parts) {
+        for (part in splitChunks(text, CHUNK)) {
             val reply = ask(ctx, "ترجم النص التالي إلى $target:\n\n$part", prompt(target, subtitle = false))
             if (LlmClient.isErrorReply(reply)) return reply
             out += cleanReply(reply)
         }
         return out.joinToString("\n\n")
+    }
+
+    /** يجمع مكوّنات الترجمة في دفعات دون قطع أي مكوّن. */
+    internal fun subtitleChunks(source: String, limit: Int): List<String> {
+        val blocks = source.replace("\r\n", "\n").trim().split(Regex("\n[ \t]*\n"))
+        val out = ArrayList<String>()
+        val cur = StringBuilder()
+        for (block in blocks) {
+            if (cur.isNotEmpty() && cur.length + block.length + 2 > limit) {
+                out += cur.toString()
+                cur.setLength(0)
+            }
+            if (cur.isNotEmpty()) cur.append("\n\n")
+            cur.append(block)
+        }
+        if (cur.isNotEmpty()) out += cur.toString()
+        return out
+    }
+
+    /** ترجمة ملف ترجمة كامل على دفعات مع التحقق من الأوقات في كل دفعة (بمحاولة ثانية). */
+    private fun translateSubtitle(ctx: ToolContext, source: String, target: String): String {
+        val out = ArrayList<String>()
+        for (part in subtitleChunks(source, CHUNK)) {
+            if (MediaText.timingLines(part).isEmpty()) {
+                out += part
+                continue
+            }
+            var done: String? = null
+            var tries = 0
+            while (done == null && tries < 2) {
+                tries++
+                val reply = ask(ctx, "ترجم ملف الترجمة التالي إلى $target:\n\n$part", prompt(target, subtitle = true))
+                if (LlmClient.isErrorReply(reply)) return reply
+                done = cleanReply(reply).takeIf { MediaText.sameTiming(part, it) }
+            }
+            out += done ?: return "⚠️ الترجمة لم تحافظ على أوقات الملف (أسطر التوقيت تغيّرت). أعد المحاولة أو استعمل مزوداً آخر."
+        }
+        val joined = out.joinToString("\n\n")
+        return if (source.trimStart('\uFEFF').startsWith("WEBVTT") && !joined.startsWith("WEBVTT")) {
+            "WEBVTT\n\n$joined"
+        } else {
+            joined
+        }
     }
 
     /** تقسيم نص طويل عند الأسطر إلى قطع لا تتجاوز [limit] حرفاً (نقي وقابل للاختبار). */
@@ -94,6 +132,35 @@ object MediaTranslate {
     internal fun speakToFile(ctx: ToolContext, text: String, lang: String, out: File): Boolean =
         SpeechTools.synthesizeToFile(ctx, text, lang, out)
 
+    /** ينطق النص كاملاً: كل مكوّن عند وقته للترجمات، وعلى دفعات للنص العادي. */
+    private fun dubToFile(ctx: ToolContext, translated: String, subtitle: Boolean, lang: String, out: File): Boolean {
+        val parts: List<Pair<Long, String>> = if (subtitle) {
+            MediaText.parse(translated).map {
+                MediaInsights.startMs(it.timing) to it.text.replace(Regex("<[^>]+>"), "").trim()
+            }
+        } else {
+            splitChunks(translated, SPEECH_CHUNK).map { -1L to it }
+        }
+        val temp = File(out.parentFile, "caption-dub-part-${System.currentTimeMillis()}.wav")
+        var spoken = 0
+        try {
+            WavJoiner(out).use { joiner ->
+                for ((start, text) in parts) {
+                    if (text.isBlank()) continue
+                    temp.delete()
+                    for (piece in splitChunks(text, SPEECH_CHUNK).withIndex()) {
+                        if (!speakToFile(ctx, piece.value, lang, temp)) return false
+                        if (!joiner.add(temp, if (piece.index == 0) start else -1L)) return false
+                        spoken++
+                    }
+                }
+            }
+        } finally {
+            temp.delete()
+        }
+        return spoken > 0
+    }
+
     /** حاجب: يُستدعى من خيط الأدوات لا الرئيسي. */
     fun run(ctx: ToolContext, args: JSONObject): String {
         val target = args.optString("to").trim()
@@ -104,27 +171,15 @@ object MediaTranslate {
 
         val file = if (path.isNotEmpty()) AiTools.resolveWorkspace(ctx, path) else null
         if (file != null) require(file.isFile) { "غير موجود: $path" }
-        if (file != null && file.length() > MAX_CHARS * 4L) {
-            return "⚠️ الملف كبير جداً للترجمة في طلب واحد (الحد ${MAX_CHARS} حرف). قسّمه إلى أجزاء أصغر."
-        }
+        val tooBig = "⚠️ الملف أكبر من $MAX_CHARS حرف. قسّمه إلى أجزاء."
+        if (file != null && file.length() > MAX_CHARS * 4L) return tooBig
         val source = inline.ifEmpty { file?.readText().orEmpty() }
         if (source.isBlank()) return "⚠️ الملف فارغ أو لا نص فيه: $path"
+        if (source.length > MAX_CHARS) return tooBig
         val subtitle = file != null && MediaText.isSubtitlePath(file.name)
 
-        val translated: String
-        if (subtitle) {
-            if (source.length > MAX_CHARS) return "⚠️ ملف الترجمة أكبر من $MAX_CHARS حرف. ترجمه على أجزاء."
-            val reply = ask(ctx, "ترجم ملف الترجمة التالي إلى $target:\n\n$source", prompt(target, subtitle = true))
-            if (LlmClient.isErrorReply(reply)) return reply
-            val clean = cleanReply(reply)
-            if (!MediaText.sameTiming(source, clean)) {
-                return "⚠️ الترجمة لم تحافظ على أوقات الملف (أسطر التوقيت تغيّرت). أعد المحاولة بجزء أقصر أو ملف أصغر."
-            }
-            translated = clean
-        } else {
-            translated = translatePlain(ctx, source, target)
-            if (translated.startsWith("⚠️")) return translated
-        }
+        val translated = if (subtitle) translateSubtitle(ctx, source, target) else translatePlain(ctx, source, target)
+        if (translated.startsWith("⚠️")) return translated
         if (translated.isBlank()) return "⚠️ لم يُرجع المزود ترجمة."
 
         val sb = StringBuilder()
@@ -151,17 +206,15 @@ object MediaTranslate {
         }
 
         if (args.optBoolean("dub", false)) {
-            val spoken = if (subtitle) MediaText.plainText(translated) else translated
-            if (spoken.isBlank()) {
-                sb.append("⚠️ لا نص جاهز للدبلجة.\n")
-            } else if (!ctx.allowWrite) {
+            if (!ctx.allowWrite) {
                 sb.append("⚠️ الدبلجة تحتاج السماح بالكتابة.\n")
             } else {
                 val wav = File(dir, "dub-$baseName-${System.currentTimeMillis() % 100000}.wav")
                 val lang = args.optString("lang", "").trim().ifBlank { target }
-                val ok = runCatching { speakToFile(ctx, spoken, lang, wav) }.getOrDefault(false)
+                val ok = runCatching { dubToFile(ctx, translated, subtitle, lang, wav) }.getOrDefault(false)
                 if (!ok || wav.length() <= 0L) {
-                    sb.append("⚠️ تعذّر توليد الصوت من محرك النطق على هذا الجهاز (قد لا يدعم حفظ النطق إلى ملف). الترجمة أعلاه جاهزة.\n")
+                    wav.delete()
+                    sb.append("⚠️ تعذّر توليد الصوت من محرك النطق على هذا الجهاز. الترجمة أدناه جاهزة.\n")
                 } else {
                     val rel = MediaRunner.relative(ctx.context, wav)
                     MediaStore.record(ctx.context, rel, MediaLibrary.Source.GENERATED, note = "دبلجة إلى $target")
@@ -173,7 +226,9 @@ object MediaTranslate {
                             sb.append("⚠️ الفيديو غير موجود للدمج: $videoArg\n")
                         } else {
                             val out = MediaRunner.uniqueOutput(ctx.context, video.nameWithoutExtension + "-dubbed", "mp4")
+                            // بلا -shortest حتى لا يُقص آخر الفيديو حين ينتهي الكلام قبله.
                             val cmd = MediaText.dubMuxCommand(video.absolutePath, wav.absolutePath, out.absolutePath)
+                                .replace(" -shortest", "")
                             val r = MediaRunner.run(ctx.context, cmd, MediaRunner.FFMPEG, 900)
                             if (r.ok && MediaRunner.verifyOutput(out)) {
                                 val vrel = MediaRunner.relative(ctx.context, out)
