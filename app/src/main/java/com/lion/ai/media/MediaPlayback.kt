@@ -230,8 +230,8 @@ object MediaPlayback {
         val item = androidx.media3.common.MediaItem.Builder().setUri(streamUrl).apply {
             // نوع المحتوى الصريح يمنع تشجّع المُختبِر على بثوث HLS/DASH المكتوبة بلا امتداد واضح.
             when {
-                streamUrl.contains("m3u8") -> setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8)
-                streamUrl.contains("mpd") -> setMimeType(androidx.media3.common.MimeTypes.APPLICATION_MPD)
+                YouTubeStreams.isHls(streamUrl) -> setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8)
+                YouTubeStreams.isDash(streamUrl) -> setMimeType(androidx.media3.common.MimeTypes.APPLICATION_MPD)
             }
         }.build()
         exo.setMediaItem(item)

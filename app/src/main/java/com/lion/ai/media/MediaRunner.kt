@@ -170,15 +170,28 @@ object MediaRunner {
             onStatus("تعذّر تثبيت yt-dlp — تحقق من الشبكة وفعّل بيئة Linux من أدوات المطوّر.")
             return null
         }
+        // yt-dlp المثبّت سابقاً قد يكون بلا Node، وهو لازم لفك تحديات يوتيوب.
+        if (!has(context, "node")) {
+            onStatus("جارٍ تثبيت مشغّل جافاسكربت…")
+            ShellTools.install(context, "node", 900)
+        }
         onStatus("جارٍ استخراج رابط البث…")
-        val format = MediaOps.quote("best[ext=mp4][protocol^=http]/best[protocol^=http]/best")
-        val base = "yt-dlp -g --no-warnings --no-playlist --no-progress -f $format "
         var last = ""
-        for (extra in listOf("", "--js-runtimes node ")) {
-            val result = shell(context, base + extra + MediaOps.quote(url), 120)
-            val line = result.output.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("http") }
-            if (result.ok && line != null) return line
-            last = result.output.trim().takeLast(160)
+        fun attempt(): String? {
+            for (extra in YouTubeStreams.ATTEMPTS) {
+                val result = shell(context, YouTubeStreams.command(extra, MediaOps.quote(url)), 120)
+                val line = YouTubeStreams.pickUrl(result.output)
+                if (result.ok && line != null) return line
+                last = result.output.trim().takeLast(160)
+            }
+            return null
+        }
+        attempt()?.let { return it }
+        // نسخة الحزمة قد تكون أقدم من تغييرات يوتيوب: حدّثها مع حزمة yt-dlp-ejs ثم أعد المحاولة.
+        onStatus("جارٍ تحديث yt-dlp ثم إعادة المحاولة…")
+        ShellTools.install(context, "python", 600)
+        if (shell(context, "pip install --break-system-packages -U 'yt-dlp[default]'", 600).ok) {
+            attempt()?.let { return it }
         }
         onStatus("تعذّر استخراج البث" + if (last.isNotBlank()) ": $last" else "")
         return null
