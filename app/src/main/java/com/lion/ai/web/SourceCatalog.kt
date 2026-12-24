@@ -121,15 +121,39 @@ object SourceCatalog {
         .replace('ى', 'ي')
         .replace('ة', 'ه')
 
+    /**
+     * مطابقة بحدود الكلمة: العربية تقبل السوابق (و/ف/ب/ل/ك + ال/لل) واللواحق المحددة لكل جذر،
+     * والإنجليزية كلمة كاملة — فلا تُحسب «smartphone» فناً ولا «software» حرباً ولا «الرياض» رياضة.
+     */
+    private fun words(arabic: String, english: String) = Regex(
+        "(?<!\\p{L})[وف]?[بلك]?(?:ال|لل)?(?:$arabic)(?!\\p{L})|\\b(?:$english)\\b"
+    )
+
     private val CATEGORY_WORDS: List<Pair<Category, Regex>> = listOf(
-        Category.PROGRAMMING to Regex("(برمج|كود|مطور|اندرويد|كوتلن|بايثون|جافا|github|\\bapi\\b|framework|developer|coding|kotlin|python|javascript|programming)"),
-        Category.SCIENCE to Regex("(علوم|علمي|العلم|فضاء|ناسا|فيزياء|كيمياء|اكتشاف علمي|science|space|nasa|physics|biology|research|discovery)"),
-        Category.HISTORY to Regex("(تاريخ|تاريخي|حضاره|امبراطور|الحرب العالميه|عصر|history|ancient|empire|medieval|century)"),
-        Category.CULTURE to Regex("(ثقاف|فن|سينما|فيلم|مسلسل|موسيقى|ادب|كتاب|مهرجان|culture|cinema|movie|music|literature|festival|art)"),
-        Category.TECH to Regex("(تقن|تكنولوج|ذكاء|اصطناعي|هاتف|جوال|حاسوب|ابل|جوجل|سامسونج|tech|\\bai\\b|apple|google|samsung|gadget|chip|openai)"),
-        Category.BUSINESS to Regex("(اقتصاد|اسهم|بورصه|نفط|ذهب|عمله|دولار|business|market|stocks|economy|crypto)"),
-        Category.SPORTS to Regex("(رياض|كره|مباراه|دوري|كاس|لاعب|sport|football|soccer|league|match)"),
-        Category.POLITICS to Regex("(سياس|رئيس|حكوم|انتخاب|حرب|وزير|برلمان|politic|election|president|government|war)")
+        Category.PROGRAMMING to words(
+            "برمج\\p{L}*|مبرمج\\p{L}*|كود|اكواد|مطور(?:ين|ون)?|اندرويد|كوتلن|بايثون|جافا",
+            "github|apis?|frameworks?|developers?|coding|code|kotlin|python|java|javascript|programming"),
+        Category.SCIENCE to words(
+            "علوم|علمي(?:ه)?|العلم|فضاء|ناسا|فيزياء|كيمياء|اكتشاف(?:ات)? علمي(?:ه)?",
+            "science|scientific|space|nasa|physics|biology|research|discovery"),
+        Category.HISTORY to words(
+            "تاريخ|تاريخي(?:ه)?|حضاره|حضارات|امبراطور(?:يه)?|حرب العالميه|عصور?",
+            "history|historical|ancient|empires?|medieval|century"),
+        Category.CULTURE to words(
+            "ثقاف(?:ه|ي|يه)|فن(?:ي|يه|ون|ان|انه|انين)?|سينما|فيلم|افلام|مسلسل(?:ات)?|موسيقي|ادب|كتاب|كتب|مهرجان(?:ات)?",
+            "culture|cultural|cinema|movies?|music|literature|festivals?|arts?"),
+        Category.TECH to words(
+            "تقني(?:ه|ات)?|تكنولوج\\p{L}*|ذكاء|اصطناعي|هاتف|هواتف|جوال|حاسوب|ابل|جوجل|سامسونج",
+            "tech|technology|ai|apple|google|samsung|gadgets?|chips?|openai|smartphones?"),
+        Category.BUSINESS to words(
+            "اقتصاد(?:ي|يه)?|اسهم|بورصه|نفط|ذهب|عمله|عملات|دولار",
+            "business|markets?|stocks?|economy|crypto"),
+        Category.SPORTS to words(
+            "رياضه|رياضي(?:ه)?|كره|مباراه|مباريات|دوري|كاس|لاعب(?:ين|ون)?|منتخب",
+            "sports?|football|soccer|leagues?|match(?:es)?"),
+        Category.POLITICS to words(
+            "سياس(?:ه|ي|يه)|رئيس|رئاس\\p{L}*|حكوم(?:ه|ي|يه)|انتخاب(?:ات|ي|يه)?|حرب|وزير|وزراء|برلمان",
+            "politics?|political|elections?|presidents?|government|war")
     )
 
     /** يستنتج المجال من نص السؤال؛ null إن لم يظهر مجال واضح. */

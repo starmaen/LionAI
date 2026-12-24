@@ -259,6 +259,63 @@ object McpDomains {
         "ابحث", "بحث", "فتش", "جوجل", "\\bsearch\\b", "\\bgoogle\\b", "\\bfind\\b", "\\blookup\\b"
     )
 
+    private val HOST_PREFIX = Regex("://(api|mcp|www)\\.")
+
+    /** جذور قصيرة تُطابق كلمة كاملة فقط: «exa» ليست «example» و«repo» ليست «report». */
+    private val WHOLE_WORD_ROOTS = setOf(
+        "tv", "exa", "map", "maps", "geo", "repo", "code", "data", "sql", "sms", "cve", "hls", "epg",
+        "cron", "mail", "build", "post"
+    )
+
+    private fun hasRoot(probe: String, vararg roots: String): Boolean {
+        val words = probe.split(Regex("[^\\p{L}\\p{N}]+")).toSet()
+        return roots.any { if (it in WHOLE_WORD_ROOTS) it in words else it in probe }
+    }
+
+    /** مجالات استُنتجت من أدوات أعلنها الخادم فعلاً (tools/list). */
+    private val learned = java.util.concurrent.ConcurrentHashMap<String, Set<McpDomain>>()
+
+    private val TOOL_HINTS: List<Pair<McpDomain, Array<String>>> = listOf(
+        McpDomain.MEDIA to arrayOf("image", "images", "video", "videos", "audio", "photo", "music", "screenshot", "thumbnail"),
+        McpDomain.STREAMING to arrayOf("stream", "streams", "iptv", "epg", "channel", "channels"),
+        McpDomain.SPORTS to arrayOf("match", "matches", "fixtures", "standings", "league", "scores"),
+        McpDomain.NEWS to arrayOf("news", "headlines", "articles"),
+        McpDomain.FINANCE to arrayOf("price", "prices", "rate", "rates", "stock", "stocks", "currency", "currencies", "quote"),
+        McpDomain.CODE to arrayOf("repo", "repository", "commit", "branch", "pull", "issue", "code", "build"),
+        McpDomain.DOCS to arrayOf("docs", "documentation", "javadoc", "library"),
+        McpDomain.SEARCH to arrayOf("search"),
+        McpDomain.DATA to arrayOf("sql", "query", "table", "tables", "database", "dataset"),
+        McpDomain.SOCIAL to arrayOf("post", "posts", "tweet", "draft"),
+        McpDomain.COMMS to arrayOf("message", "messages", "email", "sms"),
+        McpDomain.MAPS to arrayOf("geocode", "places", "directions", "route"),
+        McpDomain.MEMORY to arrayOf("memory", "entities", "relations")
+    )
+
+    /**
+     * تصنيف من أسماء الأدوات: المجال يُعتمد إن ظهر في ربع الأدوات على الأقل (أداة واحدة للخوادم الصغيرة)،
+     * فلا تكفي أداة «search» عارضة لتحويل خادم كبير إلى خادم بحث.
+     */
+    fun classifyTools(toolNames: List<String>): Set<McpDomain> {
+        if (toolNames.isEmpty()) return emptySet()
+        val words = toolNames.map { name ->
+            name.replace(Regex("([a-z0-9])([A-Z])"), "$1 $2").lowercase(Locale.ROOT)
+                .split(Regex("[^a-z0-9]+")).toSet()
+        }
+        val need = ((toolNames.size + 3) / 4).coerceAtLeast(1)
+        return TOOL_HINTS.filter { (_, hints) -> words.count { w -> hints.any { it in w } } >= need }
+            .map { it.first }.toSet()
+    }
+
+    fun learn(serverId: String, toolNames: List<String>) {
+        val key = serverId.trim().lowercase(Locale.ROOT)
+        val found = classifyTools(toolNames)
+        if (found.isEmpty()) learned.remove(key) else learned[key] = found
+    }
+
+    fun forget(serverId: String) {
+        learned.remove(serverId.trim().lowercase(Locale.ROOT))
+    }
+
     /**
      * مجالات خادم معروف. يُقرأ من دليل [McpCatalog] عند وجوده، وإلا يُستنتج من الاسم/الرابط
      * (خادم مضاف يدوياً) — فلا يبقى أي خادم «بلا مجال» يُعرض على كل سؤال.
@@ -266,44 +323,46 @@ object McpDomains {
     fun ofServer(serverId: String, name: String = "", url: String = ""): Set<McpDomain> {
         val id = serverId.trim().lowercase(Locale.ROOT)
         McpCatalog.byId(id)?.let { if (it.domains.isNotEmpty()) return it.domains }
-        val probe = norm("$id $name $url")
+        val byTools = learned[id].orEmpty()
+        // بادئة المضيف «api./mcp.» ليست دليلاً على المجال.
+        val probe = norm("$id $name ${url.replace(HOST_PREFIX, "://")}")
         val found = LinkedHashSet<McpDomain>()
         // جذور الكلمات: الأدوات تسمّي خوادمها «livescore/sportscore/espn» بلا فاصل،
         // وحدود الكلمات وحدها تفوتها («livescore» ليست «live score»).
-        if (listOf("livescore", "score", "sport", "fixture", "football", "soccer", "espn", "league").any { it in probe }) {
+        if (hasRoot(probe, "livescore", "score", "sport", "fixture", "football", "soccer", "espn", "league")) {
             found.add(McpDomain.SPORTS)
         }
-        if (listOf("news", "akhbar", "rss", "headline").any { it in probe }) found.add(McpDomain.NEWS)
-        if (listOf("stream", "iptv", "twitch", "youtube", "channel", "epg", "hls", "m3u", "live-tv", "livetv", "tv").any { it in probe }) {
+        if (hasRoot(probe, "news", "akhbar", "rss", "headline")) found.add(McpDomain.NEWS)
+        if (hasRoot(probe, "stream", "iptv", "twitch", "youtube", "channel", "epg", "hls", "m3u", "live-tv", "livetv", "tv")) {
             found.add(McpDomain.STREAMING)
         }
-        if (listOf("media", "image", "photo", "video", "gallery", "cinema", "movie", "film", "anime", "music", "song", "audio", "podcast").any { it in probe }) {
+        if (hasRoot(probe, "media", "image", "photo", "video", "gallery", "cinema", "movie", "film", "anime", "music", "song", "audio", "podcast")) {
             found.add(McpDomain.MEDIA)
         }
-        if (listOf("automation", "workflow", "scheduler", "cron", "n8n", "zapier").any { it in probe }) {
+        if (hasRoot(probe, "automation", "workflow", "scheduler", "cron", "n8n", "zapier")) {
             found.add(McpDomain.AUTOMATION)
         }
-        if (listOf("search", "serp", "brave", "exa", "tavily", "jina", "parallel", "keenable").any { it in probe }) {
+        if (hasRoot(probe, "search", "serp", "brave", "exa", "tavily", "jina", "parallel", "keenable")) {
             found.add(McpDomain.SEARCH)
         }
-        if (listOf("docs", "javadoc", "learn", "context7", "deepwiki", "reference").any { it in probe }) {
+        if (hasRoot(probe, "docs", "javadoc", "learn", "context7", "deepwiki", "reference")) {
             found.add(McpDomain.DOCS)
         }
-        if (listOf("github", "gitlab", "repo", "code", "build", "gradle").any { it in probe }) found.add(McpDomain.CODE)
-        if (listOf("map", "geo", "place", "location").any { it in probe }) found.add(McpDomain.MAPS)
-        if (listOf("memory", "recall", "knowledge").any { it in probe }) found.add(McpDomain.MEMORY)
-        if (listOf("security", "vuln", "sast", "cve").any { it in probe }) found.add(McpDomain.SECURITY)
-                if (listOf("whatsapp", "telegram", "slack", "gmail", "mail", "sms").any { it in probe }) {
+        if (hasRoot(probe, "github", "gitlab", "repo", "code", "build", "gradle")) found.add(McpDomain.CODE)
+        if (hasRoot(probe, "map", "maps", "mapbox", "geo", "geocod", "place", "location")) found.add(McpDomain.MAPS)
+        if (hasRoot(probe, "memory", "recall", "knowledge")) found.add(McpDomain.MEMORY)
+        if (hasRoot(probe, "security", "vuln", "sast", "cve")) found.add(McpDomain.SECURITY)
+                if (hasRoot(probe, "whatsapp", "telegram", "slack", "gmail", "mail", "email", "sms")) {
             found.add(McpDomain.COMMS)
         }
-        if (listOf("wifi", "wi-fi", "wlan", "ssid", "network", "netstat", "router", "hotspot").any { it in probe }) {
+        if (hasRoot(probe, "wifi", "wi-fi", "wlan", "ssid", "network", "netstat", "router", "hotspot")) {
             found.add(McpDomain.NETWORK)
         }
-        if (listOf("buffer", "hootsuite", "social", "twitter", "instagram", "linkedin").any { it in probe }) {
+        if (hasRoot(probe, "buffer", "hootsuite", "social", "twitter", "instagram", "linkedin")) {
             found.add(McpDomain.SOCIAL)
         }
-        if (listOf("finance", "stock", "crypto", "price").any { it in probe }) found.add(McpDomain.FINANCE)
-        if (listOf("sql", "database", "dataset", "data").any { it in probe }) found.add(McpDomain.DATA)
+        if (hasRoot(probe, "finance", "stock", "crypto", "price")) found.add(McpDomain.FINANCE)
+        if (hasRoot(probe, "sql", "sqlite", "postgres", "database", "dataset", "data")) found.add(McpDomain.DATA)
         if (NEWS_WORDS.containsMatchIn(probe)) found.add(McpDomain.NEWS)
         if (SPORTS_WORDS.containsMatchIn(probe)) found.add(McpDomain.SPORTS)
         if (FINANCE_WORDS.containsMatchIn(probe)) found.add(McpDomain.FINANCE)
@@ -320,6 +379,7 @@ object McpDomains {
         if (COMMS_WORDS.containsMatchIn(probe)) found.add(McpDomain.COMMS)
         if (AI_WORDS.containsMatchIn(probe) && "huggingface" in probe) found.add(McpDomain.AI)
         if (SEARCH_TRIGGER.containsMatchIn(probe) || "search" in probe) found.add(McpDomain.SEARCH)
+        found.addAll(byTools)
         if (found.isEmpty()) found.add(McpDomain.SEARCH)
         return found
     }
