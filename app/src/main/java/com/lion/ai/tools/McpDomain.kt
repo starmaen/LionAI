@@ -46,6 +46,7 @@ enum class McpDomain(
     SECURITY("security", "أمن وثغرات", "🛡️"),
         COMMS("comms", "اتصالات ورسائل", "💬"),
     NETWORK("network", "شبكة واتصال", "📶"),
+    SOCIAL("social", "نشر اجتماعي", "📣"),
     AI("ai", "نماذج ذكاء اصطناعي", "✨", webSearchable = true);
 
     companion object {
@@ -182,6 +183,24 @@ object McpDomains {
         "\\bnetwork\\b", "\\binterface\\b", "\\bhotspot\\b", "\\brouter\\b"
     )
 
+    private val SOCIAL_WORDS = rx(
+        "منشور", "انشر", "نشر على", "تغريده", "تويتر", "انستغرام", "انستجرام", "فيسبوك", "لينكد", "قنواتي", "مسوده",
+        "\\bbuffer\\b", "\\btweet\\b", "\\btwitter\\b", "\\binstagram\\b", "\\bfacebook\\b",
+        "\\blinkedin\\b", "social ?media"
+    )
+
+    /** الخوادم المذكورة باسمها أو معرّفها في النص. */
+    internal fun named(servers: List<McpServer>, text: String): List<McpServer> {
+        val t = text.lowercase(Locale.ROOT)
+        return servers.filter { server ->
+            val names = listOf(
+                server.id,
+                server.name.replace(Regex("(?i)\\b(mcp|server)\\b"), "")
+            ).map { it.trim().lowercase(Locale.ROOT) }
+            names.any { it.length >= 4 && Regex("(?<![\\p{L}\\p{N}])" + Regex.escape(it) + "(?![\\p{L}\\p{N}])").containsMatchIn(t) }
+        }
+    }
+
     private val AI_WORDS = rx(
         "نموذج", "نماذج", "ذكاء اصطناعي", "تعلم الي", "تدريب", "استدلال", "توكن",
         "\\bllm\\b", "\\bmodel\\b", "hugging ?face", "inference", "\\bfinetune\\b", "\\bembedding\\b",
@@ -230,6 +249,7 @@ object McpDomains {
         if (SECURITY_WORDS.containsMatchIn(t)) out.add(McpDomain.SECURITY)
                 if (COMMS_WORDS.containsMatchIn(t)) out.add(McpDomain.COMMS)
         if (NETWORK_WORDS.containsMatchIn(t)) out.add(McpDomain.NETWORK)
+        if (SOCIAL_WORDS.containsMatchIn(t)) out.add(McpDomain.SOCIAL)
         if (AI_WORDS.containsMatchIn(t)) out.add(McpDomain.AI)
         if (SEARCH_TRIGGER.containsMatchIn(t)) out.add(McpDomain.SEARCH)
         return out
@@ -279,6 +299,9 @@ object McpDomains {
         if (listOf("wifi", "wi-fi", "wlan", "ssid", "network", "netstat", "router", "hotspot").any { it in probe }) {
             found.add(McpDomain.NETWORK)
         }
+        if (listOf("buffer", "hootsuite", "social", "twitter", "instagram", "linkedin").any { it in probe }) {
+            found.add(McpDomain.SOCIAL)
+        }
         if (listOf("finance", "stock", "crypto", "price").any { it in probe }) found.add(McpDomain.FINANCE)
         if (listOf("sql", "database", "dataset", "data").any { it in probe }) found.add(McpDomain.DATA)
         if (NEWS_WORDS.containsMatchIn(probe)) found.add(McpDomain.NEWS)
@@ -319,6 +342,21 @@ object McpDomains {
      *  5) سقف [MAX_SERVERS].
      */
     fun plan(
+        servers: List<McpServer>,
+        text: String,
+        max: Int = MAX_SERVERS,
+        includeDisabled: Boolean = false
+    ): McpPlan {
+        val base = planByDomain(servers, text, max, includeDisabled)
+        val asked = named(servers.filter { includeDisabled || it.enabled }, text)
+        if (asked.isEmpty()) return base
+        return base.copy(
+            servers = (asked + base.servers).distinctBy { it.id }.take(max.coerceIn(1, MAX_SERVERS)),
+            note = "طلب المستخدم خادماً بالاسم: ${asked.joinToString("، ") { it.id }}."
+        )
+    }
+
+    private fun planByDomain(
         servers: List<McpServer>,
         text: String,
         max: Int = MAX_SERVERS,
