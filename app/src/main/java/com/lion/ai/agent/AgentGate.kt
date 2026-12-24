@@ -155,7 +155,8 @@ internal object AgentGate {
         val norm = TextNorm.forMatch(text)
         return com.lion.ai.web.WebGrounding.explicitlyRequested(text) ||
             com.lion.ai.web.WebNews.isNewsQuery(text) ||
-            MEDIA_OR_WEB_OR_MCP.containsMatchIn(norm)
+            MEDIA_OR_WEB_OR_MCP.containsMatchIn(norm) ||
+            com.lion.ai.tools.McpDomain.SOCIAL in com.lion.ai.tools.McpDomains.detect(text)
     }
 
     /**

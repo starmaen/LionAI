@@ -40,7 +40,8 @@ object McpToolIndex {
      * المُهيّئ بينما بقية الخوادم بلا أدوات. الرحلات البطيئة تُنفَّذ بعد السريعة.
      */
     private const val SLOW_ROUND_TRIP_MS = 4_000L
-    private const val MAX_TOOLS_PER_SERVER = 25
+    private const val MAX_TOOLS_PER_SERVER = 40
+    private const val MAX_PARAMS = 30
     private const val MAX_BLOCK_CHARS = 3_500
 
     private val snapshots = ConcurrentHashMap<String, Snapshot>()
@@ -343,10 +344,12 @@ object McpToolIndex {
             for (i in 0 until arr.length()) required.add(arr.optString(i))
         }
         val keys = props.keys().asSequence().toList().sortedBy { if (it in required) 0 else 1 }
-        val parts = keys.take(8).map { key ->
-            key + (if (key in required) "*" else "") + ":" + typeOf(props.optJSONObject(key))
+        // كل الأسماء تظهر: إخفاء ما بعد الثامن جعل المزوّد يظن أن saveToDraft غير موجود. النوع للثمانية الأولى فقط.
+        val parts = keys.take(MAX_PARAMS).mapIndexed { index, key ->
+            val mark = if (key in required) "*" else ""
+            if (index < 8 || key in required) key + mark + ":" + typeOf(props.optJSONObject(key)) else key
         }.toMutableList()
-        if (keys.size > 8) parts.add("…+${keys.size - 8}")
+        if (keys.size > MAX_PARAMS) parts.add("…+${keys.size - MAX_PARAMS} (mcp_list_tools مع tool)")
         return parts.joinToString(", ")
     }
 
@@ -388,7 +391,18 @@ object McpToolIndex {
             val live = all.filter { it.enabled }
             return McpPlan(emptySet(), live, "توجيه المجالات متوقف من الإعدادات: كل الخوادم المفعّلة معروضة.")
         }
-        return McpDomains.plan(all, query, max)
+        val plan = McpDomains.plan(all, query, max)
+        // ذكر اسم أداة بعينها (list_channels مثلاً) يُدخل خادمها أولاً أياً كان مجال السؤال.
+        val owners = all.filter { server ->
+            server.enabled && snapshots[server.id]?.tools.orEmpty().any {
+                it.name.contains('_') && query.contains(it.name, ignoreCase = true)
+            }
+        }
+        if (owners.isEmpty()) return plan
+        return plan.copy(
+            servers = (owners + plan.servers).distinctBy { it.id }.take(max.coerceAtLeast(1)),
+            note = "ذُكرت أداة من خادم: ${owners.joinToString("، ") { it.id }}."
+        )
     }
 
     /** مفتاح توجيه المجالات (مفعّل افتراضياً): خادم المجال المختص وحده يُعرض للمزوّد. */
