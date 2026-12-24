@@ -147,6 +147,9 @@ internal object AgentGate {
     private val MEDIA_OR_WEB_OR_MCP = Regex(
         "(?:https?://|\\bmcp\\b|context7|deepwiki|\\bexa\\b|jina|keenable|parallel|" +
             "(?<![\\p{L}])(?:يوتيوب|youtube|youtu\\.be|فيديو|صوت|صوتيه|صوتي|صوره|صور|موسيقى|اغنيه|اغاني|اغنيات|فيلم|افلام|مسلسل|مسلسلات|مقطع|كليب|" +
+            // LION-LIVE: طلب البث/القناة/المباراة يفتح أدوات الوسائط أيضاً، فإذا لم يجد المسار المباشر
+            // نتيجة يستطيع المزوّد استدعاء media_search أو live_play أو iptv_search بدل الاعتذار.
+            "بث|بث مباشر|مباشر|قناه|قنوات|مباراه|مباريات|دوري|كاس|iptv|stream|streaming|live|channel|tv|" +
             "توليد|ارسم|ولّد|ولد|استخراج|تحويل|تفريغ|ترجمه صوتيه|" +
             "audio|video|image|tts|stt|whisper|ffmpeg|media|news|اخبار|موجز|نشره)(?![\\p{L}]))"
     )

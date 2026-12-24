@@ -1515,7 +1515,7 @@ fun LionApp() {
         // مع إطفاء «البحث الموثّق» من الإعدادات لا يُجاب مباشرة (يبقى الأداة الوكيلة كما كانت).
         val directSearch = WebGrounding.enabled(prefs) &&
             SearchPaths.searchAnswersDirectly(chatMode, prompt, toolGroups, resumingTask)
-        val agentRequested = toolGroups.isNotEmpty() && !liveDirect && !directSearch && !mediaDirectQuery &&
+        var agentRequested = toolGroups.isNotEmpty() && !liveDirect && !directSearch && !mediaDirectQuery &&
             shouldUseAgentForPrompt(prompt, resumingTask, chatMode)
         // LION-ORCHESTRATOR: المصنّف الموحّد (معرفة عامة / إجراء أدوات التطبيق / هجين) + بدء
         // تتبّع الطلب بحالة Pending — لا يظهر رد نهائي قبل Succeeded/Failed.
@@ -1676,6 +1676,12 @@ fun LionApp() {
             val mediaAutoBlock = mediaBuilt.block
             // LION-MEDIA-DIRECT: وجدنا نتائج قابلة للتشغيل ⇒ الرد يُبنى محلياً فوراً بدل انتظار مزوّد.
             val mediaDirect = mediaDirectQuery && mediaBuilt.picks.isNotEmpty()
+            // LION-MEDIA-FALLBACK: الرد المحلي لا يُستخدم إلا إن وُجدت نتائج فعلية. إن عادت يوتيوب
+            // والمواقع فارغة تُفتح حلقة الأدوات للمزوّد ليجرب media_search وlive_play وiptv_search
+            // بدل أن يُستدعى بلا أدوات وسائط فيعتذر عن تقديم مقطع يوتيوب أو بث مباشر.
+            if (mediaDirectQuery && !mediaDirect && !agentRequested && toolGroups.isNotEmpty() &&
+                !liveDirect && !directSearch && shouldUseAgentForPrompt(prompt, resumingTask, chatMode)
+            ) agentRequested = true
             val driveContext = if (image == null && modeProfile.allowTools &&
                 ConnectorAuth.isConnected(prefs, "google_drive")
             ) {
