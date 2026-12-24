@@ -9,10 +9,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,9 +85,13 @@ internal fun YouTubeSmartStage(
         }
     }
 
+    // بث قناة (/live) بلا معرّف فيديو لا يُضمَّن: استخرج البث مباشرة.
+    val embeddable = MediaLinks.youtubeId(url).isNotBlank() || MediaLinks.playlistId(url).isNotBlank()
+    LaunchedEffect(url) { if (!embeddable) startDirect() }
+
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         when (phase) {
-            0 -> YouTubeStage(
+            0 -> if (embeddable) YouTubeStage(
                 url = url,
                 startSec = startSec,
                 autoPlay = autoPlay,
@@ -107,7 +114,7 @@ internal fun YouTubeSmartStage(
                 )
             }
             else -> Column(
-                Modifier.fillMaxSize().padding(16.dp),
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {

@@ -131,11 +131,12 @@ object MediaLinks {
     }
 
     /**
-     * أصل صفحة التضمين. يوتيوب يشترط مُحيلاً (Referer) صالحاً لكل مشغّل مضمّن، وإلا أظهر «خطأ 153»
+     * أصل صفحة التضمين = معرّف التطبيق (شرط يوتيوب لهوية العميل عبر Referer)، لا youtube.com.
+     * يوتيوب يشترط مُحيلاً (Referer) صالحاً لكل مشغّل مضمّن، وإلا أظهر «خطأ 153»
      * وبقيت الساحة سوداء. تحميل رابط /embed/ مباشرة بـloadUrl لا يُرسل أي مُحيل،
      * فنحمّل صفحة محلية بـloadDataWithBaseURL بهذا الأصل.
      */
-    const val EMBED_BASE = "https://www.youtube.com"
+    const val EMBED_BASE = "https://com.lion.ai"
 
     private val SAFE_EMBED_ID = Regex("[A-Za-z0-9_-]+")
 
@@ -186,6 +187,12 @@ function onYouTubeIframeAPIReady(){
         return host in YT_HOSTS || host.endsWith(".youtube.com")
     }
 
+    fun isChannelLive(url: String): Boolean {
+        if (!isYouTubeHost(url)) return false
+        val path = url.substringAfter("://").substringBefore('?').substringBefore('#').trimEnd('/')
+        return path.endsWith("/live") && path.count { it == '/' } >= 2
+    }
+
     /** التصنيف الكامل. يعيد null للنص غير الرابطي. */
     fun classify(url: String): Ref? {
         val clean = url.trim()
@@ -220,6 +227,8 @@ function onYouTubeIframeAPIReady(){
             return Ref(if (live) Kind.YOUTUBE_LIVE else Kind.YOUTUBE, clean, videoId, startSeconds(clean))
         }
         if (isYouTubeHost(clean)) {
+            // بث قناة: /@name/live أو /channel/ID/live — بلا معرّف فيديو، ويحلّه yt-dlp مباشرة.
+            if (isChannelLive(clean)) return Ref(Kind.YOUTUBE_LIVE, clean)
             if (list.isNotBlank()) return Ref(Kind.YOUTUBE_PLAYLIST, clean, list)
             return Ref(Kind.PAGE, clean)
         }
