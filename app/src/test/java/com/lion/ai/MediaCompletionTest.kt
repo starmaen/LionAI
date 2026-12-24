@@ -283,9 +283,9 @@ class MediaNoPlanTest {
     }
 
     @Test
-    fun keylessPayloadCarriesImagesAsDataUrls() {
+    fun chatPayloadCarriesImagesAsDataUrls() {
         val img = com.lion.ai.data.ImageAttachment("a.jpg", "image/jpeg", "QUJD")
-        val json = org.json.JSONObject(com.lion.ai.tools.ImageToText.keylessPayload(img, "صف"))
+        val json = org.json.JSONObject(com.lion.ai.tools.ImageToText.chatPayload("m", img, "صف"))
         val content = json.getJSONArray("messages").getJSONObject(0).getJSONArray("content")
         assertEquals(2, content.length())
         assertTrue(content.getJSONObject(1).getJSONObject("image_url").getString("url").startsWith("data:image/jpeg;base64,"))
