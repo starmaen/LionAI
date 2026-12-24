@@ -433,28 +433,35 @@ private fun fetchYouTube(ctx: ToolContext, url: String, what: String, args: JSON
     if (!ctx.allowWrite) return "⚠️ التنزيل يحتاج السماح بالكتابة."
     val audioOnly = what == "audio" || what == "song" || what == "mp3"
     val format = args.optString("format").trim()
-    val file = runCatching { MediaRunner.fetchWithYtDlp(ctx.context, url, audioOnly, format) }.getOrNull()
-        ?: return buildString {
-            append("❌ تعذّر التنزيل الآن. ")
-            append(MediaOps.missingToolHint(MediaRunner.YTDLP, "تشغيل الفيديو مباشرة في شاشة التلفزيون عبر media_present."))
-            append("\n").append(MediaLinks.marker(url))
-            append("\n").append("toolchain_install {\"package\":\"yt-dlp\"}")
+    val files = runCatching { MediaRunner.fetchManyWithYtDlp(ctx.context, url, audioOnly, format) }
+        .getOrDefault(emptyList())
+    if (files.isEmpty()) {
+        return buildString {
+            append("❌ تعذّر تنزيل «$url» عبر yt-dlp.\n")
+            val why = MediaRunner.lastYtDlpOutput.trim()
+            if (why.isNotBlank()) append("سبب الأداة: ").append(why.takeLast(700)).append("\n")
+            append("إن كان السبب خطأ شبكة أو تحديث يوتيوب فأعد المحاولة؛ ولتشغيل الفيديو مباشرة في شاشة التلفزيون: media_present.\n")
+            append(MediaLinks.marker(url))
         }.trim()
-    val relative = MediaRunner.relative(ctx.context, file)
-    val info = runCatching { MediaRunner.info(ctx.context, relative) }.getOrDefault(emptyMap())
-    MediaStore.record(
-        ctx.context, relative, MediaLibrary.Source.DOWNLOADED,
-        originUrl = url, note = if (id.isNotBlank()) "يوتيوب $id" else "", details = MediaOps.describeProbe(info)
-    )
-    return buildString {
-        append(if (audioOnly) "🎵 نُزّلت الأغنية: " else "🎞️ نُزّل الفيديو: ").append(file.name)
-        append(" (").append(MediaLibrary.humanSize(file.length())).append(")\n")
-        val described = MediaOps.describeProbe(info)
-        if (described.isNotBlank()) append("$described\n")
-        append("المكتبة: $relative")
-        append(savedToDeviceLine(ctx, file, args)).append("\n")
-        append("للتشغيل: ").append(MediaLinks.marker(relative))
     }
+    val sb = StringBuilder()
+    if (audioOnly) sb.append("🎵 نُزّل الصوت: ") else sb.append("🎞️ نُزّل الفيديو: ")
+    if (files.size > 1) sb.append("${files.size} ملفات\n") else sb.append(files.first().name).append("\n")
+    files.forEach { file ->
+        val relative = MediaRunner.relative(ctx.context, file)
+        val info = runCatching { MediaRunner.info(ctx.context, relative) }.getOrDefault(emptyMap())
+        MediaStore.record(
+            ctx.context, relative, MediaLibrary.Source.DOWNLOADED,
+            originUrl = url, note = if (id.isNotBlank()) "يوتيوب $id" else "", details = MediaOps.describeProbe(info)
+        )
+        sb.append("· ").append(file.name).append(" (").append(MediaLibrary.humanSize(file.length())).append(")\n")
+        val described = MediaOps.describeProbe(info)
+        if (described.isNotBlank()) sb.append("  ").append(described).append("\n")
+        sb.append("  المكتبة: ").append(relative)
+        sb.append(savedToDeviceLine(ctx, file, args)).append("\n")
+        sb.append("  للتشغيل: ").append(MediaLinks.marker(relative)).append("\n")
+    }
+    return sb.toString().trim()
 }
 
 // ===== التحويل والاستخراج =====
