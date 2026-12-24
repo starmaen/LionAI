@@ -3,6 +3,7 @@ package com.lion.ai.tools
 import com.lion.ai.data.FileDelivery
 import com.lion.ai.media.MediaLibrary
 import com.lion.ai.media.MediaLinks
+import com.lion.ai.media.MediaOps
 import com.lion.ai.media.MediaRunner
 import com.lion.ai.media.MediaStore
 import com.lion.ai.providers.LlmClient
@@ -132,6 +133,36 @@ object MediaTranslate {
     internal fun speakToFile(ctx: ToolContext, text: String, lang: String, out: File): Boolean =
         SpeechTools.synthesizeToFile(ctx, text, lang, out)
 
+    /** جلب ترجمة يوتيوب التلقائية (VTT) عبر yt-dlp؛ يعيد (النص، اسم الملف) أو null. */
+    private fun fetchYouTubeSubtitle(ctx: ToolContext, url: String): Pair<String, String>? {
+        val id = MediaLinks.youtubeId(url)
+        val dir = File(FileTools.root(ctx.context), "media/subs").apply { mkdirs() }
+        val since = System.currentTimeMillis() - 1500L
+        val template = File(dir, "%(id)s.%(ext)s").absolutePath
+        val cmd = "yt-dlp --skip-download --write-subs --write-auto-subs --sub-langs " +
+            MediaOps.quote("ar.*,en.*,ar,en") + " --sub-format vtt --no-playlist --no-warnings -o " +
+            MediaOps.quote(template) + " " + MediaOps.quote(url)
+        runCatching { MediaRunner.run(ctx.context, cmd, MediaRunner.YTDLP, 240) }
+        val fresh = dir.listFiles()?.filter {
+            it.isFile && it.length() > 0 && it.lastModified() >= since - 5000L &&
+                (id.isBlank() || it.name.startsWith(id))
+        }.orEmpty()
+        val best = fresh.maxByOrNull { it.length() } ?: return null
+        val text = runCatching { best.readText() }.getOrNull().orEmpty()
+        return if (text.isBlank()) null else text to best.name
+    }
+
+    /** ملف ترجمة (SRT/VTT) بنفس اسم الفيديو بجانبه إن وُجد. */
+    private fun siblingSubtitle(video: File): File? {
+        val dir = video.parentFile ?: return null
+        val base = video.nameWithoutExtension
+        return listOf("srt", "vtt").map { File(dir, "$base.$it") }.firstOrNull { it.isFile && it.length() > 0L }
+    }
+
+    private fun notTextHint(name: String): String =
+        "⚠️ «$name» ليس ملف نص أو ترجمة (SRT/VTT/TXT). media_translate لا يفرّغ صوت الفيديو تلقائياً ولا يقرأ الفيديو كنص.\n" +
+            "الحل: مرّر ملف ترجمة SRT/VTT بجانب الفيديو في path، أو النص في text، أو رابط يوتيوب في url لجلب ترجمته التلقائية."
+
     /** ينطق النص كاملاً: كل مكوّن عند وقته للترجمات، وعلى دفعات للنص العادي. */
     private fun dubToFile(ctx: ToolContext, translated: String, subtitle: Boolean, lang: String, out: File): Boolean {
         val parts: List<Pair<Long, String>> = if (subtitle) {
@@ -166,17 +197,70 @@ object MediaTranslate {
         val target = args.optString("to").trim()
         require(target.isNotEmpty()) { "حدّد to: اللغة الهدف (مثل ar أو en أو fr)" }
         val path = args.optString("path").trim()
+        val urlArg = args.optString("url").trim()
+        val videoArg = args.optString("video").trim()
         val inline = args.optString("text").trim()
-        require(path.isNotEmpty() || inline.isNotEmpty()) { "حدّد text للترجمة أو path لملف نص/ترجمة" }
+        require(path.isNotEmpty() || inline.isNotEmpty() || urlArg.isNotEmpty() || videoArg.isNotEmpty()) {
+            "حدّد text للترجمة، أو path لملف نص/ترجمة، أو url لرابط يوتيوب، أو video لدمج الدبلجة"
+        }
 
-        val file = if (path.isNotEmpty()) AiTools.resolveWorkspace(ctx, path) else null
-        if (file != null) require(file.isFile) { "غير موجود: $path" }
         val tooBig = "⚠️ الملف أكبر من $MAX_CHARS حرف. قسّمه إلى أجزاء."
-        if (file != null && file.length() > MAX_CHARS * 4L) return tooBig
-        val source = inline.ifEmpty { file?.readText().orEmpty() }
-        if (source.isBlank()) return "⚠️ الملف فارغ أو لا نص فيه: $path"
+        var file: File? = null
+        var source = inline
+        var subtitle = false
+        var originUrl = if (inline.isNotEmpty() && videoArg.isNotBlank()) videoArg else path
+        var muxVideo = videoArg
+        if (inline.isEmpty()) {
+            val rawPath = path.ifBlank { urlArg }
+            val rawIsUrl = rawPath.startsWith("http://") || rawPath.startsWith("https://")
+            val rawIsText = !rawIsUrl && MediaText.isTextSourcePath(rawPath)
+            when {
+                rawIsUrl -> {
+                    val subs = fetchYouTubeSubtitle(ctx, rawPath)
+                        ?: return "⚠️ لم أجد ترجمة نصية لهذا الرابط (الترجمة التلقائية معطلة أو غير متاحة). نزّل الفيديو مع ملف ترجمة SRT/VTT ثم مرّر ملف الترجمة في path."
+                    source = subs.first
+                    subtitle = true
+                    originUrl = rawPath
+                    file = File(File(FileTools.root(ctx.context), "media"), "subs/${subs.second}")
+                }
+                rawPath.isNotEmpty() && !rawIsText || (rawPath.isEmpty() && muxVideo.isNotEmpty()) -> {
+                    // مسار فيديو/صوت: نبحث عن ترجمة SRT/VTT مرافقة فقط؛ لا نقرأ الفيديو كنص.
+                    val mediaPath = rawPath.ifBlank { muxVideo }
+                    if (mediaPath.startsWith("http")) return "⚠️ مرّر رابط يوتيوب في url (لا path) لجلب ترجمته التلقائية."
+                    val media = runCatching { AiTools.resolveWorkspace(ctx, mediaPath) }.getOrNull()
+                    val sib = media?.let { siblingSubtitle(it) }
+                    if (sib == null) return notTextHint(media?.name ?: mediaPath)
+                    file = sib
+                    source = sib.readText()
+                    subtitle = true
+                    originUrl = mediaPath
+                    if (muxVideo.isBlank()) muxVideo = mediaPath
+                }
+                rawPath.isNotEmpty() -> {
+                    val f = runCatching { AiTools.resolveWorkspace(ctx, rawPath) }.getOrNull()
+                        ?: return "❌ الملف غير موجود: $rawPath"
+                    if (!f.isFile) return "❌ ليس ملفاً: $rawPath"
+                    if (!MediaText.isTextSourcePath(f.name)) {
+                        val sib = siblingSubtitle(f)
+                        if (sib == null) return notTextHint(f.name)
+                        file = sib
+                        source = sib.readText()
+                        subtitle = true
+                        originUrl = f.name
+                        if (muxVideo.isBlank()) muxVideo = f.name
+                    } else {
+                        if (f.length() > MAX_CHARS * 4L) return tooBig
+                        file = f
+                        source = f.readText()
+                        subtitle = MediaText.isSubtitlePath(f.name)
+                    }
+                }
+            }
+        } else if (videoArg.isNotBlank()) {
+            muxVideo = videoArg
+        }
+        if (source.isBlank()) return "⚠️ الملف فارغ أو لا نص فيه: ${path.ifBlank { urlArg }}"
         if (source.length > MAX_CHARS) return tooBig
-        val subtitle = file != null && MediaText.isSubtitlePath(file.name)
 
         val translated = if (subtitle) translateSubtitle(ctx, source, target) else translatePlain(ctx, source, target)
         if (translated.startsWith("⚠️")) return translated
@@ -193,8 +277,8 @@ object MediaTranslate {
                 val out = File(dir, "translated-$baseName.${System.currentTimeMillis() % 100000}.$ext")
                 out.writeText(translated)
                 val rel = MediaRunner.relative(ctx.context, out)
-                MediaStore.record(ctx.context, rel, MediaLibrary.Source.GENERATED, originUrl = path, note = "ترجمة إلى $target")
-                sb.append("✅ تُرجم الملف ($target) وحُفظ في $rel\n").append("الأصل لم يتغيّر: $path\n")
+                MediaStore.record(ctx.context, rel, MediaLibrary.Source.GENERATED, originUrl = originUrl, note = "ترجمة إلى $target")
+                sb.append("✅ تُرجم الملف ($target) وحُفظ في $rel\n").append("الأصل لم يتغيّر: ${originUrl.ifBlank { path }}\n")
                 sb.append(FileDelivery.marker(rel)).append('\n')
             } else if (args.optBoolean("save", false)) {
                 val out = File(dir, "translation-${System.currentTimeMillis() % 100000}.txt")
@@ -214,16 +298,16 @@ object MediaTranslate {
                 val ok = runCatching { dubToFile(ctx, translated, subtitle, lang, wav) }.getOrDefault(false)
                 if (!ok || wav.length() <= 0L) {
                     wav.delete()
-                    sb.append("⚠️ تعذّر توليد الصوت من محرك النطق على هذا الجهاز. الترجمة أدناه جاهزة.\n")
+                    val why = SpeechTools.lastTtsError.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+                    sb.append("⚠️ تعذّر توليد الصوت من محرك النطق على هذا الجهاز$why. الترجمة أدناه جاهزة.\n")
                 } else {
                     val rel = MediaRunner.relative(ctx.context, wav)
                     MediaStore.record(ctx.context, rel, MediaLibrary.Source.GENERATED, note = "دبلجة إلى $target")
                     sb.append("🔊 وُلِّدت الدبلجة الصوتية: $rel\n").append(FileDelivery.marker(rel)).append('\n')
-                    val videoArg = args.optString("video").trim()
-                    if (videoArg.isNotEmpty()) {
-                        val video = runCatching { AiTools.resolveWorkspace(ctx, videoArg) }.getOrNull()?.takeIf { it.isFile }
+                    if (muxVideo.isNotEmpty()) {
+                        val video = runCatching { AiTools.resolveWorkspace(ctx, muxVideo) }.getOrNull()?.takeIf { it.isFile }
                         if (video == null) {
-                            sb.append("⚠️ الفيديو غير موجود للدمج: $videoArg\n")
+                            sb.append("⚠️ الفيديو غير موجود للدمج: $muxVideo\n")
                         } else {
                             val out = MediaRunner.uniqueOutput(ctx.context, video.nameWithoutExtension + "-dubbed", "mp4")
                             // بلا -shortest حتى لا يُقص آخر الفيديو حين ينتهي الكلام قبله.
@@ -233,7 +317,7 @@ object MediaTranslate {
                             if (r.ok && MediaRunner.verifyOutput(out)) {
                                 val vrel = MediaRunner.relative(ctx.context, out)
                                 MediaStore.record(
-                                    ctx.context, vrel, MediaLibrary.Source.EDITED, originUrl = videoArg,
+                                    ctx.context, vrel, MediaLibrary.Source.EDITED, originUrl = muxVideo,
                                     note = "دبلجة إلى $target", details = MediaLibrary.humanSize(out.length())
                                 )
                                 sb.append("🎬 دُمجت الدبلجة مع الفيديو في $vrel\n").append(MediaLinks.marker(vrel)).append('\n')

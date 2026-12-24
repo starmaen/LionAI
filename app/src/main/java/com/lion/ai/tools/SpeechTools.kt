@@ -57,16 +57,31 @@ object SpeechTools {
         return if (result == TextToSpeech.SUCCESS) "🔊 نُطق النص (${text.length} حرفاً)" else "⚠️ رفض محرك النطق النص"
     }
 
+    /** آخر سبب فشل للنطق إلى ملف (لعرضه في رسالة الدبلجة). */
+    @Volatile var lastTtsError: String = ""
+        private set
+
     /**
      * يحوّل النص إلى ملف صوتي (WAV) بمحرك TTS النظام — للدبلجة والملخصات الصوتية.
      * حاجب: يُستدعى من خيط الأدوات لا الرئيسي. يعيد true إن كُتب الملف.
      */
     fun synthesizeToFile(ctx: ToolContext, text: String, lang: String, out: File): Boolean {
-        if (text.isBlank()) return false
-        val engine = engine(ctx) ?: return false
+        lastTtsError = ""
+        if (text.isBlank()) {
+            lastTtsError = "النص فارغ"
+            return false
+        }
+        val engine = engine(ctx) ?: run {
+            lastTtsError = "محرك النطق غير جاهز على الجهاز"
+            return false
+        }
         val locale = if (lang.isNotBlank()) runCatching { Locale.forLanguageTag(lang) }.getOrNull() ?: Locale.getDefault()
         else Locale.getDefault()
-        runCatching { engine.language = locale }
+        val langResult = runCatching { engine.setLanguage(locale) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
+        if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
+            lastTtsError = "محرك النطق في الجهاز لا يدعم اللغة $lang (ثبّت بيانات النطق لها من إعدادات أندرويد)"
+            return false
+        }
         val latch = CountDownLatch(1)
         var ok = false
         return try {
@@ -77,18 +92,29 @@ object SpeechTools {
                     latch.countDown()
                 }
                 @Deprecated("Deprecated in Java")
-                override fun onError(utteranceId: String?) { latch.countDown() }
-                override fun onError(utteranceId: String?, errorCode: Int) { latch.countDown() }
+                override fun onError(utteranceId: String?) {
+                    lastTtsError = "محرك النطق رفض النص"
+                    latch.countDown()
+                }
+                override fun onError(utteranceId: String?, errorCode: Int) {
+                    lastTtsError = "محرك النطق رفض النص (رمز $errorCode)"
+                    latch.countDown()
+                }
             })
             val id = "lion_dub_${System.currentTimeMillis()}"
             val started = engine.synthesizeToFile(text.take(4000), null, out, id)
             if (started != TextToSpeech.SUCCESS) {
+                lastTtsError = "تعذّر بدء حفظ النطق إلى ملف (رمز $started)"
                 false
             } else {
-                latch.await(60, TimeUnit.SECONDS)
-                ok && out.isFile && out.length() > 0L
+                val done = latch.await(60, TimeUnit.SECONDS)
+                if (!done) lastTtsError = "انتهت مهلة انتظار محرك النطق"
+                val written = ok && out.isFile && out.length() > 0L
+                if (!written && lastTtsError.isBlank()) lastTtsError = "لم يُكتب ملف الصوت"
+                written
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            lastTtsError = e.message ?: e.javaClass.simpleName
             false
         } finally {
             runCatching { engine.setOnUtteranceProgressListener(null) }

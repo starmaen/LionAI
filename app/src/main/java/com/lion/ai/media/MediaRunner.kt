@@ -25,18 +25,32 @@ object MediaRunner {
 
     fun has(context: Context, tool: String): Boolean = ShellTools.available(context, tool)
 
-    /** حالة الأدوات الثلاث: (الاسم، جاهزة؟، رسالة). */
+    /** الأداة موجودة وتعمل فعلاً (اختبار إصدار سريع بدل فحص وجود الملف فقط). */
+    fun works(context: Context, tool: String): Boolean {
+        if (!has(context, tool)) return false
+        val flag = if (tool == YTDLP) "--version" else "-version"
+        return runCatching { shell(context, "${tool.trim().lowercase()} $flag", 25).ok }.getOrDefault(false)
+    }
+
+    /** حالة الأدوات الثلاث: (الاسم، جاهزة وتعمل؟، رسالة). */
     fun status(context: Context): List<Triple<String, Boolean, String>> = listOf(
-        Triple(FFMPEG, has(context, FFMPEG), "تحويل/ضغط/قص/استخراج الصوت"),
-        Triple(FFPROBE, has(context, FFPROBE) || has(context, FFMPEG), "معلومات الوسائط (يأتي مع ffmpeg)"),
-        Triple(YTDLP, has(context, YTDLP), "تنزيل يوتيوب والصوت")
+        Triple(FFMPEG, works(context, FFMPEG), "تحويل/ضغط/قص/استخراج الصوت"),
+        Triple(FFPROBE, works(context, FFPROBE) || works(context, FFMPEG), "معلومات الوسائط (يأتي مع ffmpeg)"),
+        Triple(YTDLP, works(context, YTDLP), "تنزيل يوتيوب والصوت")
     )
 
     /** مثبّتة بالفعل أو تُثبَّت الآن. */
     fun ensure(context: Context, tool: String, timeoutSec: Int = 600): Boolean {
         if (tool == FFPROBE) return ensure(context, FFMPEG, timeoutSec)
-        if (has(context, tool)) return true
+        if (works(context, tool)) return true
         return install(context, tool, timeoutSec)
+    }
+
+    /** ترقية yt-dlp عبر pip (نسخة Alpine قد تتخلف عن تغييرات يوتيوب فيرفض التنزيل). */
+    fun upgradeYtDlp(context: Context, timeoutSec: Int = 300): Boolean {
+        if (!has(context, "pip") && !has(context, "pip3")) ShellTools.install(context, "python", 600)
+        val result = shell(context, "pip install --break-system-packages -U 'yt-dlp[default]'", timeoutSec)
+        return result.ok
     }
 
     fun install(context: Context, tool: String, timeoutSec: Int = 600): Boolean {
@@ -44,11 +58,12 @@ object MediaRunner {
         return when (name) {
             FFMPEG, FFPROBE -> ShellTools.install(context, FFMPEG, timeoutSec).ok
             YTDLP -> {
-                // كان يُطلب «pip:yt-dlp» ثم «yt-dlp» وكلاهما خارج القوائم المسموحة فيفشل دائماً.
-                // الآن: حزمة النظام (Alpine/pkg) ثم pip كاحتياط.
-                val sys = ShellTools.install(context, "yt-dlp", timeoutSec.coerceAtLeast(900))
-                if (sys.ok) true else ShellTools.install(context, "pip:yt-dlp", timeoutSec.coerceAtLeast(600)).ok &&
-                    ShellTools.available(context, YTDLP)
+                if (has(context, YTDLP) && works(context, YTDLP)) true
+                else {
+                    val sys = ShellTools.install(context, "yt-dlp", timeoutSec.coerceAtLeast(900))
+                    if (sys.ok && works(context, YTDLP)) true
+                    else upgradeYtDlp(context, timeoutSec.coerceAtLeast(300)) && works(context, YTDLP)
+                }
             }
             else -> false
         }
@@ -57,8 +72,8 @@ object MediaRunner {
     fun installAll(context: Context, onProgress: (String) -> Unit = {}): String = buildString {
         listOf(FFMPEG, YTDLP).forEach { tool ->
             onProgress(tool)
-            if (has(context, tool)) {
-                append("✅ $tool مثبتة بالفعل.\n")
+            if (works(context, tool)) {
+                append("✅ $tool مثبتة وتعمل.\n")
             } else {
                 val ok = install(context, tool)
                 append(if (ok) "✅ ثُبّتت $tool.\n" else "❌ فشل تثبيت $tool — جرّب من أدوات المطوّر أو لاحقاً.\n")
@@ -145,6 +160,10 @@ object MediaRunner {
         head.contains("<!doctype html") || head.contains("<html")
     }.getOrDefault(false)
 
+    /** آخر مخرج من yt-dlp (لعرض السبب الحقيقي عند الفشل بدل «الأداة غير مثبتة»). */
+    @Volatile var lastYtDlpOutput: String = ""
+        private set
+
     /** تنزيل من يوتيوب/استضافة عبر yt-dlp. */
     fun fetchWithYtDlp(context: Context, url: String, audioOnly: Boolean, format: String = ""): File? =
         fetchManyWithYtDlp(context, url, audioOnly, format).lastOrNull()
@@ -168,11 +187,24 @@ object MediaRunner {
         val command = MediaOps.ytDlpCommand(url, template, audioOnly, format, playlist)
         val before = dir.listFiles()?.associate { it.name to it.lastModified() }.orEmpty()
         val started = System.currentTimeMillis() - 2000L
-        val result = run(context, command, YTDLP, 900)
-        if (!result.ok && !dir.listFiles().orEmpty().any { it.isFile && it.lastModified() >= started }) return emptyList()
-        val created = dir.listFiles().orEmpty().filter { f ->
+        fun freshFiles(): List<File> = dir.listFiles().orEmpty().filter { f ->
             f.isFile && f.length() > 0 && (before[f.name] != f.lastModified() || f.lastModified() >= started)
         }.filter { it.extension.lowercase() != "part" && it.extension.lowercase() != "ytdl" }
+        var result = run(context, command, YTDLP, 900)
+        var created = freshFiles()
+        if (!result.ok && created.isEmpty()) {
+            // نسخة Alpine من yt-dlp قد تتخلف عن يوتيوب: رقِّها ثم أعد المحاولة مرة واحدة.
+            val firstOut = result.output
+            val upgraded = runCatching { upgradeYtDlp(context, 300) }.getOrDefault(false)
+            if (upgraded) {
+                result = run(context, command, YTDLP, 900)
+                created = freshFiles()
+            }
+            lastYtDlpOutput = (firstOut + if (upgraded) "\n--- بعد ترقية yt-dlp ---\n" + result.output else "")
+                .trim().takeLast(2000)
+        } else {
+            lastYtDlpOutput = result.output.trim().takeLast(2000)
+        }
         val preferred = created.filter { it.extension.lowercase() == ext }
         return (if (preferred.isNotEmpty()) preferred else created).sortedBy { it.lastModified() }
     }

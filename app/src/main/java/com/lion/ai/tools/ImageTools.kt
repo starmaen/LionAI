@@ -347,6 +347,10 @@ object ImageTools {
                     else -> "فشلت محاولات مزودات الرؤية (حصة أو خطأ شبكة) وOCR المحلي لم يجد نصاً. أعد المحاولة لاحقاً."
                 }
             )
+            ImageToText.lastFailure?.takeIf { it.isNotBlank() }?.let {
+                out.append("\nآخر سبب فشل الرؤية: ").append(it.take(200))
+            }
+            out.append("\nللنص العربي في صورة بلا مزود رؤية شغّال: انسخ النص بيدك في text، أو اربط مفتاح مزود يدعم الصور (Gemini مجاني) من الإعدادات.")
         }
         val text = out.toString()
         return if (text.length > maxChars) text.take(maxChars) + "\n…[اقتُطع؛ ارفع max_chars أو اقرأ صفحات/صوراً أقل]" else text
