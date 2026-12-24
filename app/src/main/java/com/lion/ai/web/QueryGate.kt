@@ -135,26 +135,36 @@ internal object QueryGate {
     /**
      * يُبقي من [sources] ما له صلة فعلية بـ[query]: يحتاج ثلث الكلمات الدالّة على الأقل في عنوان
      * المصدر أو مقتطفه أو رابطه. مصادر MCP والأخبار معفاة (انتقاؤها مبني على الموضوع لا على الكلمات).
-     * سؤال عربي لا يُقبل له مصدر بلا أي حرف عربي (نتيجة أجنبية لا علاقة لها). لا مصادر خير من مضلِّلة.
+     *
+     * LION-RELEVANCE-RECALL: إصلاحان لضيق النتائج:
+     *  - حُذف شرط «المصدر عربي إن كان السؤال عربياً»: كان يُسقط أفضل المراجع الإنجليزية عن
+     *    موضوع عربي (أسماء، تقارير دولية، ويكيبيديا الإنجليزية) فتضيق النتائج بلا سبب.
+     *  - المطابقة تقبل الجذر/أول 4 أحرف (انتخابات ← انتخاب/الانتخابات)، فلا تُسقط نتيجة صحيحة
+     *    لاختلاف صيغة الكلمة بين السؤال والعنوان. وما لا صلة له أصلاً (كلمات صفر) يبقى مرفوضاً.
      */
     fun filterRelevant(query: String, sources: List<WebSource>): List<WebSource> {
         if (sources.isEmpty()) return sources
         val tokens = contentTokens(query)
         val queryNorm = TextNorm.forMatch(query)
         val needed = (tokens.size + 2) / 3
-        val arabicOnly = tokens.isNotEmpty() && tokens.all { isArabic(it) }
         return sources.filter { s ->
             when {
                 s.origin == "mcp" || s.origin == "news" -> true
                 isNoise(s.url, queryNorm) -> false
                 tokens.isEmpty() -> true
-                else -> {
-                    val hay = hayOf(s)
-                    val hits = tokens.count { hay.contains(it) }
-                    val scriptOk = !arabicOnly || isArabic(hay)
-                    scriptOk && hits >= needed
-                }
+                else -> hits(s, tokens) >= needed
             }
+        }
+    }
+
+    /** عدد الكلمات الدالة التي تظهر في المصدر (مطابقة مباشرة أو بجذر مشترك لأول 4 أحرف). */
+    private fun hits(source: WebSource, tokens: List<String>): Int {
+        val hay = hayOf(source)
+        val words = hay.split(SPLIT).filter { it.isNotEmpty() }
+        return tokens.count { token ->
+            hay.contains(token) || (token.length >= 5 && words.any { w ->
+                w.length >= 4 && (w.startsWith(token.take(4)) || token.startsWith(w.take(4)))
+            })
         }
     }
 }

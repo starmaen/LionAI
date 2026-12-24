@@ -75,6 +75,14 @@ class SearchRouterTest {
         assertEquals(Domain.GENERAL, SearchRouter.plan("ابحث لي عن عاصمة اليابان").domain)
     }
 
+    @Test fun economyQuestionUsesBusinessSitesAndNews() {
+        val p = SearchRouter.plan("أسعار الذهب والنفط اليوم")
+        assertEquals(Domain.BUSINESS, p.domain)
+        assertEquals("business", p.primaryCategory)
+        assertTrue(p.news)
+        assertFalse(p.dev)
+    }
+
     @Test fun bookSummaryIsCultureNotSports() {
         val p = SearchRouter.plan("ملخص كتاب العادات الذرية")
         assertEquals(Domain.CULTURE, p.domain)

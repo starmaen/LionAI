@@ -87,12 +87,22 @@ object WebGrounding {
         if (TIME_SENSITIVE.containsMatchIn(t)) return false
         return STABLE_KNOWLEDGE.containsMatchIn(t)
     }
-    private const val MAX_SOURCES = 6
+    // LION-DEEP-CONTEXT: كانت 6 مصادر × مقتطف 420 حرفاً ≈ 2500 حرفاً فقط تصل المزود، فيبدو
+    // الجواب «معلومات ضعيفة ومحدودة» رغم عمل المحركات. الآن 12 مصدراً ومقتطف أوسع وسقف سياق
+    // 16000 حرفاً، مع إثراء الصفحات الأولى بمقتطف كامل يخص السؤال (انظر [enrich]).
+    private const val MAX_SOURCES = 12
     private const val MAX_NEWS_SOURCES = 10
-    private const val MAX_SNIPPET = 420
+    private const val MAX_SNIPPET = 800
     private const val DEEP_EXCERPT_CHARS = 1_400
     /** سقف السياق الموحّد لكل مصادر الرد (ويب + MCP) قبل الحقن في الطلب. */
-    private const val TOTAL_SOURCE_CHARS = 7_000
+    private const val TOTAL_SOURCE_CHARS = 16_000
+    /** LION-DEEP-CONTEXT: عدد الصفحات الأولى التي تُقرأ كاملة لاستبدال مقتطف المحرك بمقتطف أغنى. */
+    private const val ENRICH_TOP = 3
+    private const val ENRICH_CHARS = 1_200
+    /** زمن محجوز داخل ميزانية المسار السريع لقراءة الصفحات الأولى. */
+    internal const val ENRICH_RESERVE_MS = 2_200L
+    /** سقف موجة المحركات المتعددة في [searchWeb]: كل المحركات بالتوازي ونأخذ ما وصل. */
+    private const val WEB_FANOUT_MS = 3_500L
     /** خلاصة احتياطية بلا نموذج حين يفشل المزود عن الإجابة من المصادر: العناوين والروابط فقط. */
     fun sourcesDigest(sources: List<WebSource>): String =
         if (sources.isEmpty()) {
@@ -218,7 +228,7 @@ object WebGrounding {
     suspend fun search(query: String, deep: Boolean = false, fast: Boolean = false): List<WebSource> = coroutineScope {
         val q = buildQuery(query)
         if (q.isBlank()) return@coroutineScope emptyList()
-        val newsQuery = WebNews.isNewsQuery(query) || LiveInfo.isNews(query)
+        val newsQuery = WebNews.isNewsQuery(query) || LiveInfo.isNews(query) || SearchRouter.plan(q).news
         if (fast) {
             // LION-UNIFIED-SOURCES: كل القنوات تنطلق معاً من أول لحظة (أخبار + محركات + مواقع
             // مستخدم + MCP) بسقف واحد، فيصل ما يجهز أولاً ولا ينتظر سؤالٌ محركاً تعطل.
@@ -336,7 +346,8 @@ object WebGrounding {
             )
         } else {
             val ranked = rank(all)
-            val ordered = if (deep) ranked + deepRead(ranked.firstOrNull(), q) else ranked
+            val enriched = enrich(ranked, q)
+            val ordered = if (deep) enriched + deepRead(enriched.firstOrNull(), q) else enriched
             finalizeSources(ordered)
         }
     }
@@ -362,25 +373,37 @@ object WebGrounding {
             runCatching { SiteRegistry.sources(q) }.getOrDefault(emptyList())
         }
         val mcpJob = TimeBox.start(emptyList<WebSource>()) {
-            runCatching { McpGrounding.sources(q, technical = false) }.getOrDefault(emptyList())
+            runCatching {
+                McpGrounding.sources(q, technical = TECH_WORDS.containsMatchIn(TextNorm.forMatch(q)))
+            }.getOrDefault(emptyList())
         }
+        // LION-FAST-FANOUT: ننتظر الموجة إلى موعد يترك زمن إثراء الصفحات الأولى، فلا يأكل محرك
+        // بطيء وقت قراءة الصفحات (كل القنوات في نطاق مستقل تكمل وتُضاف إن وصلت قبل الموعد).
+        val waveEnd = (deadline - ENRICH_RESERVE_MS).coerceAtLeast(System.currentTimeMillis() + 500)
         val news = newsJob?.let {
-            TimeBox.await(it, minOf(TimeBox.remaining(deadline), NEWS_FAST_MS), emptyList())
+            TimeBox.await(it, minOf(TimeBox.remaining(waveEnd), NEWS_FAST_MS), emptyList())
         }.orEmpty()
-        val wiki = TimeBox.await(wikiJob, TimeBox.remaining(deadline), emptyList())
-        val web = TimeBox.await(webJob, TimeBox.remaining(deadline), emptyList())
-        val fixtures = TimeBox.await(fixturesJob, TimeBox.remaining(deadline), emptyList())
-        val sites = TimeBox.await(siteJob, TimeBox.remaining(deadline), emptyList())
-        val mcp = TimeBox.await(mcpJob, TimeBox.remaining(deadline), emptyList())
+        val wiki = TimeBox.await(wikiJob, TimeBox.remaining(waveEnd), emptyList())
+        val web = TimeBox.await(webJob, TimeBox.remaining(waveEnd), emptyList())
+        val fixtures = TimeBox.await(fixturesJob, TimeBox.remaining(waveEnd), emptyList())
+        val sites = TimeBox.await(siteJob, TimeBox.remaining(waveEnd), emptyList())
+        val mcp = TimeBox.await(mcpJob, TimeBox.remaining(waveEnd), emptyList())
         // المصادر العامة تمر بفلتر الصلة؛ الأخبار والجدول ومواقع المستخدم وMCP منتقاة بالموضوع فتبقى.
         val found = news + fixtures + QueryGate.filterRelevant(q, wiki + web) + sites + mcp
         if (wiki.isEmpty() && web.isEmpty() && news.isEmpty() && fixtures.isEmpty() && sites.isEmpty() && mcp.isEmpty()) {
-            // كل المحركات الأساسية سقطت (حجب/بلا شبكة): ملخص فوري بميزانية صغيرة لا يتجاوزها.
-            val rescueJob = TimeBox.start(emptyList<WebSource>()) { searchDuckDuckGo(q) }
-            return QueryGate.filterRelevant(q, TimeBox.await(rescueJob, FAST_RESCUE_MS, emptyList()))
+            // كل المحركات الأساسية سقطت (حجب/بلا شبكة): سلسلة الاستجابة الفورية بميزانية صغيرة.
+            val rescueJob = TimeBox.start(SearchResilience.Found(emptyList(), "none")) {
+                SearchResilience.find(q, 8)
+            }
+            val rescue = TimeBox.await(rescueJob, FAST_RESCUE_MS, SearchResilience.Found(emptyList(), "none"))
+            val fallback = rescue.sources.ifEmpty { searchDuckDuckGo(q) }
+            return QueryGate.filterRelevant(q, fallback)
         }
         if (found.isEmpty()) return emptyList()
-        return finalizeSources(rank(found))
+        // إثراء: الصفحات الأولى تُقرأ بمقتطف كامل يخص السؤال ضمن الميزانية المتبقية.
+        val ranked = rank(found)
+        val enriched = enrich(ranked, q, TimeBox.remaining(deadline))
+        return finalizeSources(enriched)
     }
 
     /** الترتيب النهائي: مصادر MCP أولاً (توثيق معتمد)، ثم سقف سياق موحّد على الجميع. */
@@ -424,6 +447,39 @@ object WebGrounding {
             if (s.snippet.length <= share) s
             else s.copy(snippet = s.snippet.take(share).trimEnd() + "…")
         }
+    }
+
+    /**
+     * LION-DEEP-CONTEXT: يقرأ الصفحات الأولى ([ENRICH_TOP]) ويستبدل مقتطف المحرك بمقاطع كاملة
+     * تخص السؤال عبر [LocalRag] — كل الصفحات بالتوازي وبميزانية [maxMs]، وما لم يكتمل يبقى
+     * بمقتطفه الأصلي. الأخبار (خلاصات) وخوادم MCP والجدول لا تُقرأ (نصها جاهز أو رابط إحالة).
+     */
+    private suspend fun enrich(
+        sources: List<WebSource>,
+        query: String,
+        maxMs: Long = ENRICH_RESERVE_MS
+    ): List<WebSource> {
+        if (sources.isEmpty() || maxMs < 200L) return sources
+        val targets = sources.filter {
+            it.url.startsWith("http") && it.origin != "news" && it.origin != "mcp" && it.origin != "fixtures"
+        }.take(ENRICH_TOP)
+        if (targets.isEmpty()) return sources
+        val excerpts = java.util.concurrent.ConcurrentHashMap<String, String>()
+        val jobs = targets.map { source ->
+            TimeBox.start(Unit) {
+                runCatching {
+                    val html = httpGet(source.url, "text/html,*/*")
+                    val text = pageExcerpt(html, query, ENRICH_CHARS)
+                    if (text.length > source.snippet.length) excerpts[source.url] = text
+                }
+                Unit
+            }
+        }
+        val end = System.currentTimeMillis() + maxMs
+        for (job in jobs) TimeBox.await(job, TimeBox.remaining(end), Unit)
+        jobs.forEach { if (!it.isCompleted) it.cancel() }
+        if (excerpts.isEmpty()) return sources
+        return sources.map { source -> excerpts[source.url]?.let { source.copy(snippet = it) } ?: source }
     }
 
     /** قراءة كاملة واحدة محدودة: الصفحة الأولى الموثوقة فقط، بلا كسر للميزانية العامة. */
@@ -629,18 +685,36 @@ object WebGrounding {
      * مُستدعياه ([search] و[xda]) يعملان داخل coroutineScope أصلاً.
      */
     private suspend fun searchWeb(query: String, max: Int = 8): List<WebSource> {
-        // LION-SEARCH-RESILIENCE: DuckDuckGo HTML صار يعيد «anomaly/كابتشا» بلا نتائج (قياس 2026-12)،
-        // وBing Web صار يلفّ كل روابطه بـ bing.com/ck/a فيخرج محلل href الخام صفحات إحالة لا مواقع.
-        // الترتيب الجديد: Bing RSS (ثابت وسريع وروابطه حقيقية) ← Bing HTML بفك تغليف ← DDG آخراً.
-        val rss = runCatching { SearchResilience.bingRss(query, max) }.getOrDefault(emptyList())
-        if (rss.isNotEmpty()) return rss
-        val bing = runCatching { SearchResilience.bingHtml(query, max) }.getOrDefault(emptyList())
-        if (bing.isNotEmpty()) return bing
-        val ddg = parseDuckDuckGoHtml(
-            httpGet("https://html.duckduckgo.com/html/?q=${encode(query)}&kl=wt-wt", "text/html"), max
+        // LION-FAST-FANOUT: كانت السلسلة تسأل Bing RSS فقط وتتوقف عند أول محرك يعطي نتيجة واحدة،
+        // فيصل المزود 3–4 نتائج من مصدر واحد. الآن كل المحركات المجانية تُسأل معاً (Bing RSS،
+        // Bing HTML، DuckDuckGo HTML/Lite، Brave، Google، Mojeek، Yahoo، Yandex) وكل محرك في
+        // مهمة مستقلة تُضيف نتائجها فور وصولها؛ عند انتهاء [WEB_FANOUT_MS] نأخذ ما وصل ونكمل.
+        val engines: List<suspend () -> List<WebSource>> = listOf(
+            { SearchResilience.bingRss(query, max) },
+            { SearchResilience.bingHtml(query, max) },
+            { GlobalSearch.searchDuckDuckGoHtml(query) },
+            { GlobalSearch.searchDuckDuckGoLite(query) },
+            { GlobalSearch.searchBrave(query) },
+            { EngineSearch.search("google", query, 4) },
+            { EngineSearch.search("mojeek", query, 4) },
+            { EngineSearch.search("yahoo", query, 4) },
+            { EngineSearch.search("yandex", query, 4) }
         )
-        if (ddg.isNotEmpty()) return ddg
-        return runCatching { EngineSearch.search("mojeek", query, max) }.getOrDefault(emptyList())
+        val sink = java.util.concurrent.CopyOnWriteArrayList<WebSource>()
+        val jobs = engines.map { engine ->
+            TimeBox.start(emptyList<WebSource>()) {
+                val found = runCatching { engine() }.getOrDefault(emptyList())
+                if (found.isNotEmpty()) sink.addAll(found)
+                found
+            }
+        }
+        val end = System.currentTimeMillis() + WEB_FANOUT_MS
+        for (job in jobs) TimeBox.await(job, TimeBox.remaining(end), emptyList())
+        jobs.forEach { if (!it.isCompleted) it.cancel() }
+        return sink.toList()
+            .filter { it.url.startsWith("http") && it.title.isNotBlank() }
+            .distinctBy { normalizeUrlKey(it.url) }
+            .take(max * 2)
     }
 
     private fun searchDuckDuckGo(query: String): List<WebSource> {
@@ -758,7 +832,10 @@ object WebGrounding {
         // LION-FIXTURES: جدول المباريات بيانات مباشرة عن السؤال فلا يُزاح ببقية النتائج.
         if (source.origin == "fixtures") value += 6
         if (source.origin == "news") value += 4
+        if (source.origin == "site") value += 3
+        if (source.origin == "mcp") value += 2
         if (source.snippet.length >= 60) value += 1
+        if (source.snippet.length >= 300) value += 1
         return value
     }
 
