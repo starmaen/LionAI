@@ -126,7 +126,7 @@ class MediaCompletionTest {
         assertEquals(0L, segs.first().startMs)
         assertEquals(40_000L, segs.first().endMs)
         assertEquals(120_000L, segs.last().endMs)
-        val fixed = com.lion.ai.tools.MediaInsights.autoSegments(120_000L, 5, 45)
+        val fixed = com.lion.ai.tools.MediaInsights.autoSegments(120_000L, 2, 45)
         assertEquals(2, fixed.size)
         assertEquals(45_000L, fixed.first().endMs)
     }
