@@ -101,6 +101,72 @@ object MediaLibrary {
         }
     }
 
+    // ===== البحث الذكي: تطبيع عربي + مرادفات + ترتيب حسب الصلة =====
+
+    private val DIACRITICS = Regex("[\\u064B-\\u065F\\u0670\\u0640]")
+    private val NON_WORD = Regex("[^\\p{L}\\p{Nd}]+")
+
+    /** تطبيع نص للبحث: حروف صغيرة، بلا تشكيل، توحيد الألف/الياء/التاء المربوطة. نقي. */
+    internal fun fold(text: String): String = text.lowercase()
+        .replace(DIACRITICS, "")
+        .replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا')
+        .replace('ى', 'ي').replace('ة', 'ه').replace('ؤ', 'و').replace('ئ', 'ي')
+        .replace(NON_WORD, " ")
+        .trim()
+
+    private val SYNONYM_GROUPS: List<Set<String>> = listOf(
+        setOf("اغنيه", "اغاني", "موسيقى", "موسيقي", "صوت", "صوتي", "song", "songs", "music", "audio", "mp3"),
+        setOf("فيديو", "فيديوهات", "مقطع", "مقاطع", "فيلم", "افلام", "video", "videos", "movie", "clip", "mp4"),
+        setOf("صوره", "صور", "image", "images", "photo", "picture", "png", "jpg"),
+        setOf("مستند", "ملف", "pdf", "document"),
+        setOf("يوتيوب", "youtube", "منزل", "تنزيل", "تحميل", "downloaded", "download"),
+        setOf("مولد", "توليد", "generated", "generate", "ai"),
+        setOf("معدل", "تعديل", "edited", "edit"),
+        setOf("مترجم", "ترجمه", "translated", "translate")
+    ).map { group -> group.map { fold(it) }.toSet() }.toList()
+
+    /** كل صيغ الكلمة للبحث: الكلمة نفسها + بلا «ال» + مرادفاتها. */
+    internal fun variants(token: String): Set<String> {
+        val out = LinkedHashSet<String>()
+        out.add(token)
+        if (token.startsWith("ال") && token.length > 3) out.add(token.drop(2))
+        val group = SYNONYM_GROUPS.firstOrNull { token in it } ?: return out
+        out.addAll(group)
+        return out
+    }
+
+    /**
+     * بحث ذكي داخلي: يفهم الوصف والمرادفات واللغة العربية المبسطة (مثل «أغنية فيروز»
+     * تطابق ملفاً ملاحظته «فيروز» ونوعه صوت)، ويرتّب النتائج حسب قوة التطابق.
+     */
+    fun smartSearch(entries: List<Entry>, query: String): List<Entry> {
+        val q = query.trim()
+        if (q.isEmpty()) return entries
+        val tokens = fold(q).split(' ').filter { it.isNotBlank() }
+        if (tokens.isEmpty()) return entries
+        val ranked = entries.mapIndexedNotNull { index, entry ->
+            val name = fold(entry.name)
+            val hay = fold(
+                listOf(entry.name, entry.path, entry.note, entry.details, entry.originUrl,
+                    entry.kind.label, entry.kind.id, entry.source.label, entry.source.id).joinToString(" ")
+            )
+            var score = 0
+            var all = true
+            for (raw in tokens) {
+                var best = 0
+                for (v in variants(raw)) {
+                    if (v.isBlank()) continue
+                    if (name.contains(v)) best = maxOf(best, 6)
+                    else if (hay.contains(v)) best = maxOf(best, 3)
+                }
+                if (best == 0) { all = false; break }
+                score += best
+            }
+            if (!all) null else Triple(entry, score, index)
+        }
+        return ranked.sortedWith(compareByDescending<Triple<Entry, Int, Int>> { it.second }.thenBy { it.third }).map { it.first }
+    }
+
     fun humanSize(bytes: Long): String = when {
         bytes >= 1_073_741_824 -> "%.1f GB".format(bytes / 1_073_741_824.0)
         bytes >= 1_048_576 -> "%.1f MB".format(bytes / 1_048_576.0)

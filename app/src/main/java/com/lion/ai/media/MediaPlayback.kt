@@ -183,7 +183,7 @@ object MediaPlayback {
      * @param title عنوان يُعرض في الإشعار وعنصر التحكم.
      * @return false إن كان الرابط يحتاج تضميناً (يوتيوب) أو متصفحاً — يُترك للشاشة.
      */
-    fun play(context: Context, url: String, title: String = "", startSec: Int = 0): Boolean {
+    fun play(context: Context, url: String, title: String = "", startSec: Int = 0, startMs: Long = 0L): Boolean {
         // حلّ المسارات النسبية (media/song.mp3 وغيرها) إلى file:// قبل أي قرار — بلا هذا
         // يفشل ExoPlayer بصمت على كل ما تنتجه أدوات الوسائط أو يكتبه المزود من مساحة العمل.
         val resolved = MediaPaths.resolve(context, url)
@@ -203,7 +203,7 @@ object MediaPlayback {
             return true
         }
         exo.setMediaItem(MediaItem.fromUri(plan.url))
-        if (plan.startSec > 0) exo.seekTo(plan.startSec * 1000L)
+        if (startMs > 0L) exo.seekTo(startMs) else if (plan.startSec > 0) exo.seekTo(plan.startSec * 1000L)
         exo.prepare()
         exo.playWhenReady = true
         state = State(

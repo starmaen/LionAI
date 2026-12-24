@@ -34,6 +34,10 @@ internal suspend fun AiTools.aiRunMedia(ctx: ToolContext, name: String, args: JS
     "media_convert" -> mediaConvert(ctx, args)
     "media_extract_audio" -> mediaExtractAudio(ctx, args)
     "media_do" -> mediaDo(ctx, args)
+    "media_translate" -> MediaTranslate.run(ctx, args)
+    "media_summarize" -> MediaInsights.summarize(ctx, args)
+    "media_shorts" -> MediaInsights.shorts(ctx, args)
+    "media_batch" -> mediaBatch(ctx, args)
     "video_edit" -> MediaStudio.videoEdit(ctx, args)
     "audio_edit" -> MediaStudio.audioEdit(ctx, args)
     else -> null
@@ -63,7 +67,7 @@ private fun mediaLibrary(ctx: ToolContext, args: JSONObject): String {
     val limit = (args.optInt("limit", 20)).coerceIn(1, 60)
     val entries = runCatching { MediaStore.syncFromDisk(ctx.context) }.getOrDefault(emptyList())
     val kind = MediaLibrary.Kind.values().firstOrNull { it.id == kindArg }
-    val filtered = MediaLibrary.search(MediaLibrary.ofKind(entries, kind), query).take(limit)
+    val filtered = MediaLibrary.smartSearch(MediaLibrary.ofKind(entries, kind), query).take(limit)
     return MediaLibrary.render(filtered).take(6000)
 }
 
@@ -590,4 +594,89 @@ private suspend fun mediaDo(ctx: ToolContext, args: JSONObject): String {
             append(MediaKit.Op.values().joinToString("\n") { "· ${it.id} — ${it.label}" })
         }
     }
+}
+
+// ===== تنزيل دفعة واحدة من يوتيوب وتنظيمها =====
+
+/**
+ * media_batch: ينزّل عدة روابط (أو قائمة تشغيل يوتيوب) في طلب واحد إلى مجلد منظم
+ * media/batch-... داخل المكتبة، ويسجل كل ملف ويبني قائمة تشغيل M3U للدفعة عند الطلب.
+ */
+private fun mediaBatch(ctx: ToolContext, args: JSONObject): String {
+    if (!ctx.allowWrite) return "⚠️ التنزيل يحتاج السماح بالكتابة. فعّل «السماح بالكتابة» ثم أعد المحاولة."
+    val urls = ArrayList<String>()
+    args.optString("url").trim().takeIf { it.isNotEmpty() }?.let { urls.add(it) }
+    args.optJSONArray("urls")?.let { arr ->
+        for (i in 0 until arr.length()) arr.optString(i).trim().takeIf { it.isNotEmpty() }?.let { urls.add(it) }
+    }
+    val distinct = urls.distinct()
+    require(distinct.isNotEmpty()) { "حدّد urls: قائمة روابط (أو url واحداً). يمكن أن يكون الرابط قائمة تشغيل يوتيوب." }
+    val limit = args.optInt("limit", 10).coerceIn(1, 20)
+    val what = args.optString("what", "audio").trim().lowercase()
+    val audioOnly = what != "video" && what != "mp4" && what != "فيديو"
+    val format = args.optString("format").trim()
+    val folderArg = args.optString("folder").trim()
+    val folder = MediaOps.safeName(
+        folderArg.ifBlank {
+            "batch-" + java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(java.util.Date())
+        },
+        "batch"
+    )
+    val subdir = "media/$folder"
+    val allowPlaylist = args.optBoolean("playlist", true)
+    val saveDevice = args.optBoolean("save_to_device", false)
+    val withPlaylist = args.optBoolean("m3u", true)
+    val lines = ArrayList<String>()
+    val playlistLines = ArrayList<String>()
+    var okCount = 0
+
+    distinct.take(limit).forEach { raw ->
+        val isYouTube = MediaLinks.classify(raw)?.needsEmbed == true || raw.contains("youtube.com") || raw.contains("youtu.be")
+        val files = if (isYouTube) {
+            val playlistUrl = allowPlaylist && (raw.contains("list=") || raw.contains("/playlist") || raw.contains("/channel/") || raw.contains("/@"))
+            runCatching {
+                MediaRunner.fetchManyWithYtDlp(ctx.context, raw, audioOnly, format, subdir, playlistUrl)
+            }.getOrDefault(emptyList())
+        } else {
+            runCatching { MediaRunner.download(ctx.context, raw) }.getOrNull()?.let { listOf(it) }.orEmpty()
+        }
+        if (files.isEmpty()) {
+            lines += "❌ تعذّر تنزيل: $raw"
+            return@forEach
+        }
+        files.forEach { file ->
+            val relative = MediaRunner.relative(ctx.context, file)
+            MediaStore.record(
+                ctx.context, relative, MediaLibrary.Source.DOWNLOADED, originUrl = raw,
+                note = "دفعة: $folder", details = MediaLibrary.humanSize(file.length())
+            )
+            if (audioOnly) playlistLines += "#EXTINF:-1,${file.nameWithoutExtension}\n${file.absolutePath}"
+            val dev = if (saveDevice) savedToDeviceLine(ctx, file, JSONObject().put("save_to_device", true)).trim() else ""
+            lines += buildString {
+                append("✅ ").append(file.name).append(" (").append(MediaLibrary.humanSize(file.length())).append(")\n")
+                append("   المسار: ").append(relative).append("\n")
+                append("   ").append(MediaLinks.marker(relative))
+                if (dev.isNotBlank()) append("\n   ").append(dev)
+            }
+            okCount++
+        }
+    }
+
+    val out = StringBuilder()
+    out.append("📦 دفعة التنزيل: $okCount ملفاً في $subdir\n\n")
+    out.append(lines.joinToString("\n\n"))
+    if (okCount == 0) {
+        out.append("\n\nتأكد من الروابط وأن yt-dlp مثبت، أو نزّل الروابط فرادى عبر media_fetch.")
+        return out.toString().trim()
+    }
+    if (withPlaylist && playlistLines.isNotEmpty()) {
+        val dir = java.io.File(FileTools.root(ctx.context), subdir).apply { mkdirs() }
+        val m3u = java.io.File(dir, "playlist.m3u")
+        m3u.writeText("#EXTM3U\n" + playlistLines.joinToString("\n") + "\n")
+        val rel = MediaRunner.relative(ctx.context, m3u)
+        MediaStore.record(ctx.context, rel, MediaLibrary.Source.EDITED, note = "قائمة تشغيل الدفعة: $folder")
+        out.append("\n\n🎵 قائمة تشغيل الدفعة: $rel\n   ").append(MediaLinks.marker(rel))
+    }
+    out.append("\n\n📂 المكتبة: media_library مع query لوصف الدفعة أو نوعها.")
+    return out.toString().trim()
 }

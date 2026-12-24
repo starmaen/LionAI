@@ -2,6 +2,7 @@ package com.lion.ai
 
 import com.lion.ai.data.Attachments
 import com.lion.ai.data.MediaStash
+import com.lion.ai.media.MediaLibrary
 import com.lion.ai.tools.MediaGen
 import com.lion.ai.tools.VideoTools
 import org.json.JSONObject
@@ -95,6 +96,68 @@ class MediaCompletionTest {
         assertTrue(def.description.contains("FLUX.2 klein"))
         assertTrue(com.lion.ai.tools.AiTools.REQUIRED_STRINGS["image_ai"]?.contains("prompt") == true)
         assertTrue(com.lion.ai.agent.ToolAgent.LEAN_TOOLS.contains("image_ai"))
+    }
+
+    @Test
+    fun subtitleParsingTimingAndPlainText() {
+        val srt = "1\n00:00:01,000 --> 00:00:03,000\nمرحباً\n\n2\n00:00:04,000 --> 00:00:06,500\nكيف حالك\nيا صديقي\n"
+        val cues = com.lion.ai.tools.MediaText.parse(srt)
+        assertEquals(2, cues.size)
+        assertEquals("مرحباً", cues[0].text)
+        assertEquals("كيف حالك\nيا صديقي", cues[1].text)
+        assertTrue(com.lion.ai.tools.MediaText.isSubtitlePath("uploads/movie.srt"))
+        assertTrue(!com.lion.ai.tools.MediaText.isSubtitlePath("uploads/clip.mp4"))
+        val translated = srt.replace("مرحباً", "Hello").replace("كيف حالك", "How are you").replace("يا صديقي", "my friend")
+        assertTrue(com.lion.ai.tools.MediaText.sameTiming(srt, translated))
+        assertTrue(!com.lion.ai.tools.MediaText.sameTiming(srt, srt.replace("00:00:01,000", "00:00:09,000")))
+        assertTrue(com.lion.ai.tools.MediaText.plainText(srt).contains("مرحباً"))
+        assertTrue(!com.lion.ai.tools.MediaText.plainText(srt).contains("-->"))
+        assertEquals("abc", com.lion.ai.tools.MediaText.cleanReply("```\nabc\n```"))
+        assertTrue(com.lion.ai.tools.MediaText.dubMuxCommand("v.mp4", "a.wav", "o.mp4").contains("-map 0:v:0 -map 1:a:0"))
+    }
+
+    @Test
+    fun translateSplitsLongTextAndVideoAutoSegments() {
+        val chunks = com.lion.ai.tools.MediaTranslate.splitChunks("a\nb\nc\nd", 3)
+        assertTrue(chunks.size >= 2)
+        assertTrue(chunks.all { it.length <= 3 })
+        val segs = com.lion.ai.tools.MediaInsights.autoSegments(120_000L, 3, 0)
+        assertEquals(3, segs.size)
+        assertEquals(0L, segs.first().startMs)
+        assertEquals(40_000L, segs.first().endMs)
+        assertEquals(120_000L, segs.last().endMs)
+        val fixed = com.lion.ai.tools.MediaInsights.autoSegments(120_000L, 5, 45)
+        assertEquals(2, fixed.size)
+        assertEquals(45_000L, fixed.first().endMs)
+    }
+
+    @Test
+    fun smartLibrarySearchUnderstandsArabicAndSynonyms() {
+        val list = listOf(
+            MediaLibrary.entry("media/song.mp3", MediaLibrary.Source.DOWNLOADED, 3_000_000, originUrl = "https://youtu.be/x", note = "فيروز"),
+            MediaLibrary.entry("media/clip.mp4", MediaLibrary.Source.EDITED, 12_000_000, note = "مقطوعة"),
+            MediaLibrary.entry("media/cat.png", MediaLibrary.Source.GENERATED, 500_000)
+        )
+        assertEquals("media/song.mp3", MediaLibrary.smartSearch(list, "اغنية فيروز").first().path)
+        assertEquals("media/clip.mp4", MediaLibrary.smartSearch(list, "فيديو").first().path)
+        assertEquals("media/cat.png", MediaLibrary.smartSearch(list, "صورة").first().path)
+        assertTrue(MediaLibrary.smartSearch(list, "zzz").isEmpty())
+        assertEquals(3, MediaLibrary.smartSearch(list, "").size)
+    }
+
+    @Test
+    fun newMediaToolsAreRegisteredAndReachable() {
+        val names = listOf("media_translate", "media_summarize", "media_shorts", "media_batch")
+        names.forEach { name ->
+            val def = com.lion.ai.tools.AiTools.byName[name]
+            assertTrue("غير مسجلة: $name", def != null)
+            assertEquals(com.lion.ai.tools.ToolGroup.MEDIA, def!!.group)
+            assertTrue("وصف فارغ: $name", def.description.isNotBlank())
+            assertTrue("LEAN_TOOLS ناقصة: $name", com.lion.ai.agent.ToolAgent.LEAN_TOOLS.contains(name))
+            assertTrue("COMMON_TOOLS ناقصة: $name", com.lion.ai.web.WebToolBridge.COMMON_TOOLS.contains(name))
+        }
+        assertTrue(com.lion.ai.tools.AiTools.REQUIRED_STRINGS["media_translate"]?.contains("to") == true)
+        assertTrue(com.lion.ai.tools.AiTools.REQUIRED_STRINGS["media_shorts"]?.contains("path") == true)
     }
 
     @Test

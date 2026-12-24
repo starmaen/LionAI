@@ -280,6 +280,7 @@ object ToolAgent {
         "web_search", "news_search", "web_fetch", "web_images", "image_generate", "image_read",
         // LION-MEDIA-LINK: تعديل الصورة وقص الفيديو من مجموعة MEDIA — يجب أن يريا المزود المقيّد أيضاً.
         "image_edit", "image_ai", "video_edit", "audio_edit", "video_trim", "video_read",
+        "media_translate", "media_summarize", "media_shorts", "media_batch",
                 "site_add", "site_list", "site_remove", "site_toggle", "site_search",
         "media_present", "media_search", "media_fetch", "media_download", "media_library", "media_do",
         // LION-LIVE: حلّ البث المباشر والقنوات يجب أن يبقى متاحاً للمزود المقيّد أيضاً.

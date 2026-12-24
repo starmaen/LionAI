@@ -7,7 +7,9 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import org.json.JSONObject
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -53,6 +55,44 @@ object SpeechTools {
         runCatching { engine.language = locale }
         val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "lion_tts_${System.currentTimeMillis()}")
         return if (result == TextToSpeech.SUCCESS) "🔊 نُطق النص (${text.length} حرفاً)" else "⚠️ رفض محرك النطق النص"
+    }
+
+    /**
+     * يحوّل النص إلى ملف صوتي (WAV) بمحرك TTS النظام — للدبلجة والملخصات الصوتية.
+     * حاجب: يُستدعى من خيط الأدوات لا الرئيسي. يعيد true إن كُتب الملف.
+     */
+    fun synthesizeToFile(ctx: ToolContext, text: String, lang: String, out: File): Boolean {
+        if (text.isBlank()) return false
+        val engine = engine(ctx) ?: return false
+        val locale = if (lang.isNotBlank()) runCatching { Locale.forLanguageTag(lang) }.getOrNull() ?: Locale.getDefault()
+        else Locale.getDefault()
+        runCatching { engine.language = locale }
+        val latch = CountDownLatch(1)
+        var ok = false
+        return try {
+            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {}
+                override fun onDone(utteranceId: String?) {
+                    ok = true
+                    latch.countDown()
+                }
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) { latch.countDown() }
+                override fun onError(utteranceId: String?, errorCode: Int) { latch.countDown() }
+            })
+            val id = "lion_dub_${System.currentTimeMillis()}"
+            val started = engine.synthesizeToFile(text.take(4000), null, out, id)
+            if (started != TextToSpeech.SUCCESS) {
+                false
+            } else {
+                latch.await(60, TimeUnit.SECONDS)
+                ok && out.isFile && out.length() > 0L
+            }
+        } catch (_: Exception) {
+            false
+        } finally {
+            runCatching { engine.setOnUtteranceProgressListener(null) }
+        }
     }
 
     // ---------------- STT ----------------
