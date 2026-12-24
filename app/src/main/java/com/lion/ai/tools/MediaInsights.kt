@@ -14,14 +14,19 @@ import java.io.File
 
 /**
  * ذكاء الوسائط:
- * - `media_summarize`: تلخيص فيديو/ملف صوتي أو رابط يوتيوب وتوليد فصول. المصدر النصي:
- *   نص مباشر أو ملف ترجمة SRT/VTT أو ترجمة يوتيوب التلقائية (yt-dlp) أو تحليل إطارات الفيديو
- *   عبر video_read إن لم توجد ترجمة.
+ * - `media_summarize`: تلخيص فيديو/ملف صوتي أو رابط وتوليد فصول. المصدر النصي:
+ *   نص مباشر أو ملف ترجمة SRT/VTT أو ترجمة يوتيوب (yt-dlp) أو تفريغ الصوت (Whisper)
+ *   أو تحليل إطارات الفيديو عبر video_read.
  * - `media_shorts`: قص فيديو إلى مقاطع قصيرة (Shorts/Reels) بمقاطع تلقائية أو محددة،
  *   مع خيار القص العمودي 9:16 وكتابة عنوان على المقطع. الأصل لا يُمسّ.
  */
 object MediaInsights {
     internal data class Segment(val startMs: Long, val endMs: Long, val title: String)
+
+    private const val MAX_PROMPT = 24_000
+    private val VIDEO_EXT = setOf("mp4", "m4v", "mov", "webm", "mkv", "3gp", "avi")
+    private val AUDIO_EXT = setOf("mp3", "m4a", "wav", "ogg", "flac", "aac", "opus", "wma")
+    private val TEXT_EXT = setOf("srt", "vtt", "txt", "md")
 
     /** تقسيم المدة إلى مقاطع: بمدة ثابتة [durationSec] أو بعدد متساوٍ [count]. نقي وقابل للاختبار. */
     internal fun autoSegments(durationMs: Long, count: Int, durationSec: Int): List<Segment> {
@@ -42,6 +47,34 @@ object MediaInsights {
         return out
     }
 
+    /** بداية المكوّن بالمللي ثانية من سطر توقيت SRT أو VTT. */
+    internal fun startMs(timing: String): Long {
+        val start = timing.substringBefore("-->").trim().replace(',', '.')
+        val seconds = start.split(':').fold(0.0) { acc, p -> acc * 60 + (p.toDoubleOrNull() ?: 0.0) }
+        return Math.round(seconds * 1000)
+    }
+
+    /** نص موقوت يغطي الملف كله: تُدمج المكوّنات في مجموعات إن تجاوز [limit] حرفاً. */
+    internal fun timedBody(cues: List<MediaText.Cue>, limit: Int = MAX_PROMPT): String {
+        var last = ""
+        val lines = cues.mapNotNull { cue ->
+            // ترجمة يوتيوب التلقائية تكرر الأسطر وتحمل وسوماً.
+            val fresh = cue.text.replace(Regex("<[^>]+>"), "").lines()
+                .map { it.trim() }.filter { it.isNotEmpty() && it != last }
+            if (fresh.isEmpty()) return@mapNotNull null
+            last = fresh.last()
+            startMs(cue.timing) to fresh.joinToString(" ")
+        }
+        fun stamp(ms: Long) = "[${MediaLinks.clock(ms / 1000)}]"
+        val full = lines.joinToString("\n") { "${stamp(it.first)} ${it.second}" }
+        if (full.length <= limit) return full
+        val windows = (limit / 200).coerceAtLeast(1)
+        val size = (lines.size + windows - 1) / windows
+        return lines.chunked(size.coerceAtLeast(1)).joinToString("\n") { group ->
+            "${stamp(group.first().first)} " + group.joinToString(" ") { it.second }.take(180)
+        }.take(limit)
+    }
+
     private fun ask(ctx: ToolContext, message: String, system: String): String {
         if (ctx.provider.isBlank()) return "⚠️ لا يوجد مزود ذكاء اصطناعي نشط. اختر مزوداً من الإعدادات ثم أعد المحاولة."
         return LlmClient.ask(
@@ -58,7 +91,7 @@ object MediaInsights {
 
     // ===================== التلخيص والفصول =====================
 
-    /** يحمّل ترجمة يوتيوب التلقائية عبر yt-dlp إن توفرت. يعيد النص أو null. */
+    /** يحمّل ترجمة الفيديو (يوتيوب وغيره) عبر yt-dlp إن توفرت. يعيد النص أو null. */
     private fun fetchYouTubeSubtitle(ctx: ToolContext, url: String): String? {
         val id = MediaLinks.youtubeId(url)
         val dir = File(FileTools.root(ctx.context).toString(), "media/subs").apply { mkdirs() }
@@ -77,7 +110,7 @@ object MediaInsights {
         return text.takeIf { it.isNotBlank() }
     }
 
-    private fun siblingSubtitle(ctx: ToolContext, file: File): String? {
+    private fun siblingSubtitle(file: File): String? {
         val dir = file.parentFile ?: return null
         val base = file.nameWithoutExtension
         for (ext in listOf("srt", "vtt", "txt")) {
@@ -107,89 +140,80 @@ object MediaInsights {
     /** حاجب: تلخيص فيديو/صوت/رابط. */
     fun summarize(ctx: ToolContext, args: JSONObject): String {
         val raw = args.optString("path").ifBlank { args.optString("url") }.trim()
-        val inline = args.optString("text").trim()
         val chapters = args.optInt("chapters", 5).coerceIn(2, 15)
-        require(raw.isNotEmpty() || inline.isNotEmpty()) { "حدّد path لملف فيديو/صوت/ترجمة أو url ليوتيوب أو text" }
+        var transcript = args.optString("text").trim()
+        require(raw.isNotEmpty() || transcript.isNotEmpty()) { "حدّد path لملف فيديو/صوت/ترجمة أو url أو text" }
 
         var sourceName = "text"
-        var transcript = inline
-        var timed = false
+        var note = ""
 
         if (transcript.isBlank() && (raw.startsWith("http://") || raw.startsWith("https://"))) {
-            val subs = fetchYouTubeSubtitle(ctx, raw) ?: return buildString {
-                append("⚠️ لم أجد ترجمة نصية جاهزة لهذا الرابط (قد تكون الترجمة معطلة أو تحتاج yt-dlp).\n")
+            val ext = raw.substringBefore('?').substringBefore('#').substringAfterLast('.', "").lowercase()
+            val direct = MediaLinks.youtubeId(raw).isBlank() &&
+                (ext in VIDEO_EXT || ext in AUDIO_EXT || ext in TEXT_EXT)
+            if (direct) {
+                // رابط ملف مباشر: ننزّله ثم نكمل كملف محلي.
+                if (!ctx.allowWrite) return "⚠️ تلخيص رابط مباشر يحتاج السماح بالكتابة لتنزيله."
+                val saved = runCatching { MediaRunner.download(ctx.context, raw) }.getOrNull()
+                    ?: return "⚠️ تعذّر تنزيل الرابط للتلخيص: $raw"
+                val local = MediaRunner.relative(ctx.context, saved)
+                return summarize(ctx, JSONObject(args.toString()).put("path", local).put("url", ""))
+            }
+            transcript = fetchYouTubeSubtitle(ctx, raw) ?: return buildString {
+                append("⚠️ لم أجد ترجمة نصية جاهزة لهذا الرابط (قد تكون معطلة أو تحتاج yt-dlp).\n")
                 append("جرّب: نزّل الفيديو ثم media_summarize بالمسار، أو مرّر ملف ترجمة SRT/VTT في path.\n")
                 append(MediaLinks.marker(raw))
             }
-            transcript = MediaText.plainText(subs)
-            timed = MediaText.parse(subs).isNotEmpty()
             sourceName = "ترجمة الفيديو"
-        } else if (transcript.isBlank() && raw.startsWith("http")) {
-            // رابط مباشر: ننزّله أولاً ثم نكمل كملف محلي.
-            val saved = runCatching { MediaRunner.download(ctx.context, raw) }.getOrNull()
-                ?: return "⚠️ تعذّر تنزيل الرابط للتلخيص: $raw"
-            return summarize(ctx, JSONObject(args.toString()).put("path", MediaRunner.relative(ctx.context, saved)).put("url", ""))
         }
 
-        var mediaFile: File? = null
         if (transcript.isBlank()) {
             val file = runCatching { AiTools.resolveWorkspace(ctx, raw) }.getOrNull()
                 ?: return "❌ الملف غير موجود: $raw"
             if (!file.isFile) return "❌ ليس ملفاً: $raw"
-            mediaFile = file
             sourceName = file.name
-            when {
-                MediaText.isTextSourcePath(file.name) -> {
-                    val text = file.readText()
-                    timed = MediaText.parse(text).isNotEmpty()
-                    transcript = if (timed) MediaText.plainText(text) else text
-                }
-                else -> {
-                    val sib = siblingSubtitle(ctx, file)
-                    if (sib != null) {
-                        timed = MediaText.parse(sib).isNotEmpty()
-                        transcript = MediaText.plainText(sib)
-                        sourceName = "${file.name} (ترجمة مرافقة)"
+            val ext = file.extension.lowercase()
+            if (MediaText.isTextSourcePath(file.name)) {
+                transcript = file.readText()
+            } else {
+                val sibling = siblingSubtitle(file)
+                if (sibling != null) {
+                    transcript = sibling
+                    sourceName = "${file.name} (ترجمة مرافقة)"
+                } else if (ext in VIDEO_EXT || ext in AUDIO_EXT) {
+                    val heard = MediaTranscribe.toVtt(ctx, file)
+                    if (heard.vtt != null) {
+                        transcript = heard.vtt
+                        sourceName = "${file.name} (تفريغ الصوت)"
+                    } else {
+                        note = heard.error
                     }
                 }
             }
-        } else if (MediaText.isTextSourcePath(raw)) {
-            val file = runCatching { AiTools.resolveWorkspace(ctx, raw) }.getOrNull()
-            if (file != null && file.isFile) {
-                val parsed = MediaText.parse(transcript)
-                timed = parsed.isNotEmpty()
-                transcript = if (timed) MediaText.plainText(transcript) else transcript
+            if (transcript.isBlank() && ext in VIDEO_EXT) {
+                // لا ترجمة ولا تفريغ: حلّل إطارات الفيديو (vision/OCR).
+                val frames = runCatching {
+                    VideoTools.read(
+                        ctx,
+                        JSONObject().put("path", raw).put("frames", 8).put("mode", "auto")
+                            .put("question", "استخرج موضوع الفيديو وأهم مشاهده ونصوصه الظاهرة بالترتيب الزمني")
+                    )
+                }.getOrNull()
+                if (!frames.isNullOrBlank()) {
+                    transcript = frames
+                    sourceName = "${file.name} (تحليل إطارات)"
+                }
             }
         }
-
-        if (transcript.isBlank() && mediaFile != null) {
-            // لا ترجمة: حلّل إطارات الفيديو (vision/OCR) ثم لخّص ما فُهم.
-            val frames = runCatching {
-                VideoTools.read(
-                    ctx,
-                    JSONObject().put("path", raw).put("frames", 8).put("mode", "auto")
-                        .put("question", "استخرج موضوع الفيديو وأهم مشاهده ونصوصه الظاهرة بالترتيب الزمني")
-                )
-            }.getOrNull()
-            if (frames.isNullOrBlank()) {
-                return "⚠️ لا توجد ترجمة نصية لهذا الملف ولم أستطع تحليل إطاراته. مرّر ملف ترجمة SRT/VTT إلى جانبه أو في path."
-            }
-            transcript = frames
-            sourceName = "${mediaFile.name} (تحليل إطارات)"
+        if (transcript.isBlank()) {
+            return "⚠️ لا يوجد محتوى نصي للتلخيص. $note\nمرّر ملف ترجمة SRT/VTT إلى جانب الملف أو في path."
         }
-        if (transcript.isBlank()) return "⚠️ لا يوجد محتوى نصي كافٍ للتلخيص."
 
-        val clipped = transcript.take(24_000)
-        val system = summaryPrompt(chapters, timed)
-        val prompt = if (timed) {
-            // نحافظ على العلامات الزمنية عند وجودها لتوليد فصول حقيقية.
-            val cues = MediaText.parse(transcript).take(400).joinToString("\n") { "[${it.timing.substringBefore("-->").trim()}] ${it.text.replace('\n', ' ')}" }
-            val body = cues.ifBlank { clipped }
-            "المحتوى (مصدره: $sourceName):\n$body"
-        } else {
-            "المحتوى (مصدره: $sourceName):\n$clipped"
-        }
-        val reply = ask(ctx, prompt, system)
+        // الأوقات تُقرأ من النص الأصلي قبل أي تنظيف.
+        val cues = MediaText.parse(transcript)
+        val timed = cues.isNotEmpty()
+        val body = if (timed) timedBody(cues) else transcript.take(MAX_PROMPT)
+        val reply = ask(ctx, "المحتوى (مصدره: $sourceName):\n$body", summaryPrompt(chapters, timed))
         if (reply.startsWith("⚠️") || LlmClient.isErrorReply(reply)) return reply
         val summary = MediaText.cleanReply(reply)
         if (summary.isBlank()) return "⚠️ لم يُرجع المزود ملخصاً."
