@@ -58,4 +58,6 @@ with cf.ThreadPoolExecutor(8) as ex:
     rows = list(ex.map(feed, feeds)) + list(ex.map(mcp, servers))
 for r in rows:
     print(" | ".join(r))
+bad = [f"{r[1]}:{r[2]} ({r[3]})" for r in rows if r[0] != "✅"]
+print(f"::notice title=sources::ok={len(rows) - len(bad)}/{len(rows)} | " + " ; ".join(bad)[:3500])
 print(f"TOTAL ok={sum(r[0]=='✅' for r in rows)} auth={sum(r[0]=='🔑' for r in rows)} fail={sum(r[0]=='❌' for r in rows)}")
