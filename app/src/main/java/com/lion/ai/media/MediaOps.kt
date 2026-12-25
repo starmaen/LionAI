@@ -111,10 +111,11 @@ object MediaOps {
             "-of default=noprint_wrappers=1 " + quote(path)
 
     /** أمر yt-dlp: تنزيل فيديو أو صوت من يوتيوب/روابط الاستضافة. playlist=true ينزّل القائمة كاملة. */
-    fun ytDlpCommand(url: String, outputTemplate: String, audioOnly: Boolean, format: String = "", playlist: Boolean = false): String {
+    fun ytDlpCommand(url: String, outputTemplate: String, audioOnly: Boolean, format: String = "", playlist: Boolean = false, maxItems: Int = 0): String {
         val parts = mutableListOf(
             "yt-dlp", if (playlist) "--yes-playlist" else "--no-playlist", "--no-warnings", "--no-progress", "-o", quote(outputTemplate)
         )
+        if (playlist && maxItems > 0) parts += listOf("--playlist-end", maxItems.toString())
         if (audioOnly) {
             parts += listOf("-x", "--audio-format", extensionFor(format.ifBlank { "mp3" }, "mp3"), "--audio-quality", "0")
         } else {

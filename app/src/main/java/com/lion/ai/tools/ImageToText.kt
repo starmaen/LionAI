@@ -2,7 +2,13 @@ package com.lion.ai.tools
 import android.content.SharedPreferences
 import com.lion.ai.agent.RoutePolicy
 import com.lion.ai.data.ImageAttachment
+import com.lion.ai.providers.ImportedProviders
 import com.lion.ai.providers.LlmClient
+import com.lion.ai.providers.PROVIDERS
+import com.lion.ai.providers.ProviderGroup
+import com.lion.ai.providers.UserPlatforms
+import com.lion.ai.providers.providerEnabled
+import com.lion.ai.web.WebChatRuntime
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -43,9 +49,8 @@ object ImageToText {
 
     /** كل المزودات الجاهزة (لها مفتاح وموديلها يقرأ الصور) بترتيب التفضيل، والمفضَّل أولاً إن كان صالحاً. */
     fun candidates(prefs: SharedPreferences, preferred: String? = null): List<String> {
-        val extras = runCatching { prefs.all.keys.toList() }.getOrDefault(emptyList())
-            .filter { it.startsWith("api_key_") }
-            .map { it.removePrefix("api_key_") }
+        // بلا prefs.all: قراءة المخزن المشفّر كله تفك كل قيمة وتجمّد الواجهة.
+        val extras = addedIds(prefs)
             .filter { it !in ORDER && it != POLLINATIONS }
             .filter { !prefs.getString("model_$it", "").isNullOrBlank() }
             .sorted()
@@ -57,6 +62,44 @@ object ImageToText {
         }
         return if (preferred != null && preferred in ready) listOf(preferred) + ready.filter { it != preferred } else ready
     }
+
+    private fun addedIds(prefs: SharedPreferences): List<String> =
+        (PROVIDERS.filter { it.group == ProviderGroup.API }.map { it.id } +
+            ImportedProviders.list(prefs).map { it.id }).distinct()
+
+    private fun keyOf(prefs: SharedPreferences, id: String): String =
+        prefs.getString("api_key_$id", "").orEmpty().ifBlank {
+            if (id.startsWith("imp_")) ImportedProviders.list(prefs).firstOrNull { it.id == id }?.apiKey.orEmpty() else ""
+        }
+
+    /**
+     * المنصات التي أضافها المستخدم خارج [candidates]: بمفتاح، أو منصة أضافها بلا مفتاح، أو جلسة ويب مفعّلة.
+     * تُجرَّب بعد مزودات الرؤية المعروفة، حتى لو كانت خارج مجموعة التوجيه التلقائي.
+     */
+    fun otherAdded(prefs: SharedPreferences, known: List<String>): List<String> {
+        val keyless = UserPlatforms.list(prefs).filter { it.keyless }.map { it.id }
+        val api = (ORDER + addedIds(prefs) + keyless).distinct().filter {
+            it != POLLINATIONS && it != "local_proxy" && it != "lion1" && (it in keyless || keyOf(prefs, it).isNotBlank())
+        }
+        val web = WebChatRuntime.members(prefs).map { it.id }
+        return (api + web).filter { it !in known && providerEnabled(prefs, it) }
+    }
+
+    /** طلب المزود؛ قابل للاستبدال في الاختبارات. */
+    internal var askProvider: (SharedPreferences, String, ImageAttachment, String, Int) -> String = ::askLlm
+
+    private fun askLlm(prefs: SharedPreferences, provider: String, images: ImageAttachment, question: String, timeoutMs: Int): String =
+        // بلا forceDirect: قراءة الصور تسلك قناة الدردشة نفسها (الخادم الخارجي إن فُعّل).
+        LlmClient.ask(
+            message = question,
+            apiKey = keyOf(prefs, provider),
+            provider = provider,
+            history = emptyList(),
+            modelOverride = if (WebChatRuntime.handles(provider)) "" else visionModel(prefs, provider),
+            accountId = prefs.getString("cf_account_id", "").orEmpty(),
+            image = images,
+            readTimeoutMs = timeoutMs
+        )
 
     /** موديل Qwen النصي لا يرى الصور، فنستبدله بموديل رؤية من المزود نفسه. */
     private fun visionModel(prefs: SharedPreferences, provider: String): String {
@@ -100,6 +143,8 @@ object ImageToText {
     private const val KEYLESS_COOLDOWN_MS = 60_000L
     private const val ATTEMPT_TIMEOUT_MS = 25_000
     private const val KEYED_BUDGET_MS = 50_000L
+    private const val TOTAL_BUDGET_MS = 80_000L
+    private const val LAST_WINNER_KEY = "vision_last_winner"
 
     @Volatile private var lastWinner: String? = null
 
@@ -114,6 +159,7 @@ object ImageToText {
         lastWinner = null
         lastFailure = null
         transport = ::post
+        askProvider = ::askLlm
     }
 
     internal fun isAuthOrQuotaFailure(reply: String): Boolean =
@@ -121,22 +167,11 @@ object ImageToText {
 
     private class Route(val id: String, val key: String, val ask: () -> Result<String>)
 
-    private fun providerRoute(prefs: SharedPreferences, provider: String, images: ImageAttachment, question: String): Route {
-        val key = prefs.getString("api_key_$provider", "").orEmpty()
-        return Route(provider, key) {
+    private fun providerRoute(prefs: SharedPreferences, provider: String, images: ImageAttachment, question: String, deadline: Long): Route {
+        return Route(provider, keyOf(prefs, provider)) {
             runCatching {
-                // بلا forceDirect: قراءة الصور تسلك قناة الدردشة نفسها (الخادم الخارجي إن فُعّل)،
-                // وإلا رفض المزود المحجوب جغرافياً الطلب المباشر بـ 403.
-                val reply = LlmClient.ask(
-                    message = question,
-                    apiKey = key,
-                    provider = provider,
-                    history = emptyList(),
-                    modelOverride = visionModel(prefs, provider),
-                    accountId = prefs.getString("cf_account_id", "").orEmpty(),
-                    image = images,
-                    readTimeoutMs = ATTEMPT_TIMEOUT_MS
-                )
+                val left = (deadline - System.currentTimeMillis()).coerceIn(1_000L, ATTEMPT_TIMEOUT_MS.toLong()).toInt()
+                val reply = askProvider(prefs, provider, images, question, left)
                 check(reply.isNotBlank() && !LlmClient.isErrorReply(reply)) {
                     reply.lineSequence().firstOrNull().orEmpty().take(80).ifBlank { "رد فارغ" }
                 }
@@ -215,22 +250,22 @@ object ImageToText {
         )
     }
 
-    /** أول نتيجة ناجحة من عدة مهام متوازية، أو null إن فشلت كلها. */
-    private fun firstSuccess(futures: List<CompletableFuture<String?>>): String? {
+    /** أول نتيجة ناجحة من عدة مهام متوازية، أو null إن فشلت كلها أو انتهت المهلة. */
+    private fun firstSuccess(futures: List<CompletableFuture<String?>>, deadline: Long): String? {
         while (true) {
             futures.firstOrNull { it.isDone && !it.isCompletedExceptionally && it.get() != null }?.let { f ->
                 futures.forEach { if (it !== f) it.cancel(true) }
                 return f.get()
             }
-            if (futures.all { it.isDone }) return null
+            if (futures.all { it.isDone } || System.currentTimeMillis() >= deadline) return null
             Thread.sleep(80)
         }
     }
 
     /**
      * يعيد نص الاستخراج/الوصف، أو null إن فشلت كل المحاولات (والأسباب في [lastFailure]).
-     * أصحاب المفاتيح يُجرَّبون مثنى مثنى، ثم المجاني بلا مفتاح. [instruction] يستبدل التعليمة الافتراضية.
-     * (حاجب: استدعِه خارج الخيط الرئيسي)
+     * الترتيب: المزود الرئيسي ← آخر ناجح ← مزودات الرؤية ← باقي المنصات المضافة ← المجاني،
+     * ضمن مهلة إجمالية. (حاجب: استدعِه خارج الخيط الرئيسي)
      */
     fun describe(
         prefs: SharedPreferences,
@@ -243,28 +278,38 @@ object ImageToText {
         val base = instruction?.takeIf { it.isNotBlank() } ?: INSTRUCTION
         val question = if (userText.isBlank()) base else "$base\nسؤال المستخدم المرتبط بالصور (للتركيز فقط): $userText"
         lastFailure = null
+        val start = System.currentTimeMillis()
+        val addedDeadline = start + KEYED_BUDGET_MS
+        val totalDeadline = start + TOTAL_BUDGET_MS
 
-        val keyed = candidates(prefs, preferred).map { providerRoute(prefs, it, images, question) }.toMutableList()
+        val known = candidates(prefs, preferred)
+        val routes = (known + otherAdded(prefs, known))
+            .map { providerRoute(prefs, it, images, question, addedDeadline) }.toMutableList()
         val pollinationsKey = prefs.getString("api_key_$POLLINATIONS", "").orEmpty().trim()
         if (pollinationsKey.isNotBlank()) {
             val model = prefs.getString("model_vision_$POLLINATIONS", "").orEmpty().ifBlank { POLLINATIONS_MODEL }
-            keyed.add(httpRoute(POLLINATIONS, POLLINATIONS_URL, pollinationsKey, model, images, question))
+            routes.add(known.size, httpRoute(POLLINATIONS, POLLINATIONS_URL, pollinationsKey, model, images, question))
         }
-        // المفضَّل الصريح أولاً، وإلا فآخر مزود نجح.
-        val first = preferred?.takeIf { p -> keyed.any { it.id == p } } ?: lastWinner
-        keyed.sortBy { if (it.id == first) 0 else 1 }
+        val winner = lastWinner ?: prefs.getString(LAST_WINNER_KEY, null)
+        routes.sortBy { if (it.id == preferred) 0 else if (it.id == winner) 1 else 2 }
 
         val failures = ConcurrentLinkedQueue<String>()
-        val deadline = System.currentTimeMillis() + KEYED_BUDGET_MS
-        for (batch in keyed.take(maxAttempts).chunked(2)) {
-            if (System.currentTimeMillis() > deadline) break
+        fun success(text: String): String {
+            lastWinner?.let { prefs.edit().putString(LAST_WINNER_KEY, it).apply() }
+            return text
+        }
+        for (batch in routes.take(maxAttempts).chunked(2)) {
+            if (System.currentTimeMillis() >= addedDeadline) break
             val futures = batch.map { r -> CompletableFuture.supplyAsync<String?> { attempt(r, failures) } }
-            firstSuccess(futures)?.let { return it }
+            firstSuccess(futures, addedDeadline)?.let { return success(it) }
         }
         for (model in OVH_FREE_MODELS) {
+            if (System.currentTimeMillis() >= totalDeadline) break
             val route = httpRoute("ovh-free/$model", OVH_URL, "", model, images, question)
-            attempt(route, failures)?.let { return it }
+            val future = CompletableFuture.supplyAsync<String?> { attempt(route, failures) }
+            firstSuccess(listOf(future), totalDeadline)?.let { return success(it) }
         }
+        if (System.currentTimeMillis() >= totalDeadline) failures.add("انتهت المهلة الإجمالية")
         lastFailure = failures.joinToString(" | ").ifBlank { null }
         return null
     }

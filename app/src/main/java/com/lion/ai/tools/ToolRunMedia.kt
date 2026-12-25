@@ -638,11 +638,12 @@ private fun mediaBatch(ctx: ToolContext, args: JSONObject): String {
     var okCount = 0
 
     distinct.take(limit).forEach { raw ->
+        if (okCount >= limit) return@forEach
         val isYouTube = MediaLinks.classify(raw)?.needsEmbed == true || raw.contains("youtube.com") || raw.contains("youtu.be")
         val files = if (isYouTube) {
             val playlistUrl = allowPlaylist && (raw.contains("list=") || raw.contains("/playlist") || raw.contains("/channel/") || raw.contains("/@"))
             runCatching {
-                MediaRunner.fetchManyWithYtDlp(ctx.context, raw, audioOnly, format, subdir, playlistUrl)
+                MediaRunner.fetchManyWithYtDlp(ctx.context, raw, audioOnly, format, subdir, playlistUrl, limit - okCount)
             }.getOrDefault(emptyList())
         } else {
             runCatching { MediaRunner.download(ctx.context, raw) }.getOrNull()?.let { listOf(it) }.orEmpty()

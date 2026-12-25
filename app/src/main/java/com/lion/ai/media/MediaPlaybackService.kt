@@ -34,15 +34,19 @@ class MediaPlaybackService : Service() {
             ACTION_STOP -> MediaPlayback.stop()
         }
         val state = MediaPlayback.state()
-        if (!state.active) {
-            stopForegroundCompat()
-            stopSelf()
-            return START_NOT_STICKY
-        }
+        // startForeground أولاً دائماً: التوقف قبلها بعد startForegroundService يُسقط التطبيق.
         ensureChannel()
         val notification = build(state)
         runCatching { startInForeground(notification) }.onFailure {
             // رفض النظام الخدمة (مثلاً قيود الخلفية): لا نُفشل التشغيل نفسه.
+            stopSelf()
+            starting = false
+            return START_NOT_STICKY
+        }
+        starting = false
+        if (!state.active || stopRequested) {
+            stopRequested = false
+            stopForegroundCompat()
             stopSelf()
             return START_NOT_STICKY
         }
@@ -142,9 +146,11 @@ class MediaPlaybackService : Service() {
             if (!state.active) return
             runCatching {
                 val intent = Intent(context, MediaPlaybackService::class.java)
+                stopRequested = false
+                starting = true
                 if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent)
                 else context.startService(intent)
-            }
+            }.onFailure { starting = false }
         }
 
         /** يُحدّث الإشعار إن كانت الخدمة تعمل؛ لا يبدأها إن لم تكن. */
@@ -157,12 +163,19 @@ class MediaPlaybackService : Service() {
 
         fun stop(state: MediaPlayback.State) {
             val ctx = appContext ?: return
+            // لم تستدعِ الخدمة startForeground بعد: تتوقف بنفسها بعده.
+            if (starting) {
+                stopRequested = true
+                return
+            }
             runCatching {
                 ctx.stopService(Intent(ctx, MediaPlaybackService::class.java))
             }
         }
 
         @Volatile private var appContext: Context? = null
+        @Volatile private var starting = false
+        @Volatile private var stopRequested = false
 
         /** يُستدعى مرة من التطبيق (MainActivity/الشاشة) لتوفير السياق للتحديث والإنهاء. */
         fun install(context: Context) {

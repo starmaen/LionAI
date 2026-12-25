@@ -74,6 +74,9 @@ object MediaPlayback {
 
     fun state(): State = state
 
+    /** هل ما زال المشغّل على الرابط نفسه؟ */
+    internal fun stillWanted(currentUrl: String, url: String): Boolean = currentUrl == url
+
     /** يستمع لتغيّر الحالة (يُعاد التمرير كل ~400ms لتفادي إرهاق الواجهة). */
     fun observe(listener: (State) -> Unit): () -> Unit {
         listeners += listener
@@ -153,10 +156,11 @@ object MediaPlayback {
                         val file = runCatching { com.lion.ai.data.MediaDownloader.toWorkspace(appContext, failedUrl) }.getOrNull()
                         if (file != null && file.isFile && file.length() > 0) {
                             android.os.Handler(android.os.Looper.getMainLooper()).post {
-                                play(appContext, "file://" + file.absolutePath, state.title)
+                                // المستخدم أوقف أو انتقل أثناء التنزيل: لا نقفز فوق اختياره.
+                                if (stillWanted(state.url, failedUrl)) play(appContext, "file://" + file.absolutePath, state.title)
                             }
                         } else {
-                            android.os.Handler(android.os.Looper.getMainLooper()).post { reportError(error) }
+                            android.os.Handler(android.os.Looper.getMainLooper()).post { if (stillWanted(state.url, failedUrl)) reportError(error) }
                         }
                     }.start()
                     return

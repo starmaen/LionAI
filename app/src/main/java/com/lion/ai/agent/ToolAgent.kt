@@ -265,6 +265,9 @@ object ToolAgent {
     }
 
     /** أدوات التطوير الأساسية فقط (قراءة/تعديل/بناء/CI) للمزودات ذات السياق المحدود؛ الباقي عبر tools_schema. */
+    /** وضع الوسائط ينفّذ مباشرة: بلا خطة ولا عقد إنهاء. */
+    internal fun plansApply(mode: ChatMode): Boolean = mode != ChatMode.MEDIA
+
     internal val LEAN_TOOLS = setOf(
         "tools_schema", "tools_groups", "file_list", "file_search", "file_read", "file_read_many",
         "file_write", "file_edit", "file_apply_patch", "file_diff", "repo_map", "code_analyze_file",
@@ -287,7 +290,8 @@ object ToolAgent {
         "live_play", "iptv_search", "iptv_playlist",
         // list_dir وmedia_capabilities في TOPK_ALWAYS (لا يُقتطعان أبداً)، فوجودهما هنا شرط
         // أن يظهرا فعلاً في العرض المضغوط بدل أن يُحجز لهما سقف بلا تعريف.
-        "list_dir", "media_capabilities"
+        "list_dir", "media_capabilities",
+        "image_info", "media_probe", "media_info", "media_convert", "media_extract_audio"
     )
 
     /** مع المستوى المرحلي: أدوات المرحلة الحالية وحدها + هذه الأساسيات (الخطة والإنهاء والقراءة والتعديل). */
@@ -559,7 +563,8 @@ object ToolAgent {
         private fun buildSystem(g: Set<ToolGroup>, only: Set<String>? = null): String = baseSystemPrompt + modeBlock +
             AiTools.contextHint(contextText, prefs) + "\n\n" + PROMPT +
             AiTools.spec(g, prefs, only, currentPhase, userRequest) +
-            (if (provider in LOCAL_PROVIDERS) LOCAL_TOOL_HINT else "") + resumeBlock
+            (if (provider in LOCAL_PROVIDERS) LOCAL_TOOL_HINT else "") + resumeBlock +
+            (if (plansApply(chatMode)) "" else "\nوضع الوسائط: تجاهل تعليمات todo_write وtask_complete؛ نفّذ الأمر مباشرة وأجب بنتيجته بلا خطة ولا تقرير مرحلي.")
         // المزودات السحابية (خاصة المجانية) لها سقف سياق/معدّل: إن كبرت التعليمات نقلّص الأدوات للنواة
         // (والباقي متاح عبر tools_schema) بدل أن يفشل الطلب كاملاً.
         // custom = خادمك الشخصي (سياق كبير). local_proxy يمرّر الطلب لمزود سحابي بسياق محدود، فيأخذ السقف السحابي.
@@ -903,7 +908,7 @@ object ToolAgent {
 
         /** إنهاء مبكر: خطة كتبها المزود بـ todo_write فيها بنود مفتوحة، أو بنود الطلب أكثر بكثير من العمليات الناجحة. */
         private fun planUnmet(): Unmet? {
-            if (answerOnly) return null
+            if (answerOnly || !plansApply(chatMode)) return null
             val chat = session?.chatId.orEmpty()
             val open = if ("todo_write" in used && chat.isNotBlank()) {
                 TodoPlan.load(prefs, chat).filter { it.status != "done" }
@@ -1356,6 +1361,7 @@ object ToolAgent {
 
         /** عقد الإنهاء: مهمة تنفيذية بلا task_complete يُذكَّر بها ضمن الرسالة المجمّعة (بند ناعم). */
         private fun contractUnmet(): Unmet? {
+            if (!plansApply(chatMode)) return null
             val chat = session?.chatId.orEmpty()
             val needed = TaskContract.required(
                 answerOnly, readOnly || WriteIntent.isReadOnlyRequest(userRequest),
