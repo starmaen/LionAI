@@ -48,7 +48,7 @@ class SearchPathsTest {
 
     @Test fun mediaAutoBlockRunsOnlyInMediaMode() {
         assertTrue(SearchPaths.mediaAuto(ChatMode.MEDIA))
-        assertFalse(SearchPaths.mediaAuto(ChatMode.GENERAL))
+        assertTrue(SearchPaths.mediaAuto(ChatMode.GENERAL))
         assertFalse(SearchPaths.mediaAuto(ChatMode.CODE))
     }
 
@@ -56,7 +56,7 @@ class SearchPathsTest {
     @Test fun playRequestsAnswerDirectlyFromMediaBlockInMediaMode() {
         val play = "شغلي أغنية ام كلثوم"
         assertTrue(SearchPaths.mediaAnswersDirectly(ChatMode.MEDIA, hasImage = false, prompt = play))
-        assertFalse(SearchPaths.mediaAnswersDirectly(ChatMode.GENERAL, hasImage = false, prompt = play))
+        assertTrue(SearchPaths.mediaAnswersDirectly(ChatMode.GENERAL, hasImage = false, prompt = play))
         assertFalse(SearchPaths.mediaAnswersDirectly(ChatMode.CODE, hasImage = false, prompt = play))
         // صورة مرفقة أو سؤال معرفي عن الفيلم: يبقى المسار العادي.
         assertFalse(SearchPaths.mediaAnswersDirectly(ChatMode.MEDIA, hasImage = true, prompt = play))

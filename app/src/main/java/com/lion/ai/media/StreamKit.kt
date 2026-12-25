@@ -284,9 +284,23 @@ object StreamKit {
         return out
     }
 
+    /** القوائم العامة تكتب الأسماء باللاتينية: «الجزيرة» لا تطابق Al Jazeera بلا هذا التحويل. */
+    private val CHANNEL_NAMES = listOf(
+        "الجزيره" to "jazeera", "العربيه" to "arabiya", "الحدث" to "hadath", "سكاي نيوز" to "sky news",
+        "الميادين" to "mayadeen", "المنار" to "manar", "المملكه" to "mamlaka", "الاخباريه" to "ekhbariya",
+        "ام بي سي" to "mbc", "روتانا" to "rotana", "ابوظبي" to "abu dhabi", "دبي" to "dubai",
+        "قطر" to "qatar", "الكويت" to "kuwait", "الشرقيه" to "sharqiya", "فرانس" to "france",
+        "سوريا" to "syria", "بي ان" to "bein"
+    )
+
+    internal fun latinName(query: String): String {
+        val q = norm(query)
+        return CHANNEL_NAMES.firstOrNull { q.contains(it.first) }?.second ?: query
+    }
+
     /** بحث محلي في قائمة قنوات: تطبيع عربي + مطابقة جزئية على الاسم والتصنيف. */
     fun findChannels(channels: List<Channel>, query: String, limit: Int = 12): List<Channel> {
-        val q = norm(query)
+        val q = norm(latinName(query))
         if (q.isBlank()) return emptyList()
         val words = q.split(' ').filter { it.length >= 2 }
         return channels.asSequence()
