@@ -161,9 +161,12 @@ object MediaAutoBlock {
             if (SongPreviews.wants(prompt)) SongPreviews.search(query) else emptyList()
         }
         val channelJob = TimeBox.start(emptyList<Pick>()) {
-            val name = if (root != null) channelQuery(prompt) else ""
+            // root غير نهائي في حالات نادرة (مساحة العمل غير جاهزة): لا نسقط التطبيق،
+            // بل نرجع قائمة فارغة وتستمر نتائج يوتيوب والمواقع كالمعتاد.
+            if (root == null) return@start emptyList()
+            val name = channelQuery(prompt)
             if (name.isBlank()) emptyList()
-            else StreamEngine.Iptv.search(root!!, name, 2).map { Pick("📺 " + it.name, it.url, false) }
+            else StreamEngine.Iptv.search(root, name, 2).map { Pick("📺 " + it.name, it.url, false) }
         }
         val soundJob = TimeBox.start(emptyList<Pick>()) {
             if (SongPreviews.wants(prompt)) SoundCloudSearch.search(SongPreviews.term(query)) else emptyList()
