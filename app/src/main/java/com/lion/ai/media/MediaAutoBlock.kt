@@ -94,9 +94,29 @@ object MediaAutoBlock {
         RegexOption.IGNORE_CASE
     )
 
+    private const val YT = "(?:(?:ال|بال|لل)?يوتيوب|youtube)"
+    private const val ASK = "(?:ابحث|ابحثلي|دور|دورلي|شغل|شغلي|شوف|شوفلي|هات|هاتلي|جيب|جيبلي|search|play|find)"
+    private val YOUTUBE_REQUEST = Regex(
+        "(?<![\\p{L}])$ASK(?![\\p{L}])[^.؟?\n]{0,60}(?<![\\p{L}])$YT(?![\\p{L}])|" +
+            "(?<![\\p{L}])$YT(?![\\p{L}])[^.؟?\n]{0,30}(?<![\\p{L}])$ASK(?![\\p{L}])",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** طلب صريح للبحث أو التشغيل من يوتيوب — يعمل في الوضع العام أيضاً. */
+    fun asksYouTube(text: String): Boolean =
+        text.length <= 400 && !text.contains("http") &&
+            YOUTUBE_REQUEST.containsMatchIn(com.lion.ai.agent.TextNorm.forMatch(text))
+
+    /** يحذف «ابحث في يوتيوب عن» فيبقى موضوع البحث. */
+    internal fun youTubeTopic(query: String): String =
+        query.replace(
+            Regex("(?<![\\p{L}])(?:$ASK|لي|في|على|من|عن|$YT|on|for)(?![\\p{L}])", RegexOption.IGNORE_CASE), " "
+        ).replace(Regex("\\s+"), " ").trim().ifBlank { query }
+
     /** هل هذا الطلب يريد تشغيل وسائط فعلًا (فعل طلب + كلمة وسائط)؟ دالة نقية قابلة للاختبار. */
     fun shouldBuild(text: String): Boolean {
         val t = text.trim()
+        if (asksYouTube(t)) return true
         if (t.length < 6 || t.length > 400 || t.contains("http") || t.contains("```")) return false
         val norm = com.lion.ai.agent.TextNorm.forMatch(t)
         // سؤال معلومات/مواعيد/نتائج/أخبار بلا فعل تشغيل صريح: بحث ويب عادي لا طلب وسائط.
@@ -126,7 +146,8 @@ object MediaAutoBlock {
     data class Pick(val title: String, val url: String, val fromYouTube: Boolean)
 
     suspend fun buildFull(prefs: SharedPreferences, prompt: String, ytLimit: Int = 6, root: java.io.File? = null): Built {
-        val query = com.lion.ai.web.WebGrounding.buildQuery(prompt)
+        val raw = com.lion.ai.web.WebGrounding.buildQuery(prompt)
+        val query = if (asksYouTube(prompt)) youTubeTopic(raw) else raw
         if (query.isBlank()) return Built.EMPTY
 
         val ytJob = TimeBox.start(emptyList<MediaBrowser.SearchHit>()) { MediaBrowser.search(query, ytLimit) }

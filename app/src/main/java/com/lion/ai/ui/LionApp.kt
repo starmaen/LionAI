@@ -1665,7 +1665,9 @@ fun LionApp() {
             // مستقل عن «البحث الموثّق» بإعداده الخاص (media_auto_search، مفعّل افتراضياً).
             // LION-PATH-SPLIT: هذه الكتلة مسار الميديا — لا تعمل من الوضع العام (تأخّر 6 ثوانٍ
             // على سؤال عادي)، بل من وضع الميديا فقط؛ العام يحصل على إشارة انتقال بدلها.
-            val mediaBuilt = if (image == null && SearchPaths.mediaAuto(chatMode) &&
+            val mediaBuilt = if (image == null &&
+                (SearchPaths.mediaAuto(chatMode) ||
+                    (chatMode == ChatMode.GENERAL && com.lion.ai.media.MediaAutoBlock.asksYouTube(prompt))) &&
                 com.lion.ai.media.MediaAutoBlock.enabled(prefs) &&
                 com.lion.ai.media.MediaAutoBlock.shouldBuild(prompt)
             ) {
