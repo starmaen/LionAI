@@ -33,7 +33,7 @@ object MediaAutoBlock {
      * تُعرض الآن مباشرة في الدردشة (بلا انتظار مزوّد)، فتجاوز الميزانية يعني قطع كل شيء
      * وإرجاع فارغ بينما نتائج يوتيوب جاهزة.
      */
-    const val TOTAL_BUDGET_MS = 6_000L
+    const val TOTAL_BUDGET_MS = 10_000L
 
     /**
      * أفعال طلب تشغيل/مشاهدة/استماع/تنزيل — الطلب التعبيري ما بعدها لا يحتاج نتائج جاهزة.
@@ -136,8 +136,13 @@ object MediaAutoBlock {
                 categories = com.lion.ai.web.SearchRouter.mediaCategories(query)
             )
         }
+        val songJob = TimeBox.start(emptyList<Pick>()) {
+            if (SongPreviews.wants(prompt)) SongPreviews.search(query) else emptyList()
+        }
         val end = System.currentTimeMillis() + TOTAL_BUDGET_MS
-        val siteHits = TimeBox.await(siteJob, SITES_BUDGET_MS, emptyList()).distinctBy { it.url }.take(6)
+        // محركات البحث وصفحاتها والصفحة الرئيسية ليست وسائط تُشغَّل، ولو كانت ضمن فهرس المستخدم.
+        val siteHits = TimeBox.await(siteJob, SITES_BUDGET_MS, emptyList())
+            .filter { playableCandidate(it.url) }.distinctBy { it.url }.take(6)
         val ytHits = TimeBox.await(ytJob, TimeBox.remaining(end), emptyList())
 
         val siteLines = StringBuilder()
@@ -155,12 +160,32 @@ object MediaAutoBlock {
             ytLines.append('\n').append("   ").append(MediaLinks.marker(hit.url)).append('\n')
         }
 
+        val previews = TimeBox.await(songJob, TimeBox.remaining(end), emptyList())
+        previews.forEach { siteLines.append("• ").append(it.title).append("\n  ").append(MediaLinks.marker(it.url)).append('\n') }
+
         if (siteLines.isBlank() && ytLines.isBlank()) return Built.EMPTY
         val picks = pickCards(
             yt = ytHits.map { Pick(it.title, it.url, true) },
-            sites = siteHits.map { Pick(it.title.ifBlank { it.url }, it.url, false) }
+            sites = previews.take(1) + siteHits.map { Pick(it.title.ifBlank { it.url }, it.url, false) },
+            max = 4
         )
         return Built(render(query, siteLines.toString(), ytLines.toString()), picks)
+    }
+
+    private val ENGINE_HOSTS = setOf(
+        "google", "bing", "duckduckgo", "yandex", "yahoo", "brave", "mojeek", "startpage", "ecosia"
+    )
+
+    /** يستبعد محركات البحث وصفحات النتائج والصفحات الرئيسية. دالة نقية. */
+    internal fun playableCandidate(url: String): Boolean {
+        val uri = runCatching { java.net.URI(url.trim().replace(" ", "%20")) }.getOrNull() ?: return false
+        val labels = uri.host?.lowercase()?.split('.') ?: return false
+        if (labels.dropLast(1).any { it in ENGINE_HOSTS }) return false
+        val path = uri.rawPath.orEmpty().lowercase()
+        val query = uri.rawQuery.orEmpty().lowercase()
+        if ((path.isEmpty() || path == "/") && query.isEmpty()) return false
+        if (path.split('/').any { it == "search" || it == "results" }) return false
+        return query.split('&').none { it.substringBefore('=') in setOf("q", "s", "search", "search_query") }
     }
 
     /**
@@ -206,6 +231,10 @@ object MediaAutoBlock {
         return buildString {
             append("🎬 نتائج «").append(query.ifBlank { prompt.trim() }.take(80))
                 .append("» — اختر ما تريد تشغيله:")
+            if (picks.none { it.fromYouTube }) {
+                append("\n\nلم يردّ بحث يوتيوب في الوقت المحدد. ابحث فيه مباشرة: ")
+                    .append(MediaLinks.youTubeSearchUrl(query.ifBlank { prompt.trim() }))
+            }
             picks.forEach { p ->
                 append("\n\n")
                 append(if (p.fromYouTube) "▶️ " else "🌐 ").append(p.title.take(90)).append('\n')

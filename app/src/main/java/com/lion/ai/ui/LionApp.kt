@@ -1668,7 +1668,7 @@ fun LionApp() {
                 com.lion.ai.media.MediaAutoBlock.shouldBuild(prompt)
             ) {
                 toolStatus[chatId] = "🔎 أبحث عن نتائج تشغيل من مواقعك ويوتيوب…"
-                budgetedIo(6_500L, com.lion.ai.media.MediaAutoBlock.Built.EMPTY) {
+                budgetedIo(com.lion.ai.media.MediaAutoBlock.TOTAL_BUDGET_MS + 500L, com.lion.ai.media.MediaAutoBlock.Built.EMPTY) {
                     runCatching { com.lion.ai.media.MediaAutoBlock.buildFull(prefs, prompt) }
                         .getOrDefault(com.lion.ai.media.MediaAutoBlock.Built.EMPTY)
                 }
