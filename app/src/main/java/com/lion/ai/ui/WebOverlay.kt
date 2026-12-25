@@ -1,6 +1,7 @@
 package com.lion.ai.ui
 
 import android.annotation.SuppressLint
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
