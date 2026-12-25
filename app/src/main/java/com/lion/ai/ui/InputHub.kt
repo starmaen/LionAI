@@ -1,4 +1,6 @@
 package com.lion.ai.ui
+import android.os.SystemClock
+import android.util.Log
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.draw.clip
@@ -818,6 +820,7 @@ internal fun LionComposer(
 ) {
     val file = attachment
     val image = imageAttachment
+    var sentAt by remember { mutableStateOf(0L) }
     // LION-INPUT-FAST: لا نقرأ قيمة النص هنا مباشرة (كانت تعيد تركيب الصندوق كله مع كل حرف
     // فتضيع اللمسات وتتأخر الاستجابة). نقرأ فقط «هل يوجد نص؟» عبر derivedStateOf، فلا يتغيّر
     // إلا عند الانتقال بين نص فارغ وغير فارغ؛ النص نفسه يُقرأ داخل [ComposerInputField] وحده.
@@ -981,8 +984,14 @@ internal fun LionComposer(
                                         // LION-INPUT-FAST: الإرسال أولاً ثم إخفاء الكيبورد؛ كان إخفاؤه
                                         // أولاً يغيّر الارتفاع في منتصف اللمسة فتضيع الضغطة الأولى.
                                         loading && hasDraft -> { onFollowUp(); dismissKeyboard() }
-                                        loading -> onStop()
-                                        else -> { onSend(); dismissKeyboard() }
+                                        // الضغطة الثانية المتسرعة بعد الإرسال لا تُلغي الطلب.
+                                        loading -> if (acceptsStop(SystemClock.uptimeMillis(), sentAt)) onStop()
+                                        else -> {
+                                            sentAt = SystemClock.uptimeMillis()
+                                            onSend()
+                                            Log.i("LionPerf", "send ${SystemClock.uptimeMillis() - sentAt}ms")
+                                            dismissKeyboard()
+                                        }
                                     }
                                 },
                                 enabled = loading || canSend,
@@ -1151,3 +1160,6 @@ private fun SoftCircleButton(onClick: () -> Unit, description: String, content: 
         Box(contentAlignment = Alignment.Center) { content() }
     }
 }
+
+/** زر الإيقاف يحل محل السهم فور الإرسال؛ نتجاهله لحظة قصيرة. */
+internal fun acceptsStop(now: Long, sentAt: Long): Boolean = sentAt == 0L || now - sentAt >= 700L

@@ -1,4 +1,9 @@
 package com.lion.ai.ui
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
 import android.content.Context
 import android.speech.tts.TextToSpeech
 import androidx.compose.animation.core.RepeatMode
@@ -49,7 +54,16 @@ import com.lion.ai.agent.buildWorkVisuals
 private fun TypingDots() {
     // نقاط انتظار فقط: لا نص «تهيئة مسار التنفيذ» لأن أغلب الردود مباشرة ولا تُشغّل أي تنفيذ.
     val transition = rememberInfiniteTransition(label = "typingDots")
+    // بعد 5 ثوانٍ يظهر الوقت المنقضي كي يُعرف أن العمل مستمر وكم طال.
+    var seconds by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(1000)
+            seconds++
+        }
+    }
     Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (seconds >= 5) Text("${seconds}ث", color = Color(0xFF8B8B8B), fontSize = 11.sp)
         repeat(3) { i ->
             val alpha by transition.animateFloat(
                 initialValue = 0.25f,
