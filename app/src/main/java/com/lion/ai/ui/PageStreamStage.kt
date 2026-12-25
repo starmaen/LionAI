@@ -128,7 +128,7 @@ internal fun PageStreamStage(
                 )
             }
             Box(Modifier.fillMaxSize()) {
-                BrowserStage(MediaLinks.soundCloudEmbed(startUrl) ?: startUrl = startUrl, onOpenLink = onOpenLink, onReady = {})
+                BrowserStage(startUrl = MediaLinks.soundCloudEmbed(startUrl) ?: startUrl, onOpenLink = onOpenLink, onReady = {})
             }
         }
     }
