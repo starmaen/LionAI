@@ -226,14 +226,19 @@ object ShellTools {
                     .start()
             }
             val output = StringBuilder()
+            // قتل العملية أو إغلاقها من خيط آخر يقطع القراءة بـ InterruptedIOException.
+            // أي استثناء غير ملتقط في خيط الخلفية يُسقط التطبيق كله (سبب انهيار lion-shell-reader).
             val reader = thread(start = true, name = "lion-shell-reader") {
-                process.inputStream.bufferedReader(Charsets.UTF_8).use { input ->
-                    var line = input.readLine()
-                    while (line != null) {
-                        if (output.length < MAX_OUTPUT) {
-                            output.append(line).append('\n')
+                runCatching {
+                    process.inputStream.bufferedReader(Charsets.UTF_8).use { input ->
+                        while (true) {
+                            val line = input.readLine() ?: break
+                            synchronized(output) {
+                                if (output.length < MAX_OUTPUT) {
+                                    output.append(line).append('\n')
+                                }
+                            }
                         }
-                        line = input.readLine()
                     }
                 }
             }
@@ -244,7 +249,7 @@ object ShellTools {
             reader.join(1500)
             val elapsed = System.currentTimeMillis() - started
             val code = runCatching { process.exitValue() }.getOrDefault(if (finished) 1 else 124)
-            val raw = output.toString().take(MAX_OUTPUT)
+            val raw = synchronized(output) { output.toString().take(MAX_OUTPUT) }
             // exit 128 في git = ليس مستودع git محلياً (استنساخ github_clone ينزّل الملفات بلا .git):
             // تلميح يوفّر على المزود الضعيف محاولات متكررة بأوامر git محلية لن تنجح.
             val text = if (first == "git" && code == 128)

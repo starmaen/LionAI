@@ -245,15 +245,19 @@ object TermuxEnv {
             val process = start(context, script, hostCwd)
             val out = StringBuilder()
             val lastLineAt = java.util.concurrent.atomic.AtomicLong(started)
+            // إغلاق العملية من خيط آخر يقطع القراءة بـ InterruptedIOException؛ استثناء غير
+            // ملتقط في خيط الخلفية يُسقط التطبيق. نلتقطه هنا.
             val reader = thread(start = true, name = "lion-termux-reader") {
-                process.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
-                    lines.forEach { line ->
-                        lastLineAt.set(System.currentTimeMillis())
-                        synchronized(out) {
-                            out.append(line).append('\n')
-                            if (out.length > 40_000) out.delete(0, out.length - 30_000)
+                runCatching {
+                    process.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                        lines.forEach { line ->
+                            lastLineAt.set(System.currentTimeMillis())
+                            synchronized(out) {
+                                out.append(line).append('\n')
+                                if (out.length > 40_000) out.delete(0, out.length - 30_000)
+                            }
+                            onLine?.invoke(line)
                         }
-                        onLine?.invoke(line)
                     }
                 }
             }
