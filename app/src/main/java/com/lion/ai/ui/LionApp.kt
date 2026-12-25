@@ -142,6 +142,7 @@ import androidx.compose.material3.DropdownMenuItem
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.lion.ai.agent.ImageIntent
 import com.lion.ai.ArenaActivity
 import com.lion.ai.Contact
 import com.lion.ai.Message
@@ -1517,6 +1518,7 @@ fun LionApp() {
             SearchPaths.searchAnswersDirectly(chatMode, prompt, toolGroups, resumingTask)
         var agentRequested = toolGroups.isNotEmpty() && !liveDirect && !directSearch && !mediaDirectQuery &&
             shouldUseAgentForPrompt(prompt, resumingTask, chatMode)
+        if (modeProfile.allowTools && ImageIntent.WORK_MARK in prompt) agentRequested = true
         // LION-ORCHESTRATOR: المصنّف الموحّد (معرفة عامة / إجراء أدوات التطبيق / هجين) + بدء
         // تتبّع الطلب بحالة Pending — لا يظهر رد نهائي قبل Succeeded/Failed.
         val routeKind = Orchestrator.classify(chatMode, resumingTask, toolGroups, agentRequested)
@@ -1669,7 +1671,7 @@ fun LionApp() {
             ) {
                 toolStatus[chatId] = "🔎 أبحث عن نتائج تشغيل من مواقعك ويوتيوب…"
                 budgetedIo(com.lion.ai.media.MediaAutoBlock.TOTAL_BUDGET_MS + 500L, com.lion.ai.media.MediaAutoBlock.Built.EMPTY) {
-                    runCatching { com.lion.ai.media.MediaAutoBlock.buildFull(prefs, prompt) }
+                    runCatching { com.lion.ai.media.MediaAutoBlock.buildFull(prefs, prompt, root = com.lion.ai.tools.FileTools.root(context)) }
                         .getOrDefault(com.lion.ai.media.MediaAutoBlock.Built.EMPTY)
                 }
             } else com.lion.ai.media.MediaAutoBlock.Built.EMPTY
@@ -2627,8 +2629,10 @@ fun LionApp() {
         // لا نرفض الرفع أبداً: إن لم يتوفر مزود رؤية نستخدم OCR المحلي كطبقة احتياط (انظر الإرسال أدناه).
         val webUpload = image != null && !autoRoute && WebChatRuntime.handles(selectedProvider) &&
             prefs.getBoolean("web_upload_files", true)
-        val imageAsText = currentMode != ChatMode.DIRECT && image != null && kind != TaskKind.IMAGE_EDIT && !webUpload && (
-            (autoRoute || WebChatRuntime.handles(selectedProvider)) ||
+        // طلب عمل على الصورة (تعديل/تصميم) يذهب للوكيل بأدواته لا إلى المحرر اليدوي.
+        val imageWork = image != null && currentMode != ChatMode.DIRECT && ImageIntent.wantsImageWork(text)
+        val imageAsText = currentMode != ChatMode.DIRECT && image != null && (imageWork || !webUpload) && (
+            imageWork || (autoRoute || WebChatRuntime.handles(selectedProvider)) ||
                 (!autoRoute && !LlmClient.supportsVision(selectedProvider, prefs.getString("model_$selectedProvider", "") ?: ""))
             )
 
@@ -2710,21 +2714,6 @@ fun LionApp() {
             return
         }
 
-        if (image != null && kind == TaskKind.IMAGE_EDIT) {
-            appendToChat(
-                chatId,
-                Message(
-                    "🖼️ فتحت محرر الصور وسأنفّذ طلبك: «$text»\nيمكنك تعديل النتيجة يدوياً ثم حفظها أو إرسالها للتحليل.",
-                    false,
-                    via = "العقل المركزي · " + kind.label
-                )
-            )
-            editorImage = image
-            editorInstruction = text
-            showEditor = true
-            return
-        }
-
         val musicKeywords = listOf("أغنية", "اغنية", "أغني", "اغني", "شغل", "موسيقى", "مغني", "مطرب", "فنان", "song", "music", "singer")
         val videoKeywords = listOf("فيلم", "مسلسل", "فلم", "movie", "film", "series", "trailer", "اعلان فيلم")
         val wantsMusic = musicKeywords.any { text.contains(it, ignoreCase = true) }
@@ -2770,7 +2759,8 @@ fun LionApp() {
                 }
                 loadingChats[chatId] = false
                 toolStatus.remove(chatId)
-                val enriched = basePrompt + "\n\n" + block
+                val enriched = basePrompt + "\n\n" + block +
+                    (if (imageWork) ImageIntent.workBlock(image.all().mapNotNull { it.path }) else "")
                 runChat(chatId, enriched, historyDeferred.await(), null, ytUrl, ytmUrl, anghamiUrl, browserUrl,
                     SmartRouter.classify(enriched, false, 0, null))
             }

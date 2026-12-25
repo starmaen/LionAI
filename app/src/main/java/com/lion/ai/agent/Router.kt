@@ -105,6 +105,19 @@ object ImageIntent {
         "(github|غيت ?هاب|مستودع|بناء|كود|commit|apk|workflow|ملف|مزود|ادوات|اصلح|ادفع|\\.kt|\\.js|\\.md)"
     )
 
+    const val WORK_MARK = "[مهمة على الصورة]"
+    private val DESIGN = Regex("(?<![\\p{L}])(?:ال|ل)?(?:صمم|صممي|تصميم|بوستر|ملصق|اكتب عليها|ضع عليها|اضف عليها|ادمج|poster|design|flyer)(?![\\p{L}])")
+
+    /** مع صورة مرفقة: هل المطلوب إنتاج صورة جديدة أو تعديلها (لا مجرد وصفها)؟ */
+    fun wantsImageWork(text: String): Boolean =
+        looksLikeEdit(text) || DESIGN.containsMatchIn(TextNorm.forMatch(text))
+
+    /** ما يحتاجه الوكيل: مسارات الملفات والأدوات التي تعمل عليها. */
+    fun workBlock(paths: List<String>): String =
+        "\n\n$WORK_MARK نفّذها بنفسك بأدوات التطبيق: image_edit (قص/تدوير/ألوان/نص/دمج) على الملف نفسه، " +
+            "وimage_generate لتوليد خلفية أو تصميم جديد. لا تقل إنك لا تملك أدوات صور ولا تعطِ كوداً بديلاً.\n" +
+            "مسارات الصور: " + paths.joinToString("، ").ifBlank { "لم تُحفظ الصورة؛ اطلب إرفاقها من جديد" }
+
     /** تعديل صورة فعلاً: فعل تعديل مع إشارة إلى الصورة، أو أمر قصير مجرد. طلبات التطوير مع صورة مرفقة ليست تعديل صورة. */
     fun looksLikeEdit(text: String): Boolean {
         val t = TextNorm.forMatch(text)

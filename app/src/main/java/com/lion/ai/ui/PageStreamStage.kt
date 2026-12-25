@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.ui.PlayerView
 import com.lion.ai.R
+import com.lion.ai.media.MediaLinks
 import com.lion.ai.media.MediaPlayback
 import com.lion.ai.media.MediaPlaybackService
 import com.lion.ai.media.StreamEngine
@@ -61,6 +62,11 @@ internal fun PageStreamStage(
     }
 
     LaunchedEffect(startUrl) {
+        if (MediaLinks.soundCloudEmbed(startUrl) != null) {
+            phase = PageStreamPhase.BROWSER
+            onReady()
+            return@LaunchedEffect
+        }
         // الاستخراج الجديد: base64/atob/hex/packer + iframes + تأكيد HLS/DASH فعلي قبل التشغيل،
         // بترويسات Referer/Origin المطلوبة من CDN (كانت 403 تُترجم إلى شاشة سوداء صامتة).
         val resolved = withContext(Dispatchers.IO) { StreamEngine.resolve(startUrl, 25_000) }
@@ -122,7 +128,7 @@ internal fun PageStreamStage(
                 )
             }
             Box(Modifier.fillMaxSize()) {
-                BrowserStage(startUrl = startUrl, onOpenLink = onOpenLink, onReady = {})
+                BrowserStage(MediaLinks.soundCloudEmbed(startUrl) ?: startUrl = startUrl, onOpenLink = onOpenLink, onReady = {})
             }
         }
     }

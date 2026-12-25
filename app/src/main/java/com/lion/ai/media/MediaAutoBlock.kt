@@ -125,7 +125,7 @@ object MediaAutoBlock {
 
     data class Pick(val title: String, val url: String, val fromYouTube: Boolean)
 
-    suspend fun buildFull(prefs: SharedPreferences, prompt: String, ytLimit: Int = 6): Built {
+    suspend fun buildFull(prefs: SharedPreferences, prompt: String, ytLimit: Int = 6, root: java.io.File? = null): Built {
         val query = com.lion.ai.web.WebGrounding.buildQuery(prompt)
         if (query.isBlank()) return Built.EMPTY
 
@@ -138,6 +138,14 @@ object MediaAutoBlock {
         }
         val songJob = TimeBox.start(emptyList<Pick>()) {
             if (SongPreviews.wants(prompt)) SongPreviews.search(query) else emptyList()
+        }
+        val channelJob = TimeBox.start(emptyList<Pick>()) {
+            val name = if (root != null) channelQuery(prompt) else ""
+            if (name.isBlank()) emptyList()
+            else StreamEngine.Iptv.search(root!!, name, 2).map { Pick("📺 " + it.name, it.url, false) }
+        }
+        val soundJob = TimeBox.start(emptyList<Pick>()) {
+            if (SongPreviews.wants(prompt)) SoundCloudSearch.search(SongPreviews.term(query)) else emptyList()
         }
         val end = System.currentTimeMillis() + TOTAL_BUDGET_MS
         // محركات البحث وصفحاتها والصفحة الرئيسية ليست وسائط تُشغَّل، ولو كانت ضمن فهرس المستخدم.
@@ -163,14 +171,29 @@ object MediaAutoBlock {
         val previews = TimeBox.await(songJob, TimeBox.remaining(end), emptyList())
         previews.forEach { siteLines.append("• ").append(it.title).append("\n  ").append(MediaLinks.marker(it.url)).append('\n') }
 
+        val channels = TimeBox.await(channelJob, TimeBox.remaining(end), emptyList())
+        val sounds = TimeBox.await(soundJob, TimeBox.remaining(end), emptyList())
+        (channels + sounds).forEach { siteLines.append("• ").append(it.title).append("\n  ").append(MediaLinks.marker(it.url)).append('\n') }
+
         if (siteLines.isBlank() && ytLines.isBlank()) return Built.EMPTY
         val picks = pickCards(
             yt = ytHits.map { Pick(it.title, it.url, true) },
-            sites = previews.take(1) + siteHits.map { Pick(it.title.ifBlank { it.url }, it.url, false) },
+            sites = channels.take(1) + sounds.take(1) + previews.take(if (sounds.isEmpty()) 1 else 0) + siteHits.map { Pick(it.title.ifBlank { it.url }, it.url, false) },
             max = 4
         )
         return Built(render(query, siteLines.toString(), ytLines.toString()), picks)
     }
+
+    private val LIVE_TV = Regex("(?<![\\p{L}])(?:ال)?(?:قناه|قناة|قنوات|بث|channel|live tv)(?![\\p{L}])", RegexOption.IGNORE_CASE)
+    private val LIVE_FILLER = Regex(
+        "(?<![\\p{L}])(?:ال)?(?:شغل|شغّل|اريد|أريد|بدي|هات|شاهد|مشاهده|مشاهدة|انقل|نقل|لي|قناه|قناة|قنوات|بث|مباشر|حي|channel|live|tv|watch|play)(?![\\p{L}])",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** اسم القناة المطلوبة للبحث في قوائم IPTV العامة، أو "" إن لم يكن الطلب بثاً تلفزيونياً. */
+    internal fun channelQuery(prompt: String): String =
+        if (!LIVE_TV.containsMatchIn(prompt)) ""
+        else prompt.replace(LIVE_FILLER, " ").replace(Regex("\\s+"), " ").trim()
 
     private val ENGINE_HOSTS = setOf(
         "google", "bing", "duckduckgo", "yandex", "yahoo", "brave", "mojeek", "startpage", "ecosia"
@@ -234,6 +257,9 @@ object MediaAutoBlock {
             if (picks.none { it.fromYouTube }) {
                 append("\n\nلم يردّ بحث يوتيوب في الوقت المحدد. ابحث فيه مباشرة: ")
                     .append(MediaLinks.youTubeSearchUrl(query.ifBlank { prompt.trim() }))
+            }
+            if (SongPreviews.wants(prompt)) {
+                append("\n\nابحث في ساوند كلاود: ").append(SoundCloudSearch.searchUrl(SongPreviews.term(query)))
             }
             picks.forEach { p ->
                 append("\n\n")
