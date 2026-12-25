@@ -67,8 +67,9 @@ object SecurePrefs {
                     runCatching { mergeFallbackWrites(mirror, secure) }
                     runCatching { startMirroring(secure, mirror) }
                     runCatching { syncSnapshot(secure, mirror) }
-                    cached = secure
-                    return secure
+                    val fast = CachedPreferences(secure)
+                    cached = fast
+                    return fast
                 }
                 // فشل الفتح: نعمل على المرآة (آخر لقطة كاملة) لباقي عمر العملية كي لا تتبدّل
                 // نسخة التخزين في منتصف الجلسة. تُدمج كتابات هذه الجلسة عند أول فتح مشفّر ناجح.
