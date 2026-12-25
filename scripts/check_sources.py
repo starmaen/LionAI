@@ -58,6 +58,18 @@ with cf.ThreadPoolExecutor(8) as ex:
     rows = list(ex.map(feed, feeds)) + list(ex.map(mcp, servers))
 for r in rows:
     print(" | ".join(r))
+def probe(name, url, needle, data=None, headers=None):
+    try:
+        req = urllib.request.Request(url, data=data, headers={"User-Agent": "Mozilla/5.0", **(headers or {})})
+        body = urllib.request.urlopen(req, timeout=20).read().decode("utf-8", "replace")
+        return ("✅" if needle in body else "❌", "media", name, "ok" if needle in body else "no results")
+    except Exception as e:
+        return ("❌", "media", name, str(e)[:100])
+
+rows.append(probe("itunes-arabic-song", "https://itunes.apple.com/search?media=music&entity=song&limit=3&term=%D9%81%D9%8A%D8%B1%D9%88%D8%B2", "previewUrl"))
+rows.append(probe("youtube-search", "https://www.youtube.com/youtubei/v1/search?prettyPrint=false", "videoRenderer",
+    data='{"context":{"client":{"clientName":"WEB","clientVersion":"2.20240701.00.00","hl":"ar"}},"query":"فيروز"}'.encode(),
+    headers={"Content-Type": "application/json", "Origin": "https://www.youtube.com", "Referer": "https://www.youtube.com/"}))
 bad = [f"{r[1]}:{r[2]} ({r[3]})" for r in rows if r[0] != "✅"]
 print(f"::notice title=sources::ok={len(rows) - len(bad)}/{len(rows)} | " + " ; ".join(bad)[:3500])
 print(f"TOTAL ok={sum(r[0]=='✅' for r in rows)} auth={sum(r[0]=='🔑' for r in rows)} fail={sum(r[0]=='❌' for r in rows)}")
