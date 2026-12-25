@@ -1501,9 +1501,11 @@ fun LionApp() {
         // بدل أن تضيع في مسار الأدوات النصي. السؤال البصري العادي يبقى مباشراً لنموذج الرؤية بلا أدوات.
         // السؤال القرائي عن صورة (صف/اقرأ/حلل/ماذا فيها) يُجاب مباشرة بلا وكيل ولا خطة حتى لو كانت هناك
         // مهمة تطوير مفتوحة؛ الوكيل فقط عند طلب عمل صريح (تعديل/تحويل/تنفيذ…).
+        // LION-IMAGE-TOOLS: كانت صورة مرفقة تُفرغ toolGroups كلها إلا لو كان الفعل تعديلاً صريحاً،
+        // فلا يرى أي مزود image_read في محادثة الميديا ويقول «لا أملك أدوات». الآن وضع الميديا بصورته
+        // يمشي عبر الوكيل فتبقى أدوات قراءة الصور وتعديلها وتوليدها متاحة.
         val imageTurnNeedsAgent = image != null && modeProfile.allowTools &&
-            com.lion.ai.core.MediaGuide.wantsAction(prompt) &&
-            shouldUseAgentForPrompt(prompt, resumingTask, chatMode)
+            (chatMode == ChatMode.MEDIA || com.lion.ai.core.MediaGuide.wantsAction(prompt))
         val toolGroups = if ((image == null || imageTurnNeedsAgent) && modeProfile.allowTools) {
             modeProfile.groups
         } else {
@@ -1517,7 +1519,7 @@ fun LionApp() {
         val directSearch = WebGrounding.enabled(prefs) &&
             SearchPaths.searchAnswersDirectly(chatMode, prompt, toolGroups, resumingTask)
         var agentRequested = toolGroups.isNotEmpty() && !liveDirect && !directSearch && !mediaDirectQuery &&
-            shouldUseAgentForPrompt(prompt, resumingTask, chatMode)
+            (shouldUseAgentForPrompt(prompt, resumingTask, chatMode) || imageTurnNeedsAgent)
         if (modeProfile.allowTools && ImageIntent.WORK_MARK in prompt) agentRequested = true
         // LION-ORCHESTRATOR: المصنّف الموحّد (معرفة عامة / إجراء أدوات التطبيق / هجين) + بدء
         // تتبّع الطلب بحالة Pending — لا يظهر رد نهائي قبل Succeeded/Failed.
