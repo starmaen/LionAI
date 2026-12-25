@@ -47,6 +47,52 @@ object MediaInsights {
         return out
     }
 
+    /** يقرأ خرج ametadata إلى (الثانية، مستوى الصوت dB). */
+    internal fun parseLoudness(text: String): List<Pair<Double, Double>> {
+        var time: Double? = null
+        val out = ArrayList<Pair<Double, Double>>()
+        text.lineSequence().forEach { line ->
+            if ("pts_time:" in line) time = line.substringAfter("pts_time:").trim().toDoubleOrNull()
+            else if ("RMS_level=" in line) {
+                val level = line.substringAfter('=').trim().toDoubleOrNull()
+                val at = time
+                if (at != null && level != null && level.isFinite()) out += at to level
+            }
+        }
+        return out
+    }
+
+    /** أعلى النوافذ صوتاً دون تداخل، مرتبة زمنياً. مؤشر تقريبي للحظات المهمة لا فهم للمحتوى. */
+    internal fun highlightSegments(samples: List<Pair<Double, Double>>, totalMs: Long, count: Int, durationSec: Int): List<Segment> {
+        val len = (if (durationSec > 0) durationSec else 30) * 1000L
+        if (samples.isEmpty() || totalMs <= len) return emptyList()
+        val step = 5_000L
+        val scored = (0L..(totalMs - len) step step).map { start ->
+            val inside = samples.filter { it.first * 1000 >= start && it.first * 1000 < start + len }
+            start to (inside.sumOf { maxOf(it.second + 90.0, 0.0) } / (len / 1000.0))
+        }.sortedByDescending { it.second }
+        val picked = ArrayList<Long>()
+        for ((start, _) in scored) {
+            if (picked.size >= count) break
+            if (picked.none { kotlin.math.abs(it - start) < len }) picked += start
+        }
+        return picked.sorted().mapIndexed { i, s -> Segment(s, s + len, "لقطة ${i + 1}") }
+    }
+
+    private fun loudness(ctx: ToolContext, file: File): List<Pair<Double, Double>> {
+        val log = File(MediaRunner.outputDir(ctx.context), "loudness-${System.currentTimeMillis()}.txt")
+        val filter = "aresample=48000,asetnsamples=48000,astats=metadata=1:reset=1," +
+            "ametadata=print:key=lavfi.astats.Overall.RMS_level:file=" + log.absolutePath
+        MediaRunner.run(
+            ctx.context,
+            "ffmpeg -hide_banner -nostats -i " + MediaOps.quote(file.absolutePath) + " -vn -af " + MediaOps.quote(filter) + " -f null -",
+            MediaRunner.FFMPEG, 600
+        )
+        val text = runCatching { log.readText() }.getOrDefault("")
+        log.delete()
+        return parseLoudness(text)
+    }
+
     /** بداية المكوّن بالمللي ثانية من سطر توقيت SRT أو VTT. */
     internal fun startMs(timing: String): Long {
         val start = timing.substringBefore("-->").trim().replace(',', '.')
@@ -275,7 +321,8 @@ object MediaInsights {
         if (segments.isEmpty()) {
             val total = durationMs(file)
             if (total <= 0L) return "⚠️ تعذّر قراءة مدة الفيديو: $raw"
-            segments = autoSegments(total, count, durationSec)
+            segments = highlightSegments(loudness(ctx, file), total, count, durationSec)
+                .ifEmpty { autoSegments(total, count, durationSec) }
         }
         if (segments.isEmpty()) return "⚠️ لا مقاطع صالحة لقصّها."
 

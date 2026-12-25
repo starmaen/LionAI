@@ -1857,7 +1857,7 @@ fun LionApp() {
                     } else {
                         "🖼️ لا يوجد مزود رؤية في الخطة — أحوّل الصور إلى نص ثم أرسل الرسالة…"
                     }
-                    val vision = withContext(Dispatchers.IO) { ImageToText.describe(prefs, image, prompt) }
+                    val vision = withContext(Dispatchers.IO) { ImageToText.describe(prefs, image, prompt, preferred = chosenProvider) }
                     val block = if (vision != null) {
                         ImageToText.asPromptBlock(image.displayName(), vision)
                     } else {
@@ -2757,20 +2757,11 @@ fun LionApp() {
         if (imageAsText && image != null) {
             val basePrompt = prompt
             loadingChats[chatId] = true
-            val hasVisionProvider = ImageToText.pickProvider(prefs) != null
-            toolStatus[chatId] = if (hasVisionProvider) {
-                "🖼️ أحلّل الصور (استخراج النص + الوصف) ثم أرسلها نصاً إلى الدردشة…"
-            } else {
-                "🖼️ لا مزود رؤية مفعّل — أستخرج نص الصور محلياً (OCR) ثم أرسل الرسالة…"
-            }
+            toolStatus[chatId] = "🖼️ أحلّل الصور (استخراج النص + الوصف) ثم أرسلها نصاً إلى الدردشة…"
             scope.launch {
                 // الترتيب: تحليل بمزود رؤية (وصف دقيق + عربية) ← ثم OCR محلي (لاتيني/أرقام، بلا مفتاح).
                 // الرسالة تُرسل دائماً حتى لو فشل كلا الاستخراجين — لا إسقاط ولا رفض للرفع.
-                val vision = if (hasVisionProvider) {
-                    withContext(Dispatchers.IO) { ImageToText.describe(prefs, image, text) }
-                } else {
-                    null
-                }
+                val vision = withContext(Dispatchers.IO) { ImageToText.describe(prefs, image, text) }
                 val block = if (vision != null) {
                     ImageToText.asPromptBlock(image.displayName(), vision)
                 } else {

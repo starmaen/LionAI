@@ -176,7 +176,7 @@ t.onerror=function(){lionCall('error',-1)};
 document.head.appendChild(t);
 function onYouTubeIframeAPIReady(){
   new YT.Player('p',{width:'100%',height:'100%',$video playerVars:{$vars},
-    events:{onReady:function(){lionCall('ready',0)},onError:function(e){lionCall('error',e.data)}}});
+    events:{onReady:function(e){lionCall('ready',0);var p=e.target;setInterval(function(){if(p.getPlayerState()!==1)return;var c=p.getCurrentTime();lionCall('time',p.getDuration()-c<5?0:Math.floor(c))},5000)},onError:function(e){lionCall('error',e.data)}}});
 }
 </script></body></html>"""
     }

@@ -458,9 +458,11 @@ internal fun YouTubeStage(
             return
         }
         ytError = 0
+        val saved = if (MediaStore.playerSettings(context).resume) (MediaStore.positionFor(context, target) / 1000).toInt() else 0
+        val from = if (start > 0) start else saved
         web.loadDataWithBaseURL(
             MediaLinks.EMBED_BASE,
-            MediaLinks.embedPage(id, list, start, auto),
+            MediaLinks.embedPage(id, list, from, auto),
             "text/html", "utf-8", null
         )
     }
@@ -479,6 +481,11 @@ internal fun YouTubeStage(
                                     ytReady = true
                                     ytError = 0
                                 }
+                            }
+
+                            @android.webkit.JavascriptInterface
+                            fun time(sec: Int) {
+                                MediaStore.rememberPosition(context, url, sec * 1000L)
                             }
 
                             @android.webkit.JavascriptInterface
@@ -638,14 +645,15 @@ internal fun DirectStage(
 ) {
     val context = LocalContext.current
     var state by remember { mutableStateOf(MediaPlayback.state()) }
-    var errorText by remember { mutableStateOf("") }
+    var errorText by remember(url) { mutableStateOf("") }
 
     // الربط بالمشغّل المشترك: التشغيل يستمر بعد مغادرة الشاشة (خدمة أمامية + مشغّل واحد).
     DisposableEffect(url) {
         MediaPlaybackService.install(context)
         val stop = MediaPlayback.observe { st ->
             state = st
-            if (st.error.isNotBlank() && errorText.isBlank()) {
+            if (st.url == url && st.error.isBlank()) errorText = ""
+            if (st.url == url && st.error.isNotBlank() && errorText.isBlank()) {
                 errorText = st.error
                 onError(st.error)
             }
@@ -658,7 +666,8 @@ internal fun DirectStage(
         }
         onDispose {
             stop()
-            onPosition(MediaPlayback.state().positionMs)
+            val last = MediaPlayback.state()
+            if (MediaPlayback.stillWanted(last.url, url) && last.positionMs > 0) onPosition(last.positionMs)
         }
     }
 

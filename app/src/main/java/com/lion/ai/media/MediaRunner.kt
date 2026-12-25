@@ -178,13 +178,14 @@ object MediaRunner {
         audioOnly: Boolean,
         format: String = "",
         subdir: String = "",
-        playlist: Boolean = false
+        playlist: Boolean = false,
+        maxItems: Int = 0
     ): List<File> {
         val dir = if (subdir.isBlank()) outputDir(context)
         else File(FileTools.root(context), subdir.trim().trimStart('/')).apply { mkdirs() }
         val ext = MediaOps.extensionFor(format.ifBlank { if (audioOnly) "mp3" else "mp4" }, if (audioOnly) "mp3" else "mp4")
         val template = File(dir, "%(title).80B.%(ext)s").absolutePath
-        val command = MediaOps.ytDlpCommand(url, template, audioOnly, format, playlist)
+        val command = MediaOps.ytDlpCommand(url, template, audioOnly, format, playlist, maxItems)
         val before = dir.listFiles()?.associate { it.name to it.lastModified() }.orEmpty()
         val started = System.currentTimeMillis() - 2000L
         fun freshFiles(): List<File> = dir.listFiles().orEmpty().filter { f ->

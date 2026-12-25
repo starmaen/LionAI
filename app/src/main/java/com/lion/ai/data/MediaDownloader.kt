@@ -81,21 +81,17 @@ object MediaDownloader {
                 source.startsWith("data:") -> fromDataUri(dir, source)
                 source.startsWith("file://") -> {
                     val f = File(Uri.parse(source).path ?: return null)
-                    when {
-                        !f.isFile -> null
-                        f.absolutePath.startsWith(root) -> f
-                        else -> {
-                            val copy = File(dir, f.name)
-                            f.copyTo(copy, overwrite = true)
-                            copy
-                        }
-                    }
+                    // مساحة العمل والذاكرة المؤقتة فقط: لا نسخ لملفات التطبيق الخاصة.
+                    f.takeIf { it.isFile && (isInside(it, File(root)) || isInside(it, context.cacheDir)) }
                 }
                 source.startsWith("http://") || source.startsWith("https://") -> download(dir, source)
                 else -> null
             }
         }.getOrNull()
     }
+
+    internal fun isInside(file: File, dir: File): Boolean =
+        file.canonicalPath.startsWith(dir.canonicalPath + File.separator)
 
     private fun fromDataUri(dir: File, source: String): File? {
         val header = source.substringBefore(',')
@@ -145,7 +141,7 @@ object MediaDownloader {
                 val ext = MediaStash.extensionFor(conn.contentType.orEmpty()).takeIf { it != "bin" }
                     ?: extFromUrl(current) ?: "bin"
                 val out = File(dir, "media-${System.currentTimeMillis()}.$ext")
-                val ok = conn.inputStream.use { input -> out.outputStream().use { o -> copyLimited(input, o) } }
+                val ok = writeOrDelete(out) { conn.inputStream.use { input -> out.outputStream().use { o -> copyLimited(input, o) } } }
                 if (!ok) {
                     out.delete()
                     return null
@@ -156,6 +152,15 @@ object MediaDownloader {
             }
         }
     }
+
+    /** ينفّذ الكتابة ويحذف الملف الجزئي إن انقطعت. */
+    internal fun writeOrDelete(out: File, write: () -> Boolean): Boolean =
+        try {
+            write()
+        } catch (e: Exception) {
+            out.delete()
+            throw e
+        }
 
     private fun copyLimited(input: InputStream, output: OutputStream): Boolean {
         val buffer = ByteArray(16 * 1024)
