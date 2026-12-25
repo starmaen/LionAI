@@ -138,9 +138,7 @@ object MediaDownloader {
                 if (conn.contentLengthLong > MAX_BYTES) return null
                 // صفحة خطأ/جدار تسجيل دخول ليست وسيطاً: ارفض بدل حفظ ملف تالف بامتداد وسائط.
                 if ((conn.contentType ?: "").contains("text/html")) return null
-                val ext = MediaStash.extensionFor(conn.contentType.orEmpty()).takeIf { it != "bin" }
-                    ?: extFromUrl(current) ?: "bin"
-                val out = File(dir, "media-${System.currentTimeMillis()}.$ext")
+                val out = uniqueFile(dir, fileNameFor(current, conn.contentType))
                 val ok = writeOrDelete(out) { conn.inputStream.use { input -> out.outputStream().use { o -> copyLimited(input, o) } } }
                 if (!ok) {
                     out.delete()
@@ -151,6 +149,34 @@ object MediaDownloader {
                 conn.disconnect()
             }
         }
+    }
+
+    /**
+     * اسم ملف حقيقي من الرابط (بدل media-<timestamp>): يساعد المستخدم أن يجد الملف في المعرض
+     * أو تطبيق الملفات باسمه الصحيح، ويمنع امتداداً خاطئاً أو بلا امتداد.
+     */
+    internal fun fileNameFor(url: String, contentType: String?): String {
+        val guessed = runCatching { URLUtil.guessFileName(url, null, contentType) }.getOrDefault("")
+            .substringBefore('?').substringBefore('#').replace(Regex("[\\\\/:*?\"<>|]"), "_").trim()
+        val ext = guessed.substringAfterLast('.', "").lowercase()
+        val fallbackExt = MediaStash.extensionFor(contentType.orEmpty()).takeIf { it != "bin" }
+            ?: extFromUrl(url) ?: "bin"
+        if (guessed.isNotBlank() && ext.length in 2..5 && ext.all { it.isLetterOrDigit() }) return guessed.take(120)
+        return "media-${System.currentTimeMillis()}.$fallbackExt"
+    }
+
+    /** مسار جديد داخل media/ لا يصطدم باسم موجود. */
+    internal fun uniqueFile(dir: File, name: String): File {
+        var candidate = File(dir, name)
+        if (!candidate.exists()) return candidate
+        val base = name.substringBeforeLast('.', name)
+        val ext = name.substringAfterLast('.', "")
+        var index = 2
+        while (candidate.exists() && index < 1000) {
+            candidate = File(dir, if (ext.isBlank()) "$base-$index" else "$base-$index.$ext")
+            index++
+        }
+        return candidate
     }
 
     /** ينفّذ الكتابة ويحذف الملف الجزئي إن انقطعت. */

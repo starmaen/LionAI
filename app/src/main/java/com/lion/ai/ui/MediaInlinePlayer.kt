@@ -276,7 +276,7 @@ internal fun InlineMediaPlayer(
                                         saving = false
                                         Toast.makeText(
                                             context,
-                                            saved?.let { "حُفظ في $it" } ?: "تعذّر الحفظ — تأكد من تثبيت yt-dlp والشبكة",
+                                            saved ?: "تعذّر الحفظ — تأكد من تثبيت yt-dlp والشبكة",
                                             Toast.LENGTH_LONG
                                         ).show()
                                     }

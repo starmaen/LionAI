@@ -33,6 +33,8 @@ object MediaKit {
         EDIT_IMAGE("edit_image", "تعديل صورة", Asset.IMAGE, listOf("image_edit")),
         EDIT_VIDEO("edit_video", "مونتاج وتعديل فيديو (دمج، موسيقى، نص، سرعة، علامة مائية، GIF، إطار)", Asset.VIDEO, listOf("video_edit")),
         EDIT_AUDIO("edit_audio", "تعديل الصوت (قص، دمج، مزج، مستوى، تلاشي، تسريع، عكس، تنقية)", Asset.AUDIO, listOf("audio_edit")),
+        TEXT_ART("text_art", "كتابة نص عربي بخط مرفق للمخطوطات والشعارات والبوستات", Asset.IMAGE, listOf("arabic_text")),
+        MEDIA_SOURCES("media_sources", "إضافة مصادر وسائط مجانية إلى قاعدة المواقع", Asset.ANY, listOf("media_sites")),
         READ_IMAGE("read_image", "قراءة/وصف صورة", Asset.IMAGE, listOf("image_read")),
         READ_VIDEO("read_video", "قراءة/تحليل فيديو", Asset.VIDEO, listOf("video_read")),
         ROUTE("do", "الموجّه الموحّد: نفّذ أي عملية بالاسم", Asset.ANY, listOf("media_do"));

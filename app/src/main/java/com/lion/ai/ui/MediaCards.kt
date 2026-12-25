@@ -1,6 +1,9 @@
 package com.lion.ai.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.util.Base64
@@ -17,6 +20,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -43,7 +48,7 @@ import coil.decode.GifDecoder
 import coil.decode.ImageDecoderDecoder
 import com.lion.ai.data.FileDelivery
 import com.lion.ai.data.MediaDownloader
-import com.lion.ai.tools.FileTools
+import com.lion.ai.data.MediaTransfer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -109,45 +114,77 @@ private fun mediaModel(url: String): Any = when {
     else -> url
 }
 
-/** يجلب المصدر إلى مساحة العمل ثم ينفّذ الإجراء (تنزيل/مشاركة). */
+/**
+ * شريط إجراءات كل وسيط: تنزيل حقيقي (مدير التنزيلات للروابط المباشرة، وyt-dlp ليوتيوب)
+ * ومشاركة صريحة: الملف عبر ورقة مشاركة أندرويد، أو الرابط فوراً، أو نسخه.
+ */
 @Composable
-private fun MediaActions(source: String) {
+internal fun MediaActions(source: String, compact: Boolean = false) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    val remote = source.startsWith("http://") || source.startsWith("https://")
 
-    fun withMedia(action: (File) -> Unit) {
+    fun run(action: () -> MediaTransfer.Result) {
         if (busy) return
         busy = true
         scope.launch {
-            val file = withContext(Dispatchers.IO) { MediaDownloader.toWorkspace(context, source) }
+            val result = withContext(Dispatchers.IO) { runCatching(action).getOrElse { MediaTransfer.Result.Failed("تعذّر تنفيذ الإجراء") } }
             busy = false
-            if (file == null) {
-                Toast.makeText(context, "تعذّر جلب الملف", Toast.LENGTH_SHORT).show()
-            } else {
-                action(file)
-            }
+            Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
         }
     }
 
+    fun copyLink() {
+        val text = MediaTransfer.shareableLink(context, source)
+        val clip = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clip.setPrimaryClip(ClipData.newPlainText("رابط الوسيط", text))
+        Toast.makeText(context, "نُسخ الرابط", Toast.LENGTH_SHORT).show()
+    }
+
     Row(Modifier.padding(horizontal = 6.dp)) {
-        TextButton(enabled = !busy, onClick = {
-            withMedia { f ->
-                val saved = FileDelivery.saveFile(context, f)
-                Toast.makeText(
-                    context,
-                    if (saved != null) "حُفظ في $saved" else "تعذّر الحفظ",
-                    Toast.LENGTH_LONG
-                ).show()
+        TextButton(enabled = !busy, onClick = { run { MediaTransfer.download(context, source) } }) {
+            Text(if (busy) "…" else "⬇ تنزيل", color = Color(0xFFEDEDED), fontSize = if (compact) 11.sp else 12.sp)
+        }
+        Box {
+            TextButton(enabled = !busy, onClick = { menu = true }) {
+                Text("↗ مشاركة", color = Color(0xFF9A9A9A), fontSize = if (compact) 11.sp else 12.sp)
             }
-        }) { Text(if (busy) "…" else "⬇ تنزيل", color = Color(0xFFEDEDED), fontSize = 12.sp) }
-        TextButton(enabled = !busy, onClick = {
-            withMedia { f ->
-                if (!FileDelivery.share(context, f)) {
-                    Toast.makeText(context, "تعذّرت المشاركة", Toast.LENGTH_SHORT).show()
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(
+                    text = { Text("📤 مشاركة الملف", fontSize = 12.sp) },
+                    onClick = {
+                        menu = false
+                        run { MediaTransfer.shareFile(context, source) }
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("🔗 مشاركة الرابط", fontSize = 12.sp) },
+                    onClick = {
+                        menu = false
+                        val ok = MediaTransfer.shareLink(context, source)
+                        Toast.makeText(context, if (ok) "فُتحت المشاركة" else "تعذّرت المشاركة", Toast.LENGTH_SHORT).show()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("📋 نسخ الرابط", fontSize = 12.sp) },
+                    onClick = {
+                        menu = false
+                        copyLink()
+                    }
+                )
+                if (remote && !compact) {
+                    DropdownMenuItem(
+                        text = { Text("🌐 فتح في المتصفح", fontSize = 12.sp) },
+                        onClick = {
+                            menu = false
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(source))) }
+                        }
+                    )
                 }
             }
-        }) { Text("مشاركة", color = Color(0xFF9A9A9A), fontSize = 12.sp) }
+        }
     }
 }
 

@@ -38,6 +38,8 @@ internal suspend fun AiTools.aiRunMedia(ctx: ToolContext, name: String, args: JS
     "media_summarize" -> MediaInsights.summarize(ctx, args)
     "media_shorts" -> MediaInsights.shorts(ctx, args)
     "media_batch" -> mediaBatch(ctx, args)
+    "arabic_text" -> ArabicText.run(ctx, args)
+    "media_sites" -> MediaSites.run(ctx, args)
     "video_edit" -> MediaStudio.videoEdit(ctx, args)
     "audio_edit" -> MediaStudio.audioEdit(ctx, args)
     else -> null
@@ -573,6 +575,8 @@ private suspend fun mediaDo(ctx: ToolContext, args: JSONObject): String {
             MediaKit.Op.GENERATE_IMAGE, MediaKit.Op.EDIT_IMAGE, MediaKit.Op.READ_IMAGE, MediaKit.Op.READ_VIDEO,
             MediaKit.Op.EDIT_VIDEO, MediaKit.Op.EDIT_AUDIO ->
                 "هذه العملية أداة مستقلة: استعمل " + (MediaKit.toolFor(op, AiTools.knownToolNames()) ?: op.id) + " مباشرة (نفس المعاملات: path/prompt)."
+            MediaKit.Op.TEXT_ART -> ArabicText.run(ctx, args)
+            MediaKit.Op.MEDIA_SOURCES -> MediaSites.run(ctx, args)
             MediaKit.Op.ROUTE -> "استعمل معرّفاً محدّداً بدل do: مثلاً present أو download_audio."
         }
     }
