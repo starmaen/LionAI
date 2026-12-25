@@ -132,6 +132,9 @@ object WebToolBridge {
                 "site_add", "site_list", "site_remove", "site_toggle", "site_search",
         "image_generate", "image_ai", "web_images", "image_read", "image_edit", "video_edit", "audio_edit",
         "media_translate", "media_summarize", "media_shorts", "media_batch",
+        // LION-MEDIA-ALL: أدوات الوسائط الناقصة من ترويسة مزودات الويب (الصفحات لا ترى system).
+        "arabic_text", "media_convert", "media_extract_audio", "video_trim", "video_read",
+        "media_sites", "image_info", "media_info", "media_probe", "iptv_playlist",
         "execute_command", "shell_exec", "termux_run", "termux_status", "tools_schema", "tools_groups", "tools_request_access",
         "mcp_servers", "mcp_find", "mcp_ping", "mcp_list_tools", "mcp_call"
     )

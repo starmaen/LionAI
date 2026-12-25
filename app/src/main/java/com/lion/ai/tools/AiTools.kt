@@ -1130,6 +1130,10 @@ object AiTools {
     }
 
     /** مخطط أدوات OpenAI/function-calling للخوادم المتوافقة (LiteLLM/Ollama). */
+    /** أسماء كل أدوات المجموعات المعطاة: يُمرَّر إلى openAiTools/spec كي لا يقتطع TopK أدوات الوسائط. */
+    fun namesFor(groups: Set<ToolGroup>): Set<String> =
+        defs.filter { it.group in groups }.mapTo(linkedSetOf()) { it.name }
+
     fun openAiTools(groups: Set<ToolGroup>, prefs: SharedPreferences, only: Set<String>? = null, query: String = ""): JSONArray {
         val array = JSONArray()
         if (groups.isEmpty()) return array

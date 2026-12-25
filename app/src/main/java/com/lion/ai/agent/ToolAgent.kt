@@ -125,8 +125,10 @@ object ToolAgent {
     )
     /** المزود ينفي امتلاك الأدوات/الوصول (تصرّف شائع من صفحات الويب) رغم أنها تصله فعلاً عبر البروتوكول. */
     private val CAPABILITY_DENIAL = Regex(
-        "(لا أستطيع|لا استطيع|لا يمكنني|لا أملك|لا املك|لا أمتلك|لا امتلك|ليس لدي|ليست لدي|لا يتوفر لدي|غير قادر).{0,50}" +
-            "(الوصول|الأدوات|أدوات|الأداة|الملفات|المستودع|GitHub|جيت|الإنترنت|تصفح)|" +
+        "(لا أستطيع|لا استطيع|لم أستطع|لم استطع|ما استطعت|لا يمكنني|لم يمكنني|لم أتمكن|لم اتمكن|لا أتمكن|" +
+            "لا أملك|لا املك|لا أمتلك|لا امتلك|ليس لدي|ليست لدي|لا يتوفر لدي|لا تتوفر لي|لا تتوفر|لا تتاح لي|لا تتاح|" +
+            "غير متاح|غير متوفر|غير قادر|لا يوجد لدي|لا توجد لدي).{0,60}" +
+            "(الوصول|الأدوات|أدوات|الأداة|أداة|الملفات|المستودع|GitHub|جيت|الإنترنت|تصفح|توليد|صور|صورة|قراءة الصورة|الوسائط|وسائط|فيديو)|" +
             "(I can't|I cannot|I don't have|I do not have|I'm unable to|I am unable to|no access to|don't have access).{0,50}" +
             "(tools?|access|files?|repository|github|internet|browse)|" +
             "(as an ai|كنموذج ذكاء اصطناعي|كنموذج لغوي).{0,80}(cannot|can't|unable|لا أستطيع|لا يمكنني)",
@@ -181,8 +183,10 @@ object ToolAgent {
 
     internal fun isCapabilityDenial(text: String): Boolean {
         val t = text.trim()
-        if (t.isEmpty() || t.length > 900 || t.contains("[[TOOL]]") || t.contains("```")) return false
-        return CAPABILITY_DENIAL.containsMatchIn(t)
+        if (t.isEmpty() || t.contains("[[TOOL]]") || t.contains("```")) return false
+        // الردود الطويلة: يكفي فحص بدايتها (حيث يقع الاعتذار عادة) كي لا يمرّ نص طويل فيه
+        // إنكار في نهايته — اختبار ToolAccessTest يشترط ألا يُعدّ نص من 1000 حرف إنكاراً.
+        return CAPABILITY_DENIAL.containsMatchIn(t.take(900))
     }
 
     private val BUILD_FAIL = Regex("(?i)(conclusion\\W{0,4}failure|\\bfailure\\b|\\bfailed\\b|فشل|❌)")
@@ -304,9 +308,11 @@ object ToolAgent {
      * image_generate وimage_edit وimage_ai وarabic_text فيقول المزود «أدوات الصور غير متاحة».
      */
     internal val MEDIA_ESSENTIALS = setOf(
-        "tools_schema", "media_search", "media_present", "media_info", "media_capabilities",
+        "tools_schema", "media_search", "media_present", "media_info", "media_capabilities", "media_library",
         "image_generate", "image_ai", "image_edit", "image_read", "arabic_text",
-        "video_edit", "video_trim", "media_convert", "media_fetch"
+        "video_edit", "video_trim", "audio_edit", "video_read", "media_convert", "media_extract_audio",
+        "media_fetch", "media_download", "media_do", "media_sites", "live_play", "iptv_search",
+        "site_search", "site_list", "web_search", "web_images", "web_fetch", "news_search"
     )
 
     /** أدوات الاستطلاع النتائج المتطابقة منها لا تُقدّم شيئاً: التصعيد مبكر عند تكرارها (انظر حلقة التنفيذ). */
@@ -557,11 +563,18 @@ object ToolAgent {
         // فنستخدم بروتوكول الأدوات النصي معه لتبقى أدوات التطوير تعمل في وضع البرمجة.
         // lion-1: المحرّك المدمج يمرّر tools أصلية (llama-server --jinja)، ولذلك يستخدم
         // function calling مباشرة. بقية المسارات تُجرَّب ثم يعود للبروتوكول النصي تلقائياً.
-        private val nativeTools = if ((provider == "custom" || provider == LionOne.ID) && effectiveGroups.isNotEmpty()) {
-            AiTools.openAiTools(effectiveGroups, prefs, query = userRequest)
-        } else if (effectiveGroups.isNotEmpty() && NativeToolRoutes.route(provider) != null) {
-            // مزودات API السحابية (مجانية ومدفوعة): مجموعة النواة فقط كي لا يتضاعف حجم الطلب؛ والباقي عبر tools_schema.
-            AiTools.openAiTools(effectiveGroups, prefs, LEAN_TOOLS)
+        // LION-MEDIA-ALL: وضع الوسائط بلا مراحل؛ القائمة الكاملة لأدوات هذا الوضع (وسائط/يوتيوب/
+        // مواقع/ويب) تمرّ للمزود كما هي. كان المسار الأصلي يقتصر على LEAN_TOOLS (أدوات برمجة
+        // فقط) فيقول المزود «لا تتوفر أداة توليد صور» رغم وجودها في التطبيق.
+        private val mediaMode = !plansApply(chatMode)
+        private val mediaNames: Set<String>? = if (mediaMode) AiTools.namesFor(effectiveGroups) else null
+        private val nativeTools = if (effectiveGroups.isEmpty()) null
+        else if (provider == "custom" || provider == LionOne.ID) {
+            AiTools.openAiTools(effectiveGroups, prefs, mediaNames, userRequest)
+        } else if (NativeToolRoutes.route(provider) != null) {
+            // مزودات API السحابية (مجانية ومدفوعة): في غير الوسائط مجموعة النواة فقط كي لا يتضاعف
+            // حجم الطلب؛ والباقي عبر tools_schema.
+            AiTools.openAiTools(effectiveGroups, prefs, if (mediaMode) mediaNames else LEAN_TOOLS)
         } else null
         // baseSystemPrompt (من LionApp) يحوي أصلاً promptSuffix وكتلة الجلسة؛ لا نكرّرهما.
         private val resumeRaw = session?.contextBlock().orEmpty()
@@ -604,9 +617,8 @@ object ToolAgent {
             // ثم الحزمة المختصرة التي تحمل كل أدوات الوسائط, ثم جوهر الوسائط, ثم الإدارة فقط.
             val base = if (!plansApply(chatMode)) fitSystem(
                 toolBudget,
-                { buildSystem(effectiveGroups, phase = null) },
-                { buildSystem(core, LEAN_TOOLS, phase = null) },
-                { buildSystem(core, MEDIA_ESSENTIALS, phase = null) },
+                { buildSystem(effectiveGroups, mediaNames, phase = null) },
+                { buildSystem(effectiveGroups, MEDIA_ESSENTIALS, phase = null) },
                 { metaOnlyTier = true; buildSystem(setOf(ToolGroup.META), phase = null) }
             ) else fitSystem(
                 toolBudget,
@@ -1336,7 +1348,14 @@ object ToolAgent {
                 publish("⚠️ $label ادّعى غياب الأدوات — أذكّره ببروتوكولها ($capabilityNudges/3)")
                 historyBuffer.add(ChatTurn("user", current))
                 historyBuffer.add(ChatTurn("assistant", reply))
-                current = "تصحيح: الأدوات موجودة ومتاحة لك فعلاً داخل Lion AI، وينفّذها التطبيق نيابة عنك على جهاز المستخدم " +
+                current = if (!plansApply(chatMode)) "تصحيح: الأدوات موجودة ومتاحة لك فعلاً في وضع الوسائط، وينفّذها التطبيق نيابة عنك " +
+                    "وتصلك نتيجتها في الرد التالي. اكتب استدعاءً واحداً فقط بصيغة " +
+                    "[[TOOL]]{\"name\":\"اسم_الأداة\",\"args\":{...}}[[/TOOL]] بلا أي نص آخر. " +
+                    "لتوليد صورة: image_generate (أو image_ai للتوليد والتعديل بالذكاء الاصطناعي)، " +
+                    "لقراءة الصورة المرفقة: image_read بمسارها المذكور في الرسالة، وللتعديل: image_edit، " +
+                    "وللكتابة العربية على الصورة: arabic_text، ولليوتيوب والوسائط: media_search ثم media_present، " +
+                    "وللبحث في المواقع: site_search، وإن لم تعرف الاسم استدعِ tools_schema. لا تكرر أنك لا تملك أدوات."
+                else "تصحيح: الأدوات موجودة ومتاحة لك فعلاً داخل Lion AI، وينفّذها التطبيق نيابة عنك على جهاز المستخدم " +
                     "وفي مستودعه، وتصلك نتيجتها في الرد التالي. اكتب استدعاءً واحداً فقط بصيغة " +
                     "[[TOOL]]{\"name\":\"اسم_الأداة\",\"args\":{...}}[[/TOOL]] بلا أي نص آخر. " +
                     "للقراءة ابدأ بـ file_list أو github_repo_overview، وإن لم تعرف الاسم استدعِ tools_schema. " +
@@ -1443,7 +1462,13 @@ object ToolAgent {
                     nudges++
                     historyBuffer.add(ChatTurn("user", current))
                     historyBuffer.add(ChatTurn("assistant", reply))
-                    current = "لم تستخدم أي أداة بعد، وهذه مهمة تتطلب تنفيذاً فعلياً. " +
+                    current = if (!plansApply(chatMode)) "لم تستخدم أي أداة بعد، وهذه مهمة وسائط تتطلب تنفيذاً فعلياً. " +
+                        "لا تطلب من المستخدم إرفاق ملفات ولا تدّعِ أنك عدّلت أو رفعت شيئاً. " +
+                        "ابدأ الآن باستدعاء أداة الوسائط المناسبة بصيغة [[TOOL]]{\"name\":\"...\",\"args\":{...}}[[/TOOL]]: " +
+                        "image_generate أو image_ai لتوليد صورة، image_read لقراءة الصورة المرفقة بمسارها، image_edit لتعديلها، " +
+                        "arabic_text لكتابة النص العربي على الصورة، وmedia_search ثم media_present لليوتيوب والوسائط. " +
+                        "إن كانت الأداة أو المفتاح غير متاح فاذكر ذلك بصراحة واقترح الخطوة التالية."
+                    else "لم تستخدم أي أداة بعد، وهذه مهمة تتطلب تنفيذاً فعلياً. " +
                         "لا تطلب من المستخدم إرفاق ملفات ولا تدّعِ أنك عدّلت أو رفعت شيئاً. " +
                         "ابدأ الآن باستدعاء أداة مناسبة (مثل file_tree أو github_list_tree ثم file_read/github_read_file) " +
                         "بصيغة [[TOOL]]{\"name\":\"...\",\"args\":{...}}[[/TOOL]]. " +
