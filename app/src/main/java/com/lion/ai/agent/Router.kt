@@ -107,10 +107,26 @@ object ImageIntent {
 
     const val WORK_MARK = "[مهمة على الصورة]"
     private val DESIGN = Regex("(?<![\\p{L}])(?:ال|ل)?(?:صمم|صممي|تصميم|بوستر|ملصق|اكتب عليها|ضع عليها|اضف عليها|ادمج|poster|design|flyer)(?![\\p{L}])")
+    // إنشاء صورة من صفر مع صورة مرجعية مرفقة («انشئ صورة ... ضع شعار ...»): كان الطلب
+    // يُعامل كسؤال وصف فقط فتضيع الصورة ولا تُفتح أدوات الوسائط. الفعل هنا على النص المطبَّع
+    // (ى→ي، أ→ا، ة→ه) مع كلمة صورة/شعار.
+    private val CREATE = Regex(
+        "(?<![\\p{L}])(?:ال|ل)?(?:انش(?:ئ|ي)ء?ي?|انشا|اصنع[يى]?|اعمل[يى]?|سوي[لي]?|ول[دي]?|توليد|انتج|ارسم[لي]*|" +
+            "draw|generate|create|make|paint)(?![\\p{L}])"
+    )
 
     /** مع صورة مرفقة: هل المطلوب إنتاج صورة جديدة أو تعديلها (لا مجرد وصفها)؟ */
-    fun wantsImageWork(text: String): Boolean =
-        looksLikeEdit(text) || DESIGN.containsMatchIn(TextNorm.forMatch(text))
+    fun wantsImageWork(text: String): Boolean {
+        val t = TextNorm.forMatch(text)
+        return looksLikeEdit(text) || DESIGN.containsMatchIn(t) ||
+            (CREATE.containsMatchIn(t) && IMAGE_WORD.containsMatchIn(t))
+    }
+
+    /** تذكير بمسار الصور المحفوظة في مساحة العمل وأدوات الوسائط التي تعمل عليها. */
+    fun pathBlock(paths: List<String>): String =
+        if (paths.isEmpty()) "" else
+            "\n\n[الصور المرفقة محفوظة في مساحة العمل: " + paths.joinToString("، ") +
+                " — اقرأها بأداة image_read عند الحاجة، وعدّلها بـ image_edit أو image_ai، أو ولّد صورة جديدة بـ image_generate]"
 
     /** ما يحتاجه الوكيل: مسارات الملفات والأدوات التي تعمل عليها. */
     fun workBlock(paths: List<String>): String =
