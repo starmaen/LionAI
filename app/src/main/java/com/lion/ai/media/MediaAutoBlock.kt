@@ -102,6 +102,16 @@ object MediaAutoBlock {
         RegexOption.IGNORE_CASE
     )
 
+    private val LISTEN = Regex("^\\s*(?:سمعني|اسمعني|سمعنا|اسمعنا)\\s+\\S")
+
+    /** رد صادق حين لا تعود أي نتيجة: السبب وروابط يمكن فتحها. */
+    fun missReply(prompt: String, youTubeError: String): String {
+        val topic = SongPreviews.term(com.lion.ai.web.WebGrounding.buildQuery(prompt)).ifBlank { prompt.trim() }
+        return "⚠️ لم تصل أي نتيجة تشغيل الآن.\n" +
+            "سبب يوتيوب: " + youTubeError.ifBlank { "لم يردّ خلال المهلة" } + "\n\n" +
+            "ابحث يدوياً:\n" + MediaLinks.youTubeSearchUrl(topic) + "\n" + SoundCloudSearch.searchUrl(topic)
+    }
+
     /** طلب صريح للبحث أو التشغيل من يوتيوب — يعمل في الوضع العام أيضاً. */
     fun asksYouTube(text: String): Boolean =
         text.length <= 400 && !text.contains("http") &&
@@ -117,6 +127,8 @@ object MediaAutoBlock {
     fun shouldBuild(text: String): Boolean {
         val t = text.trim()
         if (asksYouTube(t)) return true
+        // «سمعني نعناعة»: طلب استماع صريح وقصير بلا كلمة «أغنية».
+        if (t.length <= 60 && LISTEN.containsMatchIn(com.lion.ai.agent.TextNorm.forMatch(t))) return true
         if (t.length < 6 || t.length > 400 || t.contains("http") || t.contains("```")) return false
         val norm = com.lion.ai.agent.TextNorm.forMatch(t)
         // سؤال معلومات/مواعيد/نتائج/أخبار بلا فعل تشغيل صريح: بحث ويب عادي لا طلب وسائط.

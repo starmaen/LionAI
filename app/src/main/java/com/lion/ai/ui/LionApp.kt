@@ -1666,8 +1666,7 @@ fun LionApp() {
             // LION-PATH-SPLIT: هذه الكتلة مسار الميديا — لا تعمل من الوضع العام (تأخّر 6 ثوانٍ
             // على سؤال عادي)، بل من وضع الميديا فقط؛ العام يحصل على إشارة انتقال بدلها.
             val mediaBuilt = if (image == null &&
-                (SearchPaths.mediaAuto(chatMode) ||
-                    (chatMode == ChatMode.GENERAL && com.lion.ai.media.MediaAutoBlock.asksYouTube(prompt))) &&
+                SearchPaths.mediaAuto(chatMode) &&
                 com.lion.ai.media.MediaAutoBlock.enabled(prefs) &&
                 com.lion.ai.media.MediaAutoBlock.shouldBuild(prompt)
             ) {
@@ -1684,7 +1683,8 @@ fun LionApp() {
             // والمواقع فارغة تُفتح حلقة الأدوات للمزوّد ليجرب media_search وlive_play وiptv_search
             // بدل أن يُستدعى بلا أدوات وسائط فيعتذر عن تقديم مقطع يوتيوب أو بث مباشر.
             if (mediaDirectQuery && !mediaDirect && !agentRequested && toolGroups.isNotEmpty() &&
-                !liveDirect && !directSearch && shouldUseAgentForPrompt(prompt, resumingTask, chatMode)
+                !liveDirect && !directSearch &&
+                (chatMode == ChatMode.GENERAL || shouldUseAgentForPrompt(prompt, resumingTask, chatMode))
             ) agentRequested = true
             val driveContext = if (image == null && modeProfile.allowTools &&
                 ConnectorAuth.isConnected(prefs, "google_drive")
@@ -1814,8 +1814,12 @@ fun LionApp() {
             } else {
                 emptyList()
             }
+            // أغنية بلا أي نتيجة: نقول السبب ونعطي روابط البحث بدل مزود يعتذر بلا معلومة.
+            val songMiss = mediaDirectQuery && !mediaDirect && com.lion.ai.media.SongPreviews.wants(prompt)
             var reply = if (mediaDirect) {
                 com.lion.ai.media.MediaAutoBlock.directReply(prompt, mediaBuilt.picks)
+            } else if (songMiss) {
+                com.lion.ai.media.MediaAutoBlock.missReply(prompt, com.lion.ai.media.MediaBrowser.lastError)
             } else ""
             var used: Route? = null
             var fallback: Pair<Route, String>? = null
@@ -1922,7 +1926,7 @@ fun LionApp() {
             // بند المتابعة حتى الاكتمال (7): إن نفدت قائمة المحاولات الأولى بلا نجاح وبقي زمن المهمة،
             // تُوسَّع القائمة من مسارات الإنقاذ حتى جولتين إضافيتين بدل الخروج مبكراً بلا إجابة.
             var persistencePass = 0
-            var attemptList = if (opsDone || mediaDirect) emptyList<Route>() else routesToTry
+            var attemptList = if (opsDone || mediaDirect || songMiss) emptyList<Route>() else routesToTry
             var routeCursor = 0
             while (routeCursor < attemptList.size) {
                 val route = attemptList[routeCursor]
@@ -2176,7 +2180,7 @@ fun LionApp() {
                     }
                 }
             }
-            if (used == null && !mediaDirect) {
+            if (used == null && !mediaDirect && !songMiss) {
                 val f = fallback
                 val canUseFallback = !sawFalseClaim && central &&
                     (sources.isNotEmpty() || !strict || !hasTrusted)
@@ -2402,7 +2406,7 @@ fun LionApp() {
                     }
                 }
             }
-            val via = if (mediaDirect) {
+            val via = if (mediaDirect || songMiss) {
                 "🎬 تشغيل مباشر"
             } else used?.let { route ->
                 // البروكسي المحلي لا يعرض موديله الافتراضي؛ نعرض المزود الخلفي الفعلي في اليدوي،

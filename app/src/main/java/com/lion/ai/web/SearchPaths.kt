@@ -41,7 +41,7 @@ object SearchPaths {
     fun resourcesGround(mode: ChatMode): Boolean = mode != ChatMode.DIRECT
 
     /** كتلة الوسائط التلقائية (MediaAutoBlock): مسار الميديا فقط. */
-    fun mediaAuto(mode: ChatMode): Boolean = mode == ChatMode.MEDIA
+    fun mediaAuto(mode: ChatMode): Boolean = mode == ChatMode.MEDIA || mode == ChatMode.GENERAL
 
     /**
      * LION-MEDIA-DIRECT: طلب تشغيل وسائط في وضع الميديا يُجاب به نتائج التطبيق نفسه مباشرة
@@ -50,7 +50,7 @@ object SearchPaths {
      */
     fun mediaAnswersDirectly(mode: ChatMode, hasImage: Boolean, prompt: String): Boolean =
         !hasImage && MediaAutoBlock.shouldBuild(prompt) &&
-            (mode == ChatMode.MEDIA || (mode == ChatMode.GENERAL && MediaAutoBlock.asksYouTube(prompt)))
+            mediaAuto(mode)
 
     /**
      * مساعدة MCP التلقائية (قراءة روابط الرسالة + الاسترجاع): تعمل في كل المسارات ما عدا

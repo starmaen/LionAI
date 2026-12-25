@@ -36,8 +36,9 @@ object MediaBrowser {
             setRequestProperty("Accept-Language", "ar,en;q=0.8")
         }
         return try {
-            connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }.also { lastError = "" }
         } catch (e: Exception) {
+            lastError = e.javaClass.simpleName + ": " + e.message.orEmpty().take(120)
             ""
         } finally {
             runCatching { connection.disconnect() }
@@ -49,6 +50,11 @@ object MediaBrowser {
         """{"context":{"client":{"clientName":"ANDROID","clientVersion":"19.09.37","androidSdkVersion":30,"hl":"ar","gl":"SA"}},"query":"%s"}"""
 
     /** استدعاء POST واحد لواجهة youtubei مع ترويسات العميل المطلوبة (بلا مفتاح). */
+    /** آخر خطأ من بحث يوتيوب، ليظهر للمستخدم بدل «غير متوفر». */
+    @Volatile
+    var lastError: String = ""
+        private set
+
     private fun fetchYouTubeiOnce(
         body: String,
         clientName: String,
