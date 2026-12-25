@@ -200,6 +200,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.lion.ai.core.CrashReport.install(this)
         enableEdgeToEdge()
         McpServerControl.autoStart(this) { termuxPermission.launch(McpServerControl.PERMISSION) }
         // المشغّل المشترك يحتاج سياق التطبيق ليعمل بعد إغلاق الشاشات (إشعار التشغيل).
