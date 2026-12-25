@@ -21,10 +21,11 @@ import java.util.concurrent.ConcurrentLinkedQueue
 object ImageToText {
     /** ترتيب تفضيل لا حصر: أي مزود آخر أضاف له المستخدم مفتاحاً وموديل رؤية يُلحق بعد هؤلاء. */
     private val ORDER = listOf(
-        "gemini", "openai", "claude", "mistral", "openrouter", "groq", "together",
+        "gemini", "openai", "claude", "qwen", "mistral", "openrouter", "groq", "together",
         "nvidia", "cloudflare", "zai", "ollama", "deepseek", "ovh", "custom"
     )
 
+    private const val QWEN_VISION_MODEL = "qwen-vl-plus"
     private const val POLLINATIONS = "pollinations"
     private const val POLLINATIONS_URL = "https://gen.pollinations.ai/v1/chat/completions"
     private const val POLLINATIONS_MODEL = "openai"
@@ -51,9 +52,16 @@ object ImageToText {
         val ready = (ORDER + extras).filter { p ->
             val key = prefs.getString("api_key_$p", "").orEmpty()
             val model = prefs.getString("model_$p", "").orEmpty()
-            com.lion.ai.agent.AutoProviderPool.allows(prefs, p) && key.isNotBlank() && LlmClient.supportsVision(p, model)
+            com.lion.ai.agent.AutoProviderPool.allows(prefs, p) && key.isNotBlank() &&
+                (p == "qwen" || LlmClient.supportsVision(p, model))
         }
         return if (preferred != null && preferred in ready) listOf(preferred) + ready.filter { it != preferred } else ready
+    }
+
+    /** موديل Qwen النصي لا يرى الصور، فنستبدله بموديل رؤية من المزود نفسه. */
+    private fun visionModel(prefs: SharedPreferences, provider: String): String {
+        val chosen = RoutePolicy.modelFor(prefs, provider)
+        return if (provider == "qwen" && !chosen.contains("vl", ignoreCase = true)) QWEN_VISION_MODEL else chosen
     }
 
     /** مزود رؤية جاهز (له مفتاح وموديله يقرأ الصور)، أو null. */
@@ -90,8 +98,8 @@ object ImageToText {
     private val cooldown = ConcurrentHashMap<String, Pair<Long, String>>()
     private const val COOLDOWN_MS = 10 * 60_000L
     private const val KEYLESS_COOLDOWN_MS = 60_000L
-    private const val ATTEMPT_TIMEOUT_MS = 45_000
-    private const val KEYED_BUDGET_MS = 120_000L
+    private const val ATTEMPT_TIMEOUT_MS = 25_000
+    private const val KEYED_BUDGET_MS = 50_000L
 
     @Volatile private var lastWinner: String? = null
 
@@ -117,16 +125,17 @@ object ImageToText {
         val key = prefs.getString("api_key_$provider", "").orEmpty()
         return Route(provider, key) {
             runCatching {
+                // بلا forceDirect: قراءة الصور تسلك قناة الدردشة نفسها (الخادم الخارجي إن فُعّل)،
+                // وإلا رفض المزود المحجوب جغرافياً الطلب المباشر بـ 403.
                 val reply = LlmClient.ask(
                     message = question,
                     apiKey = key,
                     provider = provider,
                     history = emptyList(),
-                    modelOverride = RoutePolicy.modelFor(prefs, provider),
+                    modelOverride = visionModel(prefs, provider),
                     accountId = prefs.getString("cf_account_id", "").orEmpty(),
                     image = images,
-                    readTimeoutMs = ATTEMPT_TIMEOUT_MS,
-                    forceDirect = true
+                    readTimeoutMs = ATTEMPT_TIMEOUT_MS
                 )
                 check(reply.isNotBlank() && !LlmClient.isErrorReply(reply)) {
                     reply.lineSequence().firstOrNull().orEmpty().take(80).ifBlank { "رد فارغ" }
@@ -165,7 +174,7 @@ object ImageToText {
     private fun post(url: String, key: String, body: String): Pair<Int, String> {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
-            connectTimeout = 15_000
+            connectTimeout = 10_000
             readTimeout = ATTEMPT_TIMEOUT_MS
             doOutput = true
             setRequestProperty("Content-Type", "application/json")
