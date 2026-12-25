@@ -318,7 +318,7 @@ object ToolAgent {
         val required = setOf(
             ToolGroup.META, ToolGroup.FILES, ToolGroup.CODE, ToolGroup.GITHUB,
             ToolGroup.SHELL, ToolGroup.QUALITY, ToolGroup.CONTROL, ToolGroup.MEMORY,
-            ToolGroup.MCP, ToolGroup.WEB, ToolGroup.MEDIA
+            ToolGroup.MCP, ToolGroup.WEB, ToolGroup.MEDIA, ToolGroup.UTIL
         )
         return groups.filterTo(linkedSetOf()) { it in required }.ifEmpty { setOf(ToolGroup.META) }
     }

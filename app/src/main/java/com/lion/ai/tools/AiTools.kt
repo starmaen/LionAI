@@ -573,10 +573,10 @@ object AiTools {
         "image_edit", "video_edit", "audio_edit",
         // توليد وتعديل ودمج الصور بالذكاء الاصطناعي: لا يسقطه اقتطاع Top-K في محادثات الميديا.
         "image_ai",
-        // LION-LIVE-BUDGET: live_play وiptv_search ليسا هنا. TOPK_ALWAYS يمنح صاحبه Int.MAX_VALUE
-        // فلا يمكن اقتطاعهما أبداً، وكل اسم هنا يزحف بقائمة الأدوات في تعليمات كل خطوة.
-        // بقاؤهما في LEAN_TOOLS يكفي: المزود المضغوط يراهما بمخططهما، والبقية عبر tools_schema.
-        // (الميزة نفسها قائمة في media_search ← StreamEngine.Iptv و PageStreamStage.)
+        // LION-MEDIA-PIN: أدوات الوسائط التي اشتكى المستخدم من غيابها تُثبَّت هنا فلا يقتطعها
+        // TopK في محادثة الميديا (يوتيوب/البث/قراءة الصور/توليدها/التنزيل).
+        "media_search", "image_read", "image_generate", "media_fetch",
+        "live_play", "iptv_search", "media_library", "media_sites",
         // LION-SITES-BOUND: البحث في مواقع المستخدم لا يجوز أن يسقطه اقتطاع Top-K:
         // كان يخرج من القائمة عند الطلبات الطويلة فيجهل المزود وجود المواقع المضافة.
         "site_search", "site_list"
@@ -948,8 +948,15 @@ object AiTools {
         phase: ToolPhase? = null, query: String = ""
     ): String {
         if (groups.isEmpty()) return ""
+        // LION-GROUP-FILTER: كان الفلتر يتجاهل groups تماماً، فيدخل TopK على كل أدوات التطبيق
+        // (~200) لا على أدوات مجموعات هذا الوضع، فتسقط أدوات الوسائط (media_search/image_read/
+        // image_generate/live_play) من قائمة التعليمات مع أي مزود يستخدم بروتوكول النص،
+        // ويقول النموذج «لا أملك أدوات». تُقصر القائمة على مجموعات الوضع أولاً ثم يُطبَّق TopK.
         val available = defs.filter { def ->
-            (def.connector == null || ConnectorAuth.isConnected(prefs, def.connector)) &&
+            // اسم صريح في only يظهر دائماً (الحزمة المختارة يستدعيها الوكيل صراحة)،
+            // وما عدا ذلك لا يدخل إلا ما كان في مجموعات هذا الوضع.
+            (def.group in groups || (only != null && def.name in only)) &&
+                (def.connector == null || ConnectorAuth.isConnected(prefs, def.connector)) &&
                 (only == null || def.name in only)
         }
         if (available.isEmpty()) return ""
