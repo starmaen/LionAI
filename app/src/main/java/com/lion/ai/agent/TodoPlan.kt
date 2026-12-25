@@ -59,12 +59,14 @@ internal object TodoPlan {
      * بوابة الخطة: تعديل بلا خطة مكتوبة = تنفيذ أعمى. تُفحص قبل أول أداة تعديل في المهمة،
      * فإن لم تكن هناك خطة محفوظة لهذه المحادثة ولم يكتبها المزود بعد، تُعاد رسالة توجيه واحدة
      * إلى todo_write بدل تنفيذ التعديل. لا تُمنع القراءة ولا الأسئلة ولا المهام القصيرة التي
-     * كتب المزود خطتها فعلاً.
+     * كتب المزود خطتها فعلاً. وضع الوسائط بلا خطة إطلاقاً.
      *
      * @return نص التوجيه إن لزم المنع، أو null إن كان التنفيذ مسموحاً.
      */
     fun gate(prefs: SharedPreferences, chatId: String, mutationRequested: Boolean, planWritten: Boolean, suggest: String = ""): String? {
         if (!mutationRequested || planWritten || chatId.isBlank()) return null
+        val mode = prefs.getString("chat_mode_$chatId", null) ?: prefs.getString("default_chat_mode", null)
+        if (mode == ChatMode.MEDIA.id) return null
         if (load(prefs, chatId).isNotEmpty()) return null
         return "⛔ لا تعديل قبل خطة مكتوبة. استدعِ todo_write أولاً بخطوات المهمة " +
             "(بند لكل مطلوب، وحالة أول بند in_progress)، ثم أعد المحاولة. " +
