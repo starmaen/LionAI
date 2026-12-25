@@ -57,7 +57,7 @@ internal fun WebOverlayDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(color = Color(0xFF0B0B0B), modifier = Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -90,9 +90,17 @@ internal fun WebOverlayDialog(
                             webView = this
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
+                            settings.databaseEnabled = true
                             settings.mediaPlaybackRequiresUserGesture = false
+                            settings.loadsImagesAutomatically = true
                             settings.loadWithOverviewMode = true
                             settings.useWideViewPort = true
+                            settings.setSupportZoom(true)
+                            settings.builtInZoomControls = true
+                            settings.displayZoomControls = false
+                            settings.setSupportMultipleWindows(true)
+                            settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                            settings.cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
                             setBackgroundColor(android.graphics.Color.BLACK)
                             webViewClient = object : WebViewClient() {
                                 override fun shouldOverrideUrlLoading(
@@ -103,6 +111,13 @@ internal fun WebOverlayDialog(
                                 override fun onPageFinished(view: WebView?, pageUrl: String?) {
                                     super.onPageFinished(view, pageUrl)
                                     if (!pageUrl.isNullOrBlank()) currentUrl = pageUrl
+                                }
+
+                                override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+                                    super.onReceivedError(view, request, error)
+                                    if (request?.isForMainFrame == true) {
+                                        Toast.makeText(context, "تعذّر تحميل الصفحة: ${error?.description ?: "خطأ غير معروف"}", Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                             }
                             loadUrl(url)

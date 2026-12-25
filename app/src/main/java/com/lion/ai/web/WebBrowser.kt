@@ -437,10 +437,13 @@ internal class LionWebController(
 
 @Composable
 internal fun LionWebScreen(controller: LionWebController, onClose: () -> Unit) {
-    val safeInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    // شمل Board IME (لوحة المفاتيح) كي لا تغطّي حقل الإدخال في صفحات المزودين عند الفتح
+    // المستقل خارج الدردشة. ventana.addSoftInput يعادل adjustResize: عند ظهور الكيبورد
+    // يُقلص مساحة الويب ويصعد المحتوى بدلاً من أن يغطيه لوحة المفاتيح.
+    val safeInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout).union(WindowInsets.ime)
     Column(modifier = Modifier.fillMaxSize().background(WEB_BG).windowInsetsPadding(safeInsets)) {
         LionWebBar(controller = controller, onClose = onClose)
-        Box(modifier = Modifier.fillMaxWidth().weight(1f).imePadding()) {
+        Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
             AndroidView(factory = { ctx -> WebView(ctx).also { controller.attach(it) } }, modifier = Modifier.fillMaxSize())
             if (controller.isLoading) {
                 LinearProgressIndicator(
