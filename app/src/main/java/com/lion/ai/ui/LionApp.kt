@@ -1882,8 +1882,7 @@ fun LionApp() {
             if (agentRequested) {
                 val savedImages = image?.all()?.mapNotNull { it.path }.orEmpty()
                 if (savedImages.isNotEmpty()) {
-                    val pathHint = "\n\n[الصور المرفقة محفوظة في مساحة العمل: " + savedImages.joinToString("، ") +
-                        " — اقرأها بأداة image_read عند الحاجة]"
+                    val pathHint = ImageIntent.pathBlock(savedImages)
                     promptForApi += pathHint
                     promptForWeb += pathHint
                 }
@@ -2763,8 +2762,11 @@ fun LionApp() {
                 }
                 loadingChats[chatId] = false
                 toolStatus.remove(chatId)
+                val savedPaths = image.all().mapNotNull { it.path }
+                // LION-MEDIA-ALL: مسار الصورة المحفوظة يُذكر دائماً مع أدوات الوسائط حتى لو لم
+                // يُصنَّف الطلب «تعديل صورة»؛ بدونه يقول المزود «لم تصلني الصورة/لا أصل للملف».
                 val enriched = basePrompt + "\n\n" + block +
-                    (if (imageWork) ImageIntent.workBlock(image.all().mapNotNull { it.path }) else "")
+                    (if (imageWork) ImageIntent.workBlock(savedPaths) else ImageIntent.pathBlock(savedPaths))
                 runChat(chatId, enriched, historyDeferred.await(), null, ytUrl, ytmUrl, anghamiUrl, browserUrl,
                     SmartRouter.classify(enriched, false, 0, null))
             }

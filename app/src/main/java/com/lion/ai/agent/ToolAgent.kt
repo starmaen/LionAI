@@ -298,6 +298,17 @@ object ToolAgent {
     /** مع المستوى المرحلي: أدوات المرحلة الحالية وحدها + هذه الأساسيات (الخطة والإنهاء والقراءة والتعديل). */
     internal val PHASE_ESSENTIALS = setOf("tools_schema", "todo_write", "task_complete", "file_read", "file_edit")
 
+    /**
+     * LION-MEDIA-ALL: وضع الوسائط بلا مراحل عمل؛ عند ضيق سياق المزود تُضغط القائمة إلى هذه
+     * الأدوات الجوهرية بدل «أدوات المرحلة الحالية» (الاستكشاف وحدها) التي كانت تُسقط
+     * image_generate وimage_edit وimage_ai وarabic_text فيقول المزود «أدوات الصور غير متاحة».
+     */
+    internal val MEDIA_ESSENTIALS = setOf(
+        "tools_schema", "media_search", "media_present", "media_info", "media_capabilities",
+        "image_generate", "image_ai", "image_edit", "image_read", "arabic_text",
+        "video_edit", "video_trim", "media_convert", "media_fetch"
+    )
+
     /** أدوات الاستطلاع النتائج المتطابقة منها لا تُقدّم شيئاً: التصعيد مبكر عند تكرارها (انظر حلقة التنفيذ). */
     internal val DISCOVERY_TOOLS = setOf(
         "tools_schema", "tools_groups", "github_repo_overview", "github_list_tree",
@@ -561,9 +572,9 @@ object ToolAgent {
         // المرحلة الحالية للمهمة: تتقدم مع أدوات المزود (استكشاف ← تعديل ← تحقق ← نشر)،
         // وتُرتَّب قائمة الأدوات في التعليمات حسبها في كل خطوة (انظر AiTools.ToolPhase).
         private var currentPhase = ToolPhase.DISCOVERY
-        private fun buildSystem(g: Set<ToolGroup>, only: Set<String>? = null): String = baseSystemPrompt + modeBlock +
+        private fun buildSystem(g: Set<ToolGroup>, only: Set<String>? = null, phase: ToolPhase? = currentPhase): String = baseSystemPrompt + modeBlock +
             AiTools.contextHint(contextText, prefs) + "\n\n" + PROMPT +
-            AiTools.spec(g, prefs, only, currentPhase, userRequest) +
+            AiTools.spec(g, prefs, only, phase, userRequest) +
             (if (provider in LOCAL_PROVIDERS) LOCAL_TOOL_HINT else "") + resumeBlock +
             (if (plansApply(chatMode)) "" else "\nوضع الوسائط: تجاهل تعليمات todo_write وtask_complete؛ نفّذ الأمر مباشرة وأجب بنتيجته بلا خطة ولا تقرير مرحلي.")
         // المزودات السحابية (خاصة المجانية) لها سقف سياق/معدّل: إن كبرت التعليمات نقلّص الأدوات للنواة
@@ -588,7 +599,16 @@ object ToolAgent {
             // هل وصلنا لآخر مستوى انضغاط (META فقط)؟ عندها يفقد النموذج رؤية قائمة الأدوات
             // ويظن أنها غير موجودة فيدّعي «لا أملك أدوات». نكتشفه لتحصين التعليمات برسالة تصحيحية.
             var metaOnlyTier = false
-            val base = fitSystem(
+            // LION-MEDIA-ALL: وضع الوسائط لا يستعمل المراحل؛ لا يجوز أن يُضغط إلى «أدوات المرحلة
+            // الحالية» (استكشاف فقط) فتُفقد أدوات إنشاء الصور وتعديلها. التدرّج هنا: كل الأدوات,
+            // ثم الحزمة المختصرة التي تحمل كل أدوات الوسائط, ثم جوهر الوسائط, ثم الإدارة فقط.
+            val base = if (!plansApply(chatMode)) fitSystem(
+                toolBudget,
+                { buildSystem(effectiveGroups, phase = null) },
+                { buildSystem(core, LEAN_TOOLS, phase = null) },
+                { buildSystem(core, MEDIA_ESSENTIALS, phase = null) },
+                { metaOnlyTier = true; buildSystem(setOf(ToolGroup.META), phase = null) }
+            ) else fitSystem(
                 toolBudget,
                 { buildSystem(effectiveGroups) },
                 { buildSystem(core) },
