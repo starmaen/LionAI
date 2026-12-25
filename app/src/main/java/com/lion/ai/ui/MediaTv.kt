@@ -199,6 +199,8 @@ internal fun TvMediaCard(url: String) {
                     }) { Text("↗ يوتيوب", color = Color(0xFF9A9A9A), fontSize = 11.sp) }
                 }
             }
+            // زرّا التنزيل والمشاركة ظاهران دائماً في بطاقة يوتيوب/الوسيط، لا في قائمة ⚙ وحدها.
+            MediaActions(resolved, compact = true)
         }
     }
 }

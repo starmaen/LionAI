@@ -22,7 +22,9 @@ object MediaGuide {
             "لأغنية/فيلم/مقطع: media_search ثم media_present (أو اكتب [[MEDIA:الرابط]]) لفتح شاشة التلفزيون؛ " +
             "ولتنزيل أغنية من يوتيوب: media_fetch what=audio، ولتحويل/ضغط/قص فيديو: media_convert، ولاستخراج الصوت منه: media_extract_audio، " +
             "وكل تنزيل يُنسخ تلقائياً إلى ذاكرة الهاتف (Download/LionAI)، ولنقل ملف موجود في المكتبة إليها: media_do بـ op=save_to_device وpath، " +
-            "وللترجمة والدبلجة: media_translate، وللتلخيص والفصول: media_summarize، وللمقاطع القصيرة: media_shorts، ولتنزيل دفعة/قائمة تشغيل: media_batch، وأي عملية أخرى: media_do. لا تعتذر عن تشغيل وسيط."
+            "وللترجمة والدبلجة: media_translate، وللتلخيص والفصول: media_summarize، وللمقاطع القصيرة: media_shorts، ولتنزيل دفعة/قائمة تشغيل: media_batch، " +
+            "ولكتابة نص عربي بخط مرفق للمخطوطات والشعارات والبوستات: arabic_text (list=true يعرض الخطوط)، " +
+            "ولإضافة مصادر وسائط مجانية إلى قاعدة المواقع: media_sites action=add، وأي عملية أخرى: media_do. لا تعتذر عن تشغيل وسيط."
 
     private val IMAGE_EXT = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "heic", "heif")
     private val VIDEO_EXT = setOf("mp4", "m4v", "mov", "webm", "mkv", "3gp")
