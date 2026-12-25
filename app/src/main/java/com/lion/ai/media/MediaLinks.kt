@@ -108,6 +108,15 @@ object MediaLinks {
     fun playlistId(url: String): String =
         queryParam(url, "list")?.takeIf { it.isNotBlank() } ?: ""
 
+    /** رابط المشغل الرسمي لمقطع ساوند كلاود، أو null لغيره. */
+    fun soundCloudEmbed(url: String): String? {
+        val uri = runCatching { java.net.URI(url.trim()) }.getOrNull() ?: return null
+        val host = uri.host?.lowercase()?.removePrefix("www.")?.removePrefix("m.") ?: return null
+        if (host != "soundcloud.com" || uri.path.orEmpty().trim('/').split('/').size < 2) return null
+        if (uri.path.startsWith("/search")) return null
+        return "https://w.soundcloud.com/player/?auto_play=true&url=" + java.net.URLEncoder.encode(url.trim(), "UTF-8")
+    }
+
     fun youTubeSearchUrl(query: String): String =
         "https://www.youtube.com/results?search_query=" +
             java.net.URLEncoder.encode(query.trim(), "UTF-8")

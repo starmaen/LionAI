@@ -68,9 +68,10 @@ object MediaTransfer {
                     if (!file.isFile) Result.Failed("الملف غير موجود")
                     else save(context, file)
                 }
-                ref?.needsEmbed == true -> {
-                    val file = MediaRunner.fetchWithYtDlp(context, resolved, audioOnly = false)
-                    if (file != null) save(context, file) else Result.Failed("تعذّر تنزيل يوتيوب — تحقّق من الشبكة وحاول مجدداً")
+                ref?.needsEmbed == true || MediaLinks.soundCloudEmbed(resolved) != null -> {
+                    val sound = MediaLinks.soundCloudEmbed(resolved) != null
+                    val file = MediaRunner.fetchWithYtDlp(context, resolved, audioOnly = sound)
+                    if (file != null) save(context, file) else Result.Failed("تعذّر التنزيل — تحقّق من الشبكة وحاول مجدداً")
                 }
                 resolved.startsWith("http://") || resolved.startsWith("https://") ->
                     enqueue(context, resolved) ?: fallbackDownload(context, resolved)

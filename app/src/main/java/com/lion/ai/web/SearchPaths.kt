@@ -49,7 +49,8 @@ object SearchPaths {
      * ToolAgent (حتى 4 دقائق) مع أن النتائج القابلة للتشغيل كانت تُجلب تلقائياً قبلها.
      */
     fun mediaAnswersDirectly(mode: ChatMode, hasImage: Boolean, prompt: String): Boolean =
-        mode == ChatMode.MEDIA && !hasImage && MediaAutoBlock.shouldBuild(prompt)
+        !hasImage && MediaAutoBlock.shouldBuild(prompt) &&
+            (mode == ChatMode.MEDIA || (mode == ChatMode.GENERAL && MediaAutoBlock.asksYouTube(prompt)))
 
     /**
      * مساعدة MCP التلقائية (قراءة روابط الرسالة + الاسترجاع): تعمل في كل المسارات ما عدا

@@ -234,7 +234,8 @@ object ContextProfiles {
                 // مجموعة MEDIA في الوضع العام — الطلب يوجَّه إلى وضع الميديا بدل تشتيت المسار السريع.
                 base.addAll(
                     detected.filter {
-                        it != ToolGroup.MEDIA && (it != ToolGroup.GITHUB || AiTools.githubReady(prefs))
+                        (it != ToolGroup.MEDIA || com.lion.ai.media.MediaAutoBlock.asksYouTube(text)) &&
+                            (it != ToolGroup.GITHUB || AiTools.githubReady(prefs))
                     }
                 )
             } else {
