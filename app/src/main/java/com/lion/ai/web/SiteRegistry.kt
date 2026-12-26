@@ -406,6 +406,21 @@ object SiteRegistry {
     private suspend fun collectSite(site: Site, query: String, limitPerSite: Int, sink: MutableList<WebSource>) {
         val focus = focusQuery(site, query)
         val tokens = queryTokens(focus)
+        // LION-SITE-ADAPTERS: طريقة مجرَّبة خاصة بالموقع أولاً.
+        val adapted = runCatching { SiteAdapters.search(site, query, limitPerSite) }.getOrNull()
+        if (!adapted.isNullOrEmpty()) {
+            sink.addAll(adapted)
+            return
+        }
+        // موقع يرفض الطلبات الآلية: لا ننتظر محاولات فاشلة.
+        if (SiteAdapters.isBlocked(site.domain)) return
+        if (site.category == "news" || site.category == "politics" || site.category == "sports") {
+            val news = runCatching { SiteAdapters.news(site, focus, limitPerSite) }.getOrDefault(emptyList())
+            if (news.isNotEmpty()) {
+                sink.addAll(news)
+                return
+            }
+        }
         val seen = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
         fun addLinks(page: WebTools.Page, from: String) {
             val ranked = page.links
