@@ -131,22 +131,25 @@ fun MediaPlayerScreen(
         if (settings.resume) MediaStore.positionFor(context, resolvedUrl) else 0L
     }
 
-    DisposableEffect(mode) {
-        val previous = activity?.requestedOrientation
+    // عرضي (افتراضي) أو طولي في ملء الشاشة؛ النافذتان الصغيرة والعريضة تتبعان الجهاز.
+    var portraitFull by remember(request) { mutableStateOf(false) }
+    DisposableEffect(mode, window, portraitFull) {
+        val previous = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         runCatching {
             activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             // الأفقي للفيديو فقط (يوتيوب/ملف). الصوت والصورة تبقى عمودياً — كان الصوت
             // يقلب الشاشة أفقياً بلا داعٍ فيبدو المشغل مكسوراً.
-            if (mode == MediaScreenMode.DIRECT || mode == MediaScreenMode.YOUTUBE) {
-                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            if (window == MediaWindowSize.FULL &&
+                (mode == MediaScreenMode.DIRECT || mode == MediaScreenMode.YOUTUBE)
+            ) {
+                activity?.requestedOrientation = if (portraitFull) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                    else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             }
         }
         onDispose {
             runCatching {
                 activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                if (previous != null && previous != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
-                    activity?.requestedOrientation = previous
-                }
+                activity?.requestedOrientation = previous
             }
         }
     }
@@ -195,6 +198,13 @@ fun MediaPlayerScreen(
                         "${modeLabel(mode)} · ${window.label} · اضغط للتبديل",
                         color = Color(0xFF8A8A8A), fontSize = 9.sp, maxLines = 1
                     )
+                }
+                if (window == MediaWindowSize.FULL &&
+                    (mode == MediaScreenMode.DIRECT || mode == MediaScreenMode.YOUTUBE)
+                ) {
+                    TextButton(onClick = { portraitFull = !portraitFull }) {
+                        Text("⟳", color = Color(0xFFEDEDED), fontSize = 16.sp)
+                    }
                 }
                 TextButton(onClick = { window = window.next() }) {
                     Text(window.icon, color = Color(0xFFEDEDED), fontSize = 16.sp)
@@ -408,6 +418,19 @@ internal fun YouTubeStage(
     val activity = context as? Activity
     var holder by remember { mutableStateOf<FrameLayout?>(null) }
     var fullscreenView by remember { mutableStateOf<android.view.View?>(null) }
+    var fullscreenCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+
+    fun exitFullscreen() {
+        val view = fullscreenView ?: return
+        fullscreenView = null
+        runCatching { (activity?.window?.decorView as? FrameLayout)?.removeView(view) }
+        runCatching { activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN) }
+        runCatching { fullscreenCallback?.onCustomViewHidden() }
+        fullscreenCallback = null
+    }
+
+    // زر الرجوع يخرج من التكبير أولاً.
+    BackHandler(enabled = fullscreenView != null) { exitFullscreen() }
     val embed = remember(url, startSec) {
         val id = MediaLinks.youtubeId(url)
         val list = MediaLinks.playlistId(url)
@@ -423,10 +446,7 @@ internal fun YouTubeStage(
     DisposableEffect(Unit) {
         onDispose {
             // لا صوت يبقى يعمل ولا عرض مكبَّر يبقى عالقاً بعد إغلاق الشاشة.
-            fullscreenView?.let { view ->
-                runCatching { (activity?.window?.decorView as? FrameLayout)?.removeView(view) }
-            }
-            runCatching { activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN) }
+            exitFullscreen()
         }
     }
 
@@ -505,6 +525,7 @@ internal fun YouTubeStage(
                                 if (view == null) return
                                 val decor = activity?.window?.decorView as? FrameLayout ?: return
                                 fullscreenView = view
+                                fullscreenCallback = callback
                                 view.layoutParams = FrameLayout.LayoutParams(
                                     FrameLayout.LayoutParams.MATCH_PARENT,
                                     FrameLayout.LayoutParams.MATCH_PARENT
@@ -513,17 +534,10 @@ internal fun YouTubeStage(
                                 runCatching {
                                     activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
                                 }
-                                callback?.onCustomViewHidden()
                             }
 
                             override fun onHideCustomView() {
-                                fullscreenView?.let { view ->
-                                    runCatching { (activity?.window?.decorView as? FrameLayout)?.removeView(view) }
-                                }
-                                fullscreenView = null
-                                runCatching {
-                                    activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
-                                }
+                                exitFullscreen()
                             }
                         }
                         webViewClient = object : WebViewClient() {
