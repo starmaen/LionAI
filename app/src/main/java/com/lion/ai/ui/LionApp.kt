@@ -1675,13 +1675,16 @@ fun LionApp() {
             ) {
                 toolStatus[chatId] = "🔎 أبحث عن نتائج تشغيل من مواقعك ويوتيوب…"
                 budgetedIo(com.lion.ai.media.MediaAutoBlock.TOTAL_BUDGET_MS + 500L, com.lion.ai.media.MediaAutoBlock.Built.EMPTY) {
-                    runCatching { com.lion.ai.media.MediaAutoBlock.buildFull(prefs, prompt, root = com.lion.ai.tools.FileTools.root(context)) }
+                    runCatching { com.lion.ai.media.MediaAutoBlock.buildFull(
+                        prefs, prompt, root = com.lion.ai.tools.FileTools.root(context),
+                        previous = history.lastOrNull { it.role == "user" && it.content != prompt }?.content.orEmpty()
+                    ) }
                         .getOrDefault(com.lion.ai.media.MediaAutoBlock.Built.EMPTY)
                 }
             } else com.lion.ai.media.MediaAutoBlock.Built.EMPTY
             val mediaAutoBlock = mediaBuilt.block
             // LION-MEDIA-DIRECT: وجدنا نتائج قابلة للتشغيل ⇒ الرد يُبنى محلياً فوراً بدل انتظار مزوّد.
-            val mediaDirect = mediaDirectQuery && mediaBuilt.picks.isNotEmpty()
+            val mediaDirect = mediaDirectQuery && (mediaBuilt.picks.isNotEmpty() || mediaBuilt.reply.isNotBlank())
             // LION-MEDIA-FALLBACK: الرد المحلي لا يُستخدم إلا إن وُجدت نتائج فعلية. إن عادت يوتيوب
             // والمواقع فارغة تُفتح حلقة الأدوات للمزوّد ليجرب media_search وlive_play وiptv_search
             // بدل أن يُستدعى بلا أدوات وسائط فيعتذر عن تقديم مقطع يوتيوب أو بث مباشر.
@@ -1817,7 +1820,7 @@ fun LionApp() {
                 emptyList()
             }
             var reply = if (mediaDirect) {
-                com.lion.ai.media.MediaAutoBlock.directReply(prompt, mediaBuilt.picks)
+                mediaBuilt.reply.ifBlank { com.lion.ai.media.MediaAutoBlock.directReply(prompt, mediaBuilt.picks) }
             } else ""
             var used: Route? = null
             var fallback: Pair<Route, String>? = null
