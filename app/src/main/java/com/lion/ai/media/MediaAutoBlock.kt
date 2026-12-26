@@ -116,7 +116,7 @@ object MediaAutoBlock {
     /** هل هذا الطلب يريد تشغيل وسائط فعلًا (فعل طلب + كلمة وسائط)؟ دالة نقية قابلة للاختبار. */
     fun shouldBuild(text: String): Boolean {
         val t = text.trim()
-        if (asksYouTube(t)) return true
+        if (asksYouTube(t) || PlatformSearch.isPlatformRequest(t)) return true
         if (t.length < 6 || t.length > 400 || t.contains("http") || t.contains("```")) return false
         val norm = com.lion.ai.agent.TextNorm.forMatch(t)
         // سؤال معلومات/مواعيد/نتائج/أخبار بلا فعل تشغيل صريح: بحث ويب عادي لا طلب وسائط.
@@ -139,16 +139,32 @@ object MediaAutoBlock {
         buildFull(prefs, prompt, ytLimit).block
 
     /** نتيجة البناء: الكتلة المحقونة للمزود + أفضل 2–3 بطاقات تُعرض على الشاشة مهما كان رد المزود. */
-    data class Built(val block: String, val picks: List<Pick>) {
+    data class Built(val block: String, val picks: List<Pick>, val reply: String = "") {
         companion object { val EMPTY = Built("", emptyList()) }
     }
 
     data class Pick(val title: String, val url: String, val fromYouTube: Boolean)
 
-    suspend fun buildFull(prefs: SharedPreferences, prompt: String, ytLimit: Int = 6, root: java.io.File? = null): Built {
+    suspend fun buildFull(prefs: SharedPreferences, prompt: String, ytLimit: Int = 6, root: java.io.File? = null, previous: String = ""): Built {
         val raw = com.lion.ai.web.WebGrounding.buildQuery(prompt)
-        val query = if (asksYouTube(prompt)) youTubeTopic(raw) else raw
-        if (query.isBlank()) return Built.EMPTY
+        if (raw.isBlank()) return Built.EMPTY
+        // منصة أو موقع مسمّى ⇒ نتائجه وحده، لا يوتيوب بدلاً منه.
+        val platform = PlatformSearch.named(prompt)
+        val site = if (platform == null && !asksYouTube(prompt)) {
+            PlatformSearch.namedSite(SiteRegistry.load(prefs), prompt)
+        } else null
+        if (platform != null || site != null) return buildNamed(prefs, prompt, previous, platform, site)
+        val query = PlatformSearch.youTubeQuery(prompt, if (asksYouTube(prompt)) youTubeTopic(raw) else raw)
+        val movie = query.startsWith("فيلم")
+        // منصات لها واجهة بحث: تُسأل لطلبات الأفلام إن فعّلها المستخدم (لا تحل محل يوتيوب).
+        val enabledDomains = SiteRegistry.enabledSites(SiteRegistry.load(prefs)).map { it.domain }
+        val extraJobs = listOf(PlatformSearch.Platform.DAILYMOTION, PlatformSearch.Platform.ARCHIVE)
+            .filter { p -> movie && enabledDomains.any { it.endsWith(p.domain) } }
+            .map { p ->
+                TimeBox.start(emptyList<Pick>()) {
+                    PlatformSearch.search(p, PlatformSearch.platformQuery(prompt), true, 2)
+                }
+            }
 
         val ytJob = TimeBox.start(emptyList<MediaBrowser.SearchHit>()) { MediaBrowser.search(query, ytLimit) }
         val siteJob = TimeBox.start(emptyList<WebSource>()) {
@@ -199,13 +215,49 @@ object MediaAutoBlock {
         val sounds = TimeBox.await(soundJob, TimeBox.remaining(end), emptyList())
         (channels + sounds).forEach { siteLines.append("• ").append(it.title).append("\n  ").append(MediaLinks.marker(it.url)).append('\n') }
 
+        val extras = extraJobs.flatMap { TimeBox.await(it, TimeBox.remaining(end), emptyList()) }
+        extras.forEach { siteLines.append("• ").append(it.title).append("\n  ").append(MediaLinks.marker(it.url)).append('\n') }
+
         if (siteLines.isBlank() && ytLines.isBlank()) return Built.EMPTY
         val picks = pickCards(
             yt = ytHits.map { Pick(it.title, it.url, true) },
-            sites = channels.take(1) + sounds.take(1) + previews.take(if (sounds.isEmpty()) 1 else 0) + siteHits.map { Pick(it.title.ifBlank { it.url }, it.url, false) },
+            sites = channels.take(1) + sounds.take(1) + extras.take(2) + previews.take(if (sounds.isEmpty()) 1 else 0) + siteHits.map { Pick(it.title.ifBlank { it.url }, it.url, false) },
             max = 4
         )
         return Built(render(query, siteLines.toString(), ytLines.toString()), picks)
+    }
+
+    private suspend fun buildNamed(
+        prefs: SharedPreferences,
+        prompt: String,
+        previous: String,
+        platform: PlatformSearch.Platform?,
+        site: SiteRegistry.Site?
+    ): Built {
+        val label = platform?.label ?: site!!.name
+        val own = site?.name.orEmpty()
+        // «من موقع فيميو» وحدها تعني موضوع الرسالة السابقة.
+        val subject = if (PlatformSearch.platformQuery(prompt, own).isBlank()) previous else prompt
+        val movie = subject.contains("فيلم") || subject.contains("افلام") || subject.contains("أفلام")
+        val query = if (platform != null) PlatformSearch.platformQuery(subject, own)
+            else PlatformSearch.title(subject, own).ifBlank { com.lion.ai.web.WebGrounding.buildQuery(subject) }
+        if (query.isBlank()) return Built("", emptyList(), "ماذا تريد أن أبحث عنه في $label؟ اذكر اسماً أو نوعاً.")
+        val job = TimeBox.start(emptyList<Pick>()) {
+            if (platform != null) PlatformSearch.search(platform, query, movie)
+            else SiteRegistry.sourcesFrom(site!!, query, 5, SITES_BUDGET_MS)
+                .filter { playableCandidate(it.url) }.map { Pick(it.title.ifBlank { it.url }, it.url, false) }
+        }
+        val picks = TimeBox.await(job, TOTAL_BUDGET_MS, emptyList()).distinctBy { it.url }.take(5)
+        val page = if (platform != null) PlatformSearch.searchPage(platform, query)
+            else SiteRegistry.searchUrl(site!!, query) ?: site.url
+        if (picks.isEmpty()) {
+            return Built("", emptyList(), "لم أستخرج من $label نتائج لـ«$query» تلقائياً. ابحث فيه مباشرة: $page")
+        }
+        val reply = buildString {
+            append("🎬 من ").append(label).append(" («").append(query).append("»):")
+            picks.forEach { append("\n\n🌐 ").append(it.title.take(90)).append('\n').append(MediaLinks.marker(it.url)) }
+        }
+        return Built(render(query, reply, ""), picks, reply)
     }
 
     private val LIVE_TV = Regex("(?<![\\p{L}])(?:ال)?(?:قناه|قناة|قنوات|بث|channel|live tv)(?![\\p{L}])", RegexOption.IGNORE_CASE)

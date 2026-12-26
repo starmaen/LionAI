@@ -357,6 +357,10 @@ object SiteRegistry {
         return runWave(rest.take(maxSites), query, limitPerSite, TimeBox.remaining(end))
     }
 
+    /** بحث في موقع واحد سمّاه المستخدم. */
+    suspend fun sourcesFrom(site: Site, query: String, limit: Int, budgetMs: Long): List<WebSource> =
+        runWave(listOf(site), query, limit, budgetMs)
+
     private suspend fun runWave(sites: List<Site>, query: String, limitPerSite: Int, budgetMs: Long): List<WebSource> {
         val sinks = sites.map { CopyOnWriteArrayList<WebSource>() }
         val jobs = sites.mapIndexed { index, site ->

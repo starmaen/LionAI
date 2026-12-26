@@ -156,6 +156,22 @@ private suspend fun mediaSearch(ctx: ToolContext, args: JSONObject): String {
     if (query.isEmpty()) throw IllegalArgumentException("المعامل query مطلوب (اسم الأغنية/الفيلم/الفيديو).")
     val limit = (args.optInt("limit", 8)).coerceIn(1, 15)
 
+    // منصة مسماة في الاستعلام ⇒ نتائجها وحدها.
+    com.lion.ai.media.PlatformSearch.named(query)?.let { platform ->
+        val topic = com.lion.ai.media.PlatformSearch.platformQuery(query).ifBlank { query }
+        val found = TimeBox.await(
+            TimeBox.start(emptyList<com.lion.ai.media.MediaAutoBlock.Pick>()) {
+                com.lion.ai.media.PlatformSearch.search(platform, topic, false, limit)
+            },
+            MEDIA_YT_BUDGET_MS, emptyList()
+        )
+        if (found.isEmpty()) {
+            return "لم تُستخرج نتائج من ${platform.label}. صفحة البحث: " +
+                com.lion.ai.media.PlatformSearch.searchPage(platform, topic)
+        }
+        return found.joinToString("\n", "🔎 نتائج ${platform.label}:\n") { it.title + "\n" + MediaLinks.marker(it.url) }
+    }
+
     // يوتيوب (واجهة youtubei بلا مفتاح: سريع ومضمون) ومواقع المستخدم يعملان معاً لا تباعاً.
     //
     // سبب الإصلاح (LION-TIMEBOX): كانت مواقع المستخدم تُسأل أولاً تسلسلاً بلا مهلة، ثم yt-dlp
