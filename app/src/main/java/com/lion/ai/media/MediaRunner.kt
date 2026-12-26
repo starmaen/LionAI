@@ -215,6 +215,7 @@ object MediaRunner {
      * يجرّب صيغاً متعددة ثم يعيد المحاولة بمشغّل جافاسكربت node؛ يعيد null عند الفشل مع سبب في [onStatus].
      */
     fun resolveStream(context: Context, url: String, onStatus: (String) -> Unit = {}): String? {
+        streamCache[url]?.let { (link, at) -> if (System.currentTimeMillis() - at < STREAM_TTL_MS) return link }
         onStatus("جارٍ تجهيز أداة التشغيل…")
         if (!ensure(context, YTDLP, 900)) {
             onStatus("تعذّر تثبيت yt-dlp — تحقق من الشبكة وفعّل بيئة Linux من أدوات المطوّر.")
@@ -227,24 +228,50 @@ object MediaRunner {
         }
         onStatus("جارٍ استخراج رابط البث…")
         var last = ""
-        fun attempt(): String? {
-            for (extra in YouTubeStreams.ATTEMPTS) {
-                val result = shell(context, YouTubeStreams.command(extra, MediaOps.quote(url)), 120)
-                val line = YouTubeStreams.pickUrl(result.output)
-                if (result.ok && line != null) return line
-                last = result.output.trim().takeLast(160)
+        // LION-FAST-STREAM: سقف كلي 60ث، وآخر صيغة نجحت تُجرَّب أولاً.
+        val deadline = System.currentTimeMillis() + RESOLVE_BUDGET_MS
+        val count = YouTubeStreams.ATTEMPTS.size
+        for (step in 0 until count) {
+            val left = ((deadline - System.currentTimeMillis()) / 1000).toInt()
+            if (left < 5) break
+            val index = (goodAttempt + step) % count
+            val result = shell(
+                context,
+                YouTubeStreams.command(YouTubeStreams.ATTEMPTS[index], MediaOps.quote(url)),
+                minOf(ATTEMPT_SEC, left)
+            )
+            val line = YouTubeStreams.pickUrl(result.output)
+            if (result.ok && line != null) {
+                goodAttempt = index
+                streamCache[url] = line to System.currentTimeMillis()
+                return line
             }
-            return null
+            last = result.output.trim().takeLast(160)
         }
-        attempt()?.let { return it }
-        // نسخة الحزمة قد تكون أقدم من تغييرات يوتيوب: حدّثها مع حزمة yt-dlp-ejs ثم أعد المحاولة.
-        onStatus("جارٍ تحديث yt-dlp ثم إعادة المحاولة…")
-        ShellTools.install(context, "python", 600)
-        if (shell(context, "pip install --break-system-packages -U 'yt-dlp[default]'", 600).ok) {
-            attempt()?.let { return it }
-        }
-        onStatus("تعذّر استخراج البث" + if (last.isNotBlank()) ": $last" else "")
+        // التحديث يستغرق دقائق: يجري في الخلفية مرة واحدة ولا يُبقي المستخدم منتظراً.
+        upgradeInBackground(context.applicationContext)
+        onStatus(
+            "تعذّر استخراج البث. يجري تحديث أداة التشغيل في الخلفية؛ أعد المحاولة بعد قليل أو افتح في يوتيوب." +
+                if (last.isNotBlank()) "\n$last" else ""
+        )
         return null
+    }
+
+    private const val STREAM_TTL_MS = 10 * 60_000L
+    private const val RESOLVE_BUDGET_MS = 60_000L
+    private const val ATTEMPT_SEC = 30
+    private val streamCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
+    @Volatile private var goodAttempt = 0
+    private val upgradeStarted = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun upgradeInBackground(context: Context) {
+        if (!upgradeStarted.compareAndSet(false, true)) return
+        Thread {
+            runCatching {
+                ShellTools.install(context, "python", 600)
+                shell(context, "pip install --break-system-packages -U 'yt-dlp[default]'", 600)
+            }
+        }.start()
     }
 
     /** ymDlp: معلومات فيديو بلا تنزيل (JSON). */

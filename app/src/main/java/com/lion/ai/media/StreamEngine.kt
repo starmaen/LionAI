@@ -274,6 +274,12 @@ object StreamEngine {
                 val file = cacheFile(root, cat)
                 val freshEnough = file.isFile && file.length() > 1024 &&
                     System.currentTimeMillis() - file.lastModified() < CACHE_TTL_MS
+                val usable = file.isFile && file.length() > 1024
+                if (!fresh && usable && !freshEnough) {
+                    // LION-FAST-STREAM: القائمة القديمة تُجيب فوراً وتُحدَّث في الخلفية.
+                    refreshInBackground(file, SOURCES[cat].orEmpty())
+                    return@withContext StreamKit.parseM3u(file.readText(), SOURCES[cat].orEmpty())
+                }
                 if (!fresh && freshEnough) {
                     return@withContext StreamKit.parseM3u(file.readText(), SOURCES[cat].orEmpty())
                 }
@@ -289,6 +295,19 @@ object StreamEngine {
                 }
                 StreamKit.parseM3u(text, url)
             }
+
+        private val refreshing = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+        private fun refreshInBackground(file: File, url: String) {
+            if (url.isBlank() || !refreshing.add(url)) return
+            Thread {
+                runCatching {
+                    val text = fetchText(url, "", MAX_LIST_BYTES)
+                    if (text != null && text.contains("#EXTINF")) file.writeText(text)
+                }
+                refreshing.remove(url)
+            }.start()
+        }
 
         /** يجلب عدة فئات ويدمجها بلا تكرار (المفتاح: tvg-id أو الاسم). */
         suspend fun catalog(root: File, categories: List<String>, fresh: Boolean = false): List<StreamKit.Channel> {
