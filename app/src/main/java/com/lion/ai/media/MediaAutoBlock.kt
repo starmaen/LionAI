@@ -26,7 +26,7 @@ object MediaAutoBlock {
     const val PREF_ENABLED = "media_auto_search"
 
     /** ميزانية مواقع المستخدم (تُقتطع النتائج الجزئية عند انتهائها). */
-    const val SITES_BUDGET_MS = 4_000L
+    const val SITES_BUDGET_MS = 7_000L
 
     /**
      * السقف الكلي لبناء الكتلة كلها. LION-MEDIA-DIRECT: خُفّض من 9ث إلى 6ث، لأن النتيجة
@@ -169,7 +169,7 @@ object MediaAutoBlock {
         val ytJob = TimeBox.start(emptyList<MediaBrowser.SearchHit>()) { MediaBrowser.search(query, ytLimit) }
         val siteJob = TimeBox.start(emptyList<WebSource>()) {
             SiteRegistry.sources(
-                prefs, query, limitPerSite = 2, maxSites = 3, budgetMs = SITES_BUDGET_MS - 500L,
+                prefs, query, limitPerSite = 2, maxSites = 8, budgetMs = SITES_BUDGET_MS - 500L,
                 categories = com.lion.ai.web.SearchRouter.mediaCategories(query)
             )
         }
@@ -190,7 +190,8 @@ object MediaAutoBlock {
         val end = System.currentTimeMillis() + TOTAL_BUDGET_MS
         // محركات البحث وصفحاتها والصفحة الرئيسية ليست وسائط تُشغَّل، ولو كانت ضمن فهرس المستخدم.
         val siteHits = TimeBox.await(siteJob, SITES_BUDGET_MS, emptyList())
-            .filter { playableCandidate(it.url) }.distinctBy { it.url }.take(6)
+            .filter { playableCandidate(it.url) }.distinctBy { it.url }
+            .let { spreadByHost(it) }.take(8)
         val ytHits = TimeBox.await(ytJob, TimeBox.remaining(end), emptyList())
 
         val siteLines = StringBuilder()
@@ -222,7 +223,7 @@ object MediaAutoBlock {
         val picks = pickCards(
             yt = ytHits.map { Pick(it.title, it.url, true) },
             sites = channels.take(1) + sounds.take(1) + extras.take(2) + previews.take(if (sounds.isEmpty()) 1 else 0) + siteHits.map { Pick(it.title.ifBlank { it.url }, it.url, false) },
-            max = 4
+            max = 6
         )
         return Built(render(query, siteLines.toString(), ytLines.toString()), picks)
     }
@@ -251,6 +252,10 @@ object MediaAutoBlock {
         val page = if (platform != null) PlatformSearch.searchPage(platform, query)
             else SiteRegistry.searchUrl(site!!, query) ?: site.url
         if (picks.isEmpty()) {
+            val domain = platform?.domain ?: site!!.domain
+            if (com.lion.ai.web.SiteAdapters.isBlocked(domain) && platform != PlatformSearch.Platform.SOUNDCLOUD) {
+                return Built("", emptyList(), "$label لا يسمح للتطبيق بقراءة نتائجه. افتح البحث فيه من هنا: $page")
+            }
             return Built("", emptyList(), "لم أستخرج من $label نتائج لـ«$query» تلقائياً. ابحث فيه مباشرة: $page")
         }
         val reply = buildString {
@@ -258,6 +263,17 @@ object MediaAutoBlock {
             picks.forEach { append("\n\n🌐 ").append(it.title.take(90)).append('\n').append(MediaLinks.marker(it.url)) }
         }
         return Built(render(query, reply, ""), picks, reply)
+    }
+
+    /** نتيجة من كل موقع أولاً ثم الثانية: لا يستأثر موقع واحد بالبطاقات. */
+    private fun spreadByHost(list: List<WebSource>): List<WebSource> {
+        val seen = HashMap<String, Int>()
+        return list.map { item ->
+            val host = item.url.substringAfter("://").substringBefore('/')
+            val round = seen.getOrDefault(host, 0)
+            seen[host] = round + 1
+            round to item
+        }.sortedBy { it.first }.map { it.second }
     }
 
     private val LIVE_TV = Regex("(?<![\\p{L}])(?:ال)?(?:قناه|قناة|قنوات|بث|channel|live tv)(?![\\p{L}])", RegexOption.IGNORE_CASE)
