@@ -49,7 +49,7 @@ object SearchPaths {
      * ToolAgent (حتى 4 دقائق) مع أن النتائج القابلة للتشغيل كانت تُجلب تلقائياً قبلها.
      */
     fun mediaAnswersDirectly(mode: ChatMode, hasImage: Boolean, prompt: String): Boolean =
-        !hasImage && MediaAutoBlock.shouldBuild(prompt) &&
+        !hasImage && MediaAutoBlock.isPlainPlayCommand(prompt) &&
             (mode == ChatMode.MEDIA || (mode == ChatMode.GENERAL && MediaAutoBlock.asksYouTube(prompt)))
 
     /**
