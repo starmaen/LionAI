@@ -130,7 +130,7 @@ object WebToolBridge {
         // عبر tools_schema/com.spec وداخل LEAN_TOOLS، فلا يفقد المزود الوصول إليهما.
         "web_search", "web_fetch", "web_research", "research_search", "news_search", "web_api",
                 "site_add", "site_list", "site_remove", "site_toggle", "site_search",
-        "image_generate", "image_ai", "web_images", "image_read", "image_edit", "video_edit", "audio_edit",
+        "image_generate", "image_ai", "web_images", "image_read", "image_edit", "video_edit", "video_fx", "audio_edit",
         "media_translate", "media_summarize", "media_shorts", "media_batch",
         // LION-MEDIA-ALL: أدوات الوسائط الناقصة من ترويسة مزودات الويب (الصفحات لا ترى system).
         "arabic_text", "media_convert", "media_extract_audio", "video_trim", "video_read",
