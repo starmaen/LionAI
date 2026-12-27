@@ -1671,7 +1671,7 @@ fun LionApp() {
                 (SearchPaths.mediaAuto(chatMode) ||
                     (chatMode == ChatMode.GENERAL && com.lion.ai.media.MediaAutoBlock.asksYouTube(prompt))) &&
                 com.lion.ai.media.MediaAutoBlock.enabled(prefs) &&
-                com.lion.ai.media.MediaAutoBlock.shouldBuild(prompt)
+                com.lion.ai.media.MediaAutoBlock.isPlainPlayCommand(prompt)
             ) {
                 toolStatus[chatId] = "🔎 أبحث عن نتائج تشغيل من مواقعك ويوتيوب…"
                 budgetedIo(com.lion.ai.media.MediaAutoBlock.TOTAL_BUDGET_MS + 500L, com.lion.ai.media.MediaAutoBlock.Built.EMPTY) {

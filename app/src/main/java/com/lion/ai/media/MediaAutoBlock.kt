@@ -128,6 +128,27 @@ object MediaAutoBlock {
         return PLAYABLE_WORD.containsMatchIn(norm) && t.length <= 60 && !t.contains('?') && !t.contains('؟')
     }
 
+    /** ما يدل على أن المستخدم يتكلم أو يطلب عملاً على ملف، لا تشغيلاً (الصيغ بعد TextNorm.forMatch). */
+    private val NOT_A_PLAY_COMMAND = Regex(
+        "(?<![\\p{L}])(?:و|ف)?(?:ال)?(?:عدل|عدلي|تعديل|تعدل|قص|اقص|قطع|دمج|ادمج|اضف|اضافه|احذف|حذف|حول|تحويل|اضغط|ضغط|" +
+            "ترجم|ترجمه|لخص|تلخيص|اشرح|شرح|صف|حلل|تحليل|اقرا|استخرج|صمم|اكتب|لون|الوان|فلتر|خلفيه|مونتاج|" +
+            "هذا|هذه|هاذا|المرفق|لماذا|ليش|كيف|لا|ما|مو|مش|ليس|بدون|لم|لن|ثم|" +
+            "edit|trim|cut|merge|convert|translate|explain|why|how|not)(?![\\p{L}])",
+        RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * LION-UNDERSTAND-FIRST: الأمر الوحيد الذي ينفّذه التطبيق من تلقائه هو أمر تشغيل صريح وقصير
+     * («شغل أغنية فيروز»). أي طلب آخر، ولو ذكر «فيديو» أو «أغنية»، يصل إلى المزود ليفهمه أولاً.
+     */
+    fun isPlainPlayCommand(text: String): Boolean {
+        val t = text.trim()
+        if (t.length > 90 || '\n' in t || "uploads/" in t || "media/" in t || !shouldBuild(t)) return false
+        val norm = com.lion.ai.agent.TextNorm.forMatch(t)
+        if (NOT_A_PLAY_COMMAND.containsMatchIn(norm)) return false
+        return asksYouTube(t) || PlatformSearch.isPlatformRequest(t) || STRONG_PLAY.containsMatchIn(norm)
+    }
+
     fun enabled(prefs: SharedPreferences): Boolean = prefs.getBoolean(PREF_ENABLED, true)
 
     /**
@@ -222,7 +243,7 @@ object MediaAutoBlock {
         if (siteLines.isBlank() && ytLines.isBlank()) return Built.EMPTY
         val picks = pickCards(
             yt = ytHits.map { Pick(it.title, it.url, true) },
-            sites = channels.take(1) + sounds.take(1) + extras.take(2) + previews.take(if (sounds.isEmpty()) 1 else 0) + siteHits.map { Pick(it.title.ifBlank { it.url }, it.url, false) },
+            sites = channels.take(1) + sounds.take(1) + extras.take(2) + previews.take(if (sounds.isEmpty()) 1 else 0) + siteHits.filter { isDirectMedia(it.url) }.map { Pick(it.title.ifBlank { it.url }, it.url, false) },
             max = 6
         )
         return Built(render(query, siteLines.toString(), ytLines.toString()), picks)
@@ -291,6 +312,11 @@ object MediaAutoBlock {
         "google", "bing", "duckduckgo", "yandex", "yahoo", "brave", "mojeek", "startpage", "ecosia"
     )
 
+    private val DIRECT_MEDIA = Regex("\\.(?:mp4|m3u8|mpd|webm|mp3|m4a|aac|ogg)(?:\\?.*)?$", RegexOption.IGNORE_CASE)
+
+    /** بطاقة التشغيل التلقائية لملف أو بث مباشر فقط؛ صفحات المواقع كثيراً ما لا تعمل في المشغّل. */
+    internal fun isDirectMedia(url: String): Boolean = DIRECT_MEDIA.containsMatchIn(url)
+
     /** يستبعد محركات البحث وصفحات النتائج والصفحات الرئيسية. دالة نقية. */
     internal fun playableCandidate(url: String): Boolean {
         val uri = runCatching { java.net.URI(url.trim().replace(" ", "%20")) }.getOrNull() ?: return false
@@ -324,6 +350,8 @@ object MediaAutoBlock {
     fun ensureCards(reply: String, picks: List<Pick>): String {
         if (picks.isEmpty() || reply.isBlank()) return reply
         if (reply.contains(MediaLinks.MARKER_OPEN) || reply.trimStart().startsWith("⚠️")) return reply
+        // المزود يسأل ليفهم الطلب: لا نلصق بطاقات تحت سؤاله.
+        if (reply.trimEnd().endsWith("؟") || reply.trimEnd().endsWith("?")) return reply
         return buildString {
             append(reply.trimEnd())
             append("\n\n")
@@ -382,6 +410,7 @@ object MediaAutoBlock {
                 "ولو كانت صفحة بث يستخرج التطبيق رابط البث الحقيقي منها ويشغّله حيًّا. " +
                 "قدّم 2 إلى 3 نتائج من مصادر مختلفة: يوتيوب مورد أساسي (نتيجة واحدة على الأقل منه) ثم نتيجة أو اثنتان من مواقع المستخدم، " +
                 "ولطلب فيلم/أغنية/مباراة اكتب العنوان المطابق بالضبط لا رابطًا مجردًا. " +
+                "إن لم يكن قصد المستخدم التشغيل فتجاهل هذه النتائج كلها وأجب عن طلبه. " +
                 "لا تعتذر عن التشغيل ولا تقل إنك لا تستطيع؛ وإن لم تُطابق أي نتيجة الطلب فقل ذلك بوضوح واقترح صياغة أخرى."
         )
     }.trim()
