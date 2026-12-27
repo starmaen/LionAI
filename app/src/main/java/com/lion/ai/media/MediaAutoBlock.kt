@@ -146,7 +146,8 @@ object MediaAutoBlock {
         if (t.length > 90 || '\n' in t || "uploads/" in t || "media/" in t || !shouldBuild(t)) return false
         val norm = com.lion.ai.agent.TextNorm.forMatch(t)
         if (NOT_A_PLAY_COMMAND.containsMatchIn(norm)) return false
-        return asksYouTube(t) || PlatformSearch.isPlatformRequest(t) || STRONG_PLAY.containsMatchIn(norm)
+        return asksYouTube(t) || PlatformSearch.isPlatformRequest(t) || STRONG_PLAY.containsMatchIn(norm) ||
+            norm.startsWith("عرض ")
     }
 
     fun enabled(prefs: SharedPreferences): Boolean = prefs.getBoolean(PREF_ENABLED, true)

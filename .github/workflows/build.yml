@@ -170,10 +170,12 @@ jobs:
 
     - name: Run unit tests
       run: |
-        ./gradlew :app:testDebugUnitTest --console=plain > g.log 2>&1 || {
-          grep -E '^e: |FAILED' g.log | head -8 | while read -r l; do echo "::error::$l"; done
-          grep -h -A3 '<failure' app/build/test-results/testDebugUnitTest/*.xml | head -8 | while read -r l; do echo "::error::$l"; done
-          exit 1; }
+        set -o pipefail
+        ./gradlew testDebugUnitTest --stacktrace 2>&1 | tee /tmp/unit-tests.log
+
+    # LION-CI-SPEED: تقرير Lint وتغطية Kover صارا في quality.yml (يعملان بالتوازي بعد دمج main وأسبوعياً):
+    # كانا يضيفان نحو 15 دقيقة (Kover وحده 11 دقيقة لأنه يعيد تشغيل كل الاختبارات) إلى مسار بناء APK
+    # بلا أي فائدة لمن ينتظر الملف. بناء APK الآن: ترجمة، اختبارات، توقيع، فحوص — وفقط.
 
     - name: Report failing tests
       if: failure()
