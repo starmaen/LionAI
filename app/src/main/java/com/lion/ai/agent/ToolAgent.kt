@@ -286,7 +286,7 @@ object ToolAgent {
         "mcp_call", "mcp_find", "mcp_list_tools", "mcp_servers",
         "web_search", "news_search", "web_fetch", "web_images", "image_generate", "image_read",
         // LION-MEDIA-LINK: تعديل الصورة وقص الفيديو من مجموعة MEDIA — يجب أن يريا المزود المقيّد أيضاً.
-        "image_edit", "image_ai", "video_edit", "audio_edit", "video_trim", "video_read",
+        "image_edit", "image_ai", "video_edit", "video_fx", "audio_edit", "video_trim", "video_read",
         "media_translate", "media_summarize", "media_shorts", "media_batch",
                 "site_add", "site_list", "site_remove", "site_toggle", "site_search",
         "media_present", "media_search", "media_fetch", "media_download", "media_library", "media_do",
@@ -310,7 +310,7 @@ object ToolAgent {
     internal val MEDIA_ESSENTIALS = setOf(
         "tools_schema", "media_search", "media_present", "media_info", "media_capabilities", "media_library",
         "image_generate", "image_ai", "image_edit", "image_read", "arabic_text",
-        "video_edit", "video_trim", "audio_edit", "video_read", "media_convert", "media_extract_audio",
+        "video_edit", "video_fx", "video_trim", "audio_edit", "video_read", "media_convert", "media_extract_audio",
         "media_fetch", "media_download", "media_do", "media_sites", "live_play", "iptv_search",
         "site_search", "site_list", "web_search", "web_images", "web_fetch", "news_search"
     )
