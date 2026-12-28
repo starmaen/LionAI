@@ -16,6 +16,14 @@ class DshLocalTest {
     }
 
     @Test
+    fun geminiKeySelectsGeminiServer() {
+        val base = DshLocal.baseFor("AIzaTest", DshLocal.DEFAULT_URL)
+        assertTrue(base.contains("generativelanguage"))
+        assertEquals("gemini-3.5-flash", DshLocal.modelFor(base, "deepseek-flash"))
+        assertEquals("https://x.test/v1", DshLocal.baseFor("AIzaTest", "https://x.test/v1/"))
+    }
+
+    @Test
     fun configStripsChatPath() {
         val yaml = DshLocal.config("https://x.test/v1/chat/completions", "m")
         assertTrue(yaml.contains("apiKeyEnv: LION_DSH_KEY"))

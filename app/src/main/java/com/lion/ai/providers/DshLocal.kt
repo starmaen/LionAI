@@ -23,6 +23,19 @@ object DshLocal {
 
     data class Outcome(val sessionId: String, val text: String, val reason: String)
 
+    private const val GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
+
+    /** مفتاح Gemini مع العنوان الافتراضي يُوجَّه إلى Gemini تلقائياً. */
+    internal fun baseFor(apiKey: String, url: String): String {
+        val clean = url.trim().trimEnd('/').removeSuffix("/chat/completions")
+        val gemini = apiKey.startsWith("AIza") || apiKey.startsWith("AQ.")
+        return if (gemini && (clean.isBlank() || clean == DEFAULT_URL)) GEMINI_URL else clean.ifBlank { DEFAULT_URL }
+    }
+
+    /** اسم DeepSeek الافتراضي لا يصلح لخادم آخر. */
+    internal fun modelFor(base: String, model: String): String =
+        if (base == GEMINI_URL && !model.startsWith("gemini")) "gemini-3.5-flash" else model
+
     /** التعديل والتنفيذ يحتاجان كلمة إذن صريحة؛ غيرها قراءة فقط. */
     internal fun canWrite(message: String): Boolean {
         val words = message.split(Regex("[^\\p{L}\\p{M}]+"))
@@ -87,6 +100,7 @@ object DshLocal {
         history: List<ChatTurn>, chatId: String
     ): String {
         val context = ContextHolder.require()
+        val base = baseFor(apiKey, baseUrl)
         WebSessionService.hold(context)
         try {
             install()?.let { return it }
@@ -100,7 +114,7 @@ object DshLocal {
                 "export PATH=/workspace/tools/node/bin:\$PATH " +
                 "LION_DSH_KEY=${quote(apiKey)} " +
                 "DSH_PERMISSION_MODE=${if (write) "danger-full-access" else "read-only"}; " +
-                "mkdir -p \"\$DSH_HOME\" && printf %s ${quote(config(baseUrl, model))} > \"\$DSH_HOME/cordis.patch.yml\" && " +
+                "mkdir -p \"\$DSH_HOME\" && printf %s ${quote(config(base, modelFor(base, model)))} > \"\$DSH_HOME/cordis.patch.yml\" && " +
                 "printf %s ${quote(task)} | dsh headless --json" +
                 (session?.let { " --session-id ${quote(it)}" } ?: "")
             val process = LinuxEnv.start(context, script, root)
