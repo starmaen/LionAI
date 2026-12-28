@@ -62,6 +62,14 @@ object ProviderProbe {
         if (info.needsAccountId && account.isBlank()) {
             return finish(prefs, id, State.FAIL, "Account ID ناقص", model)
         }
+        if (id == DshLocal.ID) {
+            // فحص المفتاح والعنوان فقط؛ تشغيل الوكيل هنا يبدأ تثبيتاً طويلاً بلا رد.
+            return runCatching { LlmClient.listModels(id, key, account) }.fold(
+                { if (it.isEmpty()) finish(prefs, id, State.FAIL, "لا نماذج من الخادم", model)
+                  else finish(prefs, id, State.OK, "", model) },
+                { finish(prefs, id, State.FAIL, it.message ?: "تعذر الاتصال", model) }
+            )
+        }
         val probe = "أجب بكلمة واحدة فقط: تم"
         val reply = runCatching {
             var r = LlmClient.ask(probe, key, id, emptyList(), model, account, readTimeoutMs = 12_000, via = Channel.DIRECT)

@@ -19,6 +19,13 @@ internal fun LlmClient.listModels(provider: String, rawKey: String, accountId: S
                 idsOf(json.optJSONArray("data"), "id").sortedWith(compareByDescending<String> { it.startsWith("free/") }.thenBy { it })
             }
             "opencode-local" -> OpenCodeLocal.listModels()
+            DshLocal.ID -> {
+                requireKey(apiKey)
+                val base = DshLocal.baseFor(apiKey, endpoint(DshLocal.ID, DshLocal.DEFAULT_URL))
+                idsOf(getJson("$base/models", bearer).optJSONArray("data"), "id")
+                    .map { it.removePrefix("models/") }
+                    .filterNot { id -> listOf("embedding", "tts", "image", "audio", "live").any { it in id } }
+            }
             "opencode", "opencode-go", "opencode-console" -> {
                 val headers = if (apiKey.isNotBlank()) bearer else emptyMap()
                 val bases = when (provider) {
