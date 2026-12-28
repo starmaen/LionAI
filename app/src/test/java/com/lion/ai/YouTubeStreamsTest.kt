@@ -29,4 +29,11 @@ class YouTubeStreamsTest {
         assertTrue(YouTubeStreams.isHls("https://manifest.googlevideo.com/api/manifest/hls_playlist/a/index.m3u8"))
         assertFalse(YouTubeStreams.isDash("https://r1.googlevideo.com/videoplayback?sig=abmpdc"))
     }
+
+    @Test fun separateVideoAndAudioLinksAreBothKept() {
+        assertEquals("https://v\nhttps://a", YouTubeStreams.pickUrl("WARNING x\nhttps://v\nhttps://a\n"))
+        assertEquals("https://v", YouTubeStreams.pickUrl("https://v"))
+        assertEquals(null, YouTubeStreams.pickUrl("ERROR: Requested format is not available"))
+        assertTrue(YouTubeStreams.FORMAT.contains("bv*[height<=720]+ba"))
+    }
 }

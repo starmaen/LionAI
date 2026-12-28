@@ -1435,9 +1435,80 @@ fun LionApp() {
         browserUrl: String?,
         kind: TaskKind,
         replaceIndex: Int? = null,
-        forcePrecise: Boolean = false
+        forcePrecise: Boolean = false,
+        understood: Boolean = false
     ) {
         if (loadingChats[chatId] == true) return
+        // LION-MEDIA-BRAIN: في وضع الوسائط يُفهم الطلب أولاً، ثم يُنفَّذ أو يكمل في المسار العادي.
+        if (!understood && image == null && ChatRepository.modeOf(prefs, chatId) == ChatMode.MEDIA &&
+            com.lion.ai.media.MediaAutoBlock.enabled(prefs) && !prompt.contains("http") && prompt.length <= 300
+        ) {
+            loadingChats[chatId] = true
+            toolStatus[chatId] = "…"
+            scope.launch {
+                val self = currentCoroutineContext()[Job]
+                if (self != null) chatJobs[chatId] = self
+                val brain = com.lion.ai.media.MediaBrain
+                val previous = history.lastOrNull { it.role == "user" && it.content != prompt }?.content.orEmpty()
+                var answer: String? = null
+                try {
+                    val plan = brain.obvious(prompt) ?: run {
+                        val route = RoutePolicy.appPlan(prefs, TaskKind.FAST, AnswerMode.read(prefs), chatId, ChatMode.MEDIA)
+                            .firstOrNull { !WebChatRuntime.handles(it.provider) }
+                        val raw = route?.let {
+                            withContext(Dispatchers.IO) {
+                                runCatching {
+                                    LlmClient.ask(
+                                        message = "الرسالة السابقة: " + previous.take(200) + "\nالرسالة: " + prompt,
+                                        apiKey = keyOf(it.provider),
+                                        provider = it.provider,
+                                        history = emptyList(),
+                                        modelOverride = it.model,
+                                        accountId = accountId(),
+                                        systemPrompt = brain.SYSTEM,
+                                        readTimeoutMs = 8_000,
+                                        chatModeHint = ChatMode.DIRECT,
+                                        via = it.via
+                                    )
+                                }.getOrNull()
+                            }
+                        }
+                        raw?.let { brain.parse(it) } ?: brain.fallback(prompt)
+                    }
+                    val root = com.lion.ai.tools.FileTools.root(context)
+                    answer = when (plan.intent) {
+                        com.lion.ai.media.MediaBrain.Intent.CLARIFY -> plan.ask
+                        com.lion.ai.media.MediaBrain.Intent.PLAY -> {
+                            toolStatus[chatId] = brain.announce(plan)
+                            withContext(Dispatchers.IO) { brain.play(prefs, prompt, plan, root, previous) }
+                        }
+                        com.lion.ai.media.MediaBrain.Intent.LIVE -> {
+                            toolStatus[chatId] = brain.announce(plan)
+                            withContext(Dispatchers.IO) { brain.live(plan, root) }
+                        }
+                        else -> null
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    answer = null
+                } finally {
+                    toolStatus.remove(chatId)
+                    loadingChats[chatId] = false
+                    if (chatJobs[chatId] === self) chatJobs.remove(chatId)
+                }
+                val text = answer
+                if (text == null) {
+                    runChat(chatId, prompt, history, image, ytUrl, ytmUrl, anghamiUrl, browserUrl, kind,
+                        replaceIndex, forcePrecise, understood = true)
+                } else {
+                    val message = Message(text, false, via = "Lion AI")
+                    val replaced = replaceIndex != null && replaceInChat(chatId, replaceIndex, message)
+                    if (!replaced) appendToChat(chatId, message)
+                }
+            }
+            return
+        }
         if (ChatRepository.modeOf(prefs, chatId) == ChatMode.DIRECT) {
             runDirect(chatId, prompt, { history }, image, kind, replaceIndex)
             return
@@ -1456,7 +1527,7 @@ fun LionApp() {
         val manualMode = RoutePolicy.isManual(prefs)
         // LION-MEDIA-DIRECT: طلب تشغيل وسائط في وضع الميديا لا يحتاج مزوّداً في المسار الأول:
         // التطبيق يجلب النتائج القابلة للتشغيل من يوتيوب ومواقع المستخدم ويعرضها بنفسه.
-        val mediaDirectQuery = SearchPaths.mediaAnswersDirectly(chatMode, image != null, prompt)
+        val mediaDirectQuery = !understood && SearchPaths.mediaAnswersDirectly(chatMode, image != null, prompt)
         if (!manualMode && !com.lion.ai.agent.AutoProviderPool.isValid(prefs) && !mediaDirectQuery) {
             appendToChat(chatId, Message("⚠️ اختر من 5 إلى 10 مزودين للوضع التلقائي من سهم اختيار المزود، أو استخدم الوضع اليدوي.", false))
             return
@@ -1667,7 +1738,7 @@ fun LionApp() {
             // مستقل عن «البحث الموثّق» بإعداده الخاص (media_auto_search، مفعّل افتراضياً).
             // LION-PATH-SPLIT: هذه الكتلة مسار الميديا — لا تعمل من الوضع العام (تأخّر 6 ثوانٍ
             // على سؤال عادي)، بل من وضع الميديا فقط؛ العام يحصل على إشارة انتقال بدلها.
-            val mediaBuilt = if (image == null &&
+            val mediaBuilt = if (image == null && !understood &&
                 (SearchPaths.mediaAuto(chatMode) ||
                     (chatMode == ChatMode.GENERAL && com.lion.ai.media.MediaAutoBlock.asksYouTube(prompt))) &&
                 com.lion.ai.media.MediaAutoBlock.enabled(prefs) &&

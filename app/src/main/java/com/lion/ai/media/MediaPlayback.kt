@@ -66,6 +66,7 @@ object MediaPlayback {
 
     private val fallbackTried = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     @Volatile private var player: ExoPlayer? = null
+    @Volatile private var sources: DefaultMediaSourceFactory? = null
     @Volatile private var app: Context? = null
     @Volatile private var state = State()
     private val listeners = CopyOnWriteArrayList<(State) -> Unit>()
@@ -111,6 +112,7 @@ object MediaPlayback {
             }
         }
         val mediaSources = DefaultMediaSourceFactory(DefaultDataSource.Factory(appContext, withReferer))
+        sources = mediaSources
         val created = ExoPlayer.Builder(appContext).setMediaSourceFactory(mediaSources).build().apply {
             setHandleAudioBecomingNoisy(true)   // فصل السماعات يوقف الصوت (سلوك متوقع)
             // التركيز الصوتي: الإيقاف المؤقت عند مكالمات/موسيقى تطبيق آخر، واستئناف بعدها —
@@ -231,14 +233,24 @@ object MediaPlayback {
      */
     fun playStream(context: Context, key: String, streamUrl: String, title: String = "", startSec: Int = 0): Boolean {
         val exo = ensure(context)
-        val item = androidx.media3.common.MediaItem.Builder().setUri(streamUrl).apply {
+        fun item(link: String) = androidx.media3.common.MediaItem.Builder().setUri(link).apply {
             // نوع المحتوى الصريح يمنع تشجّع المُختبِر على بثوث HLS/DASH المكتوبة بلا امتداد واضح.
             when {
-                YouTubeStreams.isHls(streamUrl) -> setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8)
-                YouTubeStreams.isDash(streamUrl) -> setMimeType(androidx.media3.common.MimeTypes.APPLICATION_MPD)
+                YouTubeStreams.isHls(link) -> setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8)
+                YouTubeStreams.isDash(link) -> setMimeType(androidx.media3.common.MimeTypes.APPLICATION_MPD)
             }
         }.build()
-        exo.setMediaItem(item)
+        val links = streamUrl.split('\n')
+        val factory = sources
+        if (links.size > 1 && factory != null) {
+            exo.setMediaSource(
+                androidx.media3.exoplayer.source.MergingMediaSource(
+                    factory.createMediaSource(item(links[0])), factory.createMediaSource(item(links[1]))
+                )
+            )
+        } else {
+            exo.setMediaItem(item(links[0]))
+        }
         if (startSec > 0) exo.seekTo(startSec * 1000L)
         exo.prepare()
         exo.playWhenReady = true
