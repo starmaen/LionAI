@@ -74,7 +74,8 @@ object DshLocal {
         val result = LinuxEnv.run(
             context,
             "apk add --no-cache nodejs npm git build-base python3 linux-headers && " +
-                "npm install -g @deepseek-ai/dsh@$VERSION && command -v dsh",
+                "npm install -g @deepseek-ai/dsh@$VERSION --prefix /workspace/tools/node && " +
+                "export PATH=/workspace/tools/node/bin:$PATH && command -v dsh",
             1800
         )
         return if (result.ok) null else "⚠️ فشل تثبيت DeepSeek Harness:\n" + result.output.takeLast(1500)
@@ -96,6 +97,7 @@ object DshLocal {
             val root = FileTools.root(context)
             val write = canWrite(message)
             val script = "export DSH_HOME=\"\$HOME/.dsh-lion\" DSH_TELEMETRY_MODE=DISABLED " +
+                "export PATH=/workspace/tools/node/bin:$PATH " +
                 "LION_DSH_KEY=${quote(apiKey)} " +
                 "DSH_PERMISSION_MODE=${if (write) "danger-full-access" else "read-only"}; " +
                 "mkdir -p \"\$DSH_HOME\" && printf %s ${quote(config(baseUrl, model))} > \"\$DSH_HOME/cordis.patch.yml\" && " +
