@@ -47,7 +47,7 @@ class WebSessionService : Service() {
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setContentTitle("Lion AI")
-            .setContentText("جلسة الويب تعمل — بانتظار رد الموقع")
+            .setContentText("مهمة تعمل — بانتظار الرد")
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -82,13 +82,41 @@ class WebSessionService : Service() {
         private const val CHANNEL = "lion_web_session"
         private const val ID = 7411
 
+        private var webActive = false
+        private var agentHolds = 0
+
+        /** إبقاء التطبيق حياً أثناء عمل وكيل طويل، حتى والشاشة مطفأة. */
+        @Synchronized
+        fun hold(context: Context) {
+            agentHolds++
+            launch(context)
+        }
+
+        @Synchronized
+        fun release(context: Context) {
+            if (agentHolds > 0) agentHolds--
+            if (agentHolds == 0 && !webActive) halt(context)
+        }
+
+        @Synchronized
         fun start(context: Context) {
+            webActive = true
+            launch(context)
+        }
+
+        @Synchronized
+        fun stop(context: Context) {
+            webActive = false
+            if (agentHolds == 0) halt(context)
+        }
+
+        private fun launch(context: Context) {
             runCatching {
                 ContextCompat.startForegroundService(context, Intent(context, WebSessionService::class.java))
             }
         }
 
-        fun stop(context: Context) {
+        private fun halt(context: Context) {
             runCatching { context.stopService(Intent(context, WebSessionService::class.java)) }
         }
     }

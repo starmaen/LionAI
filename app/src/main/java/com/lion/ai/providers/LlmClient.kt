@@ -412,6 +412,9 @@ object LlmClient {
                     provider, message, apiKey, model, turns, image, systemPrompt
                 )
                 "opencode-local" -> OpenCodeLocal.chat(message, model, turns, image, systemPrompt, chatId)
+                DshLocal.ID -> DshLocal.chat(
+                    message, apiKey, endpoint(DshLocal.ID, DshLocal.DEFAULT_URL), model, turns, chatId
+                )
                 "apinex" -> callOpenAiCompatible(
                     endpoint("apinex", "https://api.apinex.bond/v1/chat/completions"), apiKey, model, turns, message,
                     maxTokens = LLM_OPENAI_MAX_TOKENS, image = image, systemPrompt = systemPrompt

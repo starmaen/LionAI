@@ -1953,7 +1953,7 @@ fun LionApp() {
                     routeBudget
                 ).toInt()
                 // Web providers share ToolAgent execution and permission gates.
-                var agentResult = if (agentRequested && (!WebChatRuntime.handles(route.provider) || WebToolBridge.enabled(prefs))) {
+                var agentResult = if (agentRequested && route.provider != com.lion.ai.providers.DshLocal.ID && (!WebChatRuntime.handles(route.provider) || WebToolBridge.enabled(prefs))) {
                     withContext(Dispatchers.IO) {
                         runCatching {
                             ToolAgent.run(
