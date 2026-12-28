@@ -142,6 +142,18 @@ val BUILTIN_PROVIDERS = listOf(
         )
     ),
     ProviderInfo(
+        id = DshLocal.ID,
+        label = "DeepSeek Harness (وكيل محلي)",
+        tagline = "وكيل برمجة كامل داخل بيئة Linux المدمجة — يعمل على مساحة عمل التطبيق",
+        docsUrl = "https://github.com/deepseek-ai/deepseek-harness",
+        defaultModel = "deepseek-flash",
+        free = false,
+        shortName = "Harness",
+        endpoint = DshLocal.DEFAULT_URL,
+        modelHint = "البرنامج مجاني والنموذج حسب مفتاحك. للمجاني ضع في «عنوان وسيط» خادماً متوافقاً مع OpenAI (OpenRouter أو Gemini أو OmniRoute) ومفتاحه واسم الموديل. أول رسالة تثبّت الوكيل وقد تطول. اكتب «نفذ» للسماح بالتعديل.",
+        models = listOf("deepseek-flash")
+    ),
+    ProviderInfo(
         id = "opencode-local",
         label = "OpenCode Local (البيئة)",
         tagline = "عميل OpenCode الرسمي داخل Alpine — كل المزودات المرتبطة به",

@@ -498,11 +498,18 @@ object ToolAgent {
         readOnly: Boolean = false,
         /** شرح النموذج بين الأدوات («سأقرأ الملف الآن…») يصل إلى المحادثة كرسالة فعلية لا في مسار التنفيذ وحده. */
         onNarration: ((String) -> Unit)? = null
-    ): Result = AgentLoop(
+    ): Result {
+        com.lion.ai.web.WebSessionService.hold(context)
+        try {
+        return AgentLoop(
         context, prefs, prompt, apiKey, provider, model, accountId, history, baseSystemPrompt,
         groups, contextText, timeoutMs, session, providerLabel, onProgress, chatMode,
         forceExecution, via, TaskRequestStore.resolve(prefs, session?.chatId.orEmpty(), userRequest), readOnly, onNarration
     ).execute()
+        } finally {
+            com.lion.ai.web.WebSessionService.release(context)
+        }
+    }
 
     /**
      * حالة الوكيل وحلقة أدواته في صنف مستقل: كل الدوال أعضاء صغيرة بحالتها في حقول،
