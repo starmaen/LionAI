@@ -33,7 +33,7 @@ object MediaAutoBlock {
      * تُعرض الآن مباشرة في الدردشة (بلا انتظار مزوّد)، فتجاوز الميزانية يعني قطع كل شيء
      * وإرجاع فارغ بينما نتائج يوتيوب جاهزة.
      */
-    const val TOTAL_BUDGET_MS = 10_000L
+    const val TOTAL_BUDGET_MS = 15_000L
 
     /**
      * أفعال طلب تشغيل/مشاهدة/استماع/تنزيل — الطلب التعبيري ما بعدها لا يحتاج نتائج جاهزة.
@@ -347,11 +347,10 @@ object MediaAutoBlock {
             append("🎬 نتائج «").append(query.ifBlank { prompt.trim() }.take(80))
                 .append("» — اختر ما تريد تشغيله:")
             if (picks.none { it.fromYouTube }) {
-                append("\n\nلم يردّ بحث يوتيوب في الوقت المحدد. ابحث فيه مباشرة: ")
-                    .append(MediaLinks.youTubeSearchUrl(query.ifBlank { prompt.trim() }))
-            }
-            if (SongPreviews.wants(prompt)) {
-                append("\n\nابحث في ساوند كلاود: ").append(SoundCloudSearch.searchUrl(SongPreviews.term(query)))
+                append("\n\nتعذّر بحث يوتيوب")
+                if (MediaBrowser.lastError.isNotBlank()) append(" (").append(MediaBrowser.lastError).append(')')
+                append(". افتح نتائجه من هنا:\n")
+                    .append(MediaBrowser.searchPage(query.ifBlank { prompt.trim() }))
             }
             picks.forEach { p ->
                 append("\n\n")

@@ -38,15 +38,12 @@ object MediaBrowser {
         return try {
             connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         } catch (e: Exception) {
+            lastError = e.javaClass.simpleName
             ""
         } finally {
             runCatching { connection.disconnect() }
         }
     }
-
-        /** سياق عميل ANDROID: احتياط يعمل حين يرفض عميل WEB أو يعيد صفحة موافقة. */
-    private const val YOUTUBEI_ANDROID_CONTEXT =
-        """{"context":{"client":{"clientName":"ANDROID","clientVersion":"19.09.37","androidSdkVersion":30,"hl":"ar","gl":"SA"}},"query":"%s"}"""
 
     /** استدعاء POST واحد لواجهة youtubei مع ترويسات العميل المطلوبة (بلا مفتاح). */
     private fun fetchYouTubeiOnce(
@@ -73,26 +70,60 @@ object MediaBrowser {
             connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         } catch (e: Exception) {
+            lastError = e.javaClass.simpleName
             ""
         } finally {
             runCatching { connection.disconnect() }
         }
     }
 
-    /**
-     * استدعاء youtubei بعميلين: WEB أولاً ثم ANDROID احتياطاً. يعيد أول رد يحوي نتائج فيديو.
-     * سبب الإصلاح: عميل WEB وحده كان يفشل على بعض الشبكات فيرجع "" → صفر نتائج → اعتذار المزود.
-     */
-    private fun fetchYouTubei(query: String, timeoutMs: Int = 8_000): String {
-        val web = fetchYouTubeiOnce(
-            YOUTUBEI_CONTEXT.format(query), "1", "2.20240701.00.00", timeoutMs
-        )
-        if (web.contains("videoRenderer")) return web
-        val android = fetchYouTubeiOnce(
-            YOUTUBEI_ANDROID_CONTEXT.format(query), "3", "19.09.37", timeoutMs
-        )
-        if (android.contains("videoRenderer")) return android
-        return web.ifBlank { android }
+    /** سبب آخر فشل للبحث، ليُعرض للمستخدم بدل رسالة عامة. */
+    @Volatile var lastError: String = ""
+        private set
+
+    private const val DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+    private const val SEARCH_WAIT_MS = 13_000L
+
+    private fun fetchYouTubei(query: String): String = fetchYouTubeiOnce(
+        YOUTUBEI_CONTEXT.format(org.json.JSONObject.quote(query).drop(1).dropLast(1)),
+        "1", "2.20240701.00.00", 12_000
+    )
+
+    /** نسخة سطح المكتب من صفحة النتائج (نسخة الجوال لا تحوي أي videoId). */
+    private fun fetchResultsPage(query: String): String {
+        val connection = (URL(MediaLinks.youTubeSearchUrl(query)).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 12_000
+            readTimeout = 12_000
+            setRequestProperty("User-Agent", DESKTOP_UA)
+            setRequestProperty("Accept-Language", "ar,en;q=0.8")
+            setRequestProperty("Cookie", "SOCS=CAI")
+        }
+        return try {
+            connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } catch (e: Exception) {
+            lastError = e.javaClass.simpleName
+            ""
+        } finally {
+            runCatching { connection.disconnect() }
+        }
+    }
+
+    /** يستخرج النتائج من ytInitialData داخل صفحة النتائج. دالة نقية. */
+    internal fun parseResultsPage(html: String, limit: Int = 8): List<SearchHit> {
+        val json = html.substringAfter("var ytInitialData = ", "").substringBefore(";</script>")
+        return parseYouTubei(json, limit)
+    }
+
+    private fun searchViaTool(query: String, limit: Int): List<SearchHit> {
+        val context = runCatching { com.lion.ai.data.ContextHolder.require() }.getOrNull() ?: return emptyList()
+        if (!MediaRunner.has(context, MediaRunner.YTDLP)) return emptyList()
+        val command = "yt-dlp --flat-playlist --no-warnings --print '%(id)s|%(title)s' " +
+            MediaOps.quote("ytsearch$limit:$query")
+        return com.lion.ai.tools.ShellTools.exec(context, command, 12).output.lineSequence().mapNotNull { line ->
+            val id = line.substringBefore('|').trim()
+            val title = line.substringAfter('|', "").trim()
+            if (MediaLinks.isVideoId(id) && title.isNotEmpty()) SearchHit(id, title) else null
+        }.toList()
     }
 
     /** عنوان وقناة الفيديو من oEmbed (بلا مفاتيح، خفيف جداً). */
@@ -142,29 +173,31 @@ object MediaBrowser {
     }
 
     /**
-     * بحث سريع في يوتيوب بلا مفتاح ولا أداة، ويُستخدم كاحتياط حين لا يتوفر yt-dlp.
-     *
-     * سبب الإصلاح (الاتصال باليوتيوب «مفقود»): الطريق القديم كان يجلب
-     * `youtube.com/results?search_query=…` فيعيد يوتيوب تحويلاً 302 إلى صفحة جوال/موافقة
-     * تعتمد على جافاسكربت فلا يُوجد فيها «videoId» إطلاقاً → صفر نتائج → يعتذر المزود.
-     * الطريق الآن أولاً: واجهة youtubei الداخلية (تعمل من التطبيق وتعيد العناوين والقنوات
-     * مباشرة، مُختبَرة فعلياً تعيد 20 نتيجة لطلب «فيلم عادل إمام»)، وإن فشلت نعود للطريقة القديمة.
+     * بحث يوتيوب بلا مفتاح: ثلاثة طرق تعمل معاً (youtubei، صفحة النتائج، yt-dlp إن وُجد)
+     * ويُؤخذ أول طريق يعيد نتائج؛ كانت المحاولات المتتالية تستهلك المهلة قبل وصول الاحتياط.
      */
     fun search(query: String, limit: Int = 8): List<SearchHit> {
         val clean = query.trim()
         if (clean.isEmpty()) return emptyList()
-        // 1) youtubei: نتائج فورية بعناوين حقيقية وقنواتها.
-        val viaApi = runCatching { parseYouTubei(fetchYouTubei(clean), limit) }.getOrDefault(emptyList())
-        if (viaApi.isNotEmpty()) return viaApi
-        // 2) احتياط: صفحة نتائج يوتيوب (قد تعمل على بعض الشبكات) + oEmbed للعناوين.
-        val body = fetch(MediaLinks.youTubeSearchUrl(clean), 9000)
-        if (body.isBlank()) return emptyList()
-        val ids = LinkedHashSet<String>()
-        Regex("\"videoId\"\\s*:\\s*\"([A-Za-z0-9_-]{11})\"").findAll(body).forEach { ids += it.groupValues[1] }
-        return ids.take(limit).map { id ->
-            val info = youTubeInfo(id)
-            SearchHit(id, info.titleOrId, info.author)
+        lastError = ""
+        val routes: List<() -> List<SearchHit>> = listOf(
+            { parseYouTubei(fetchYouTubei(clean), limit) },
+            { parseResultsPage(fetchResultsPage(clean), limit) },
+            { searchViaTool(clean, limit) }
+        )
+        val results = java.util.concurrent.LinkedBlockingQueue<List<SearchHit>>()
+        routes.forEach { route ->
+            Thread { results.put(runCatching(route).getOrDefault(emptyList())) }
+                .apply { isDaemon = true }.start()
         }
+        val end = System.currentTimeMillis() + SEARCH_WAIT_MS
+        repeat(routes.size) {
+            val left = (end - System.currentTimeMillis()).coerceAtLeast(0L)
+            val hits = results.poll(left, java.util.concurrent.TimeUnit.MILLISECONDS)
+            if (!hits.isNullOrEmpty()) return hits
+        }
+        if (lastError.isEmpty()) lastError = "لا نتائج خلال المهلة"
+        return emptyList()
     }
 
     /**
