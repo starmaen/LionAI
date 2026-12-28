@@ -460,12 +460,12 @@ internal fun YouTubeStage(
     val webViewVersion = remember {
         runCatching { android.webkit.WebView.getCurrentWebViewPackage()?.versionName }.getOrNull().orEmpty()
     }
-    // مؤقّت كشف الصمت: إن لم يرد مشغّل يوتيوب بنجاح ولا بخطأ خلال 20 ثانية (سكربت محجوب، WebView قديم، الشبكة)
+    // مؤقّت كشف الصمت: إن لم يرد مشغّل يوتيوب بنجاح ولا بخطأ خلال 10 ثوانٍ (سكربت محجوب، WebView قديم، الشبكة)
     // نُظهر ذلك صراحةً بدل شاشة سوداء بلا رسالة.
     LaunchedEffect(ytError) { if (ytError != 0) onFailed?.invoke(ytError) }
     LaunchedEffect(requested) {
         ytReady = false
-        kotlinx.coroutines.delay(20_000)
+        kotlinx.coroutines.delay(10_000)
         if (!ytReady && ytError == 0) ytError = -3
     }
 
@@ -600,7 +600,7 @@ internal fun YouTubeStage(
                 101, 150, 153 -> "صاحب الفيديو يمنع تشغيله داخل التطبيقات"
                 100 -> "الفيديو محذوف أو خاص"
                 -1 -> "تعذّر الاتصال بيوتيوب (تحقق من الإنترنت)"
-                -3 -> "مشغّل يوتيوب لم يستجب خلال 20 ثانية (سكربت محجوب أو WebView قديم أو شبكة بطيئة)"
+                -3 -> "مشغّل يوتيوب لم يستجب خلال 10 ثوانٍ (سكربت محجوب أو WebView قديم أو شبكة بطيئة)"
                 else -> "تعذّر تشغيل الفيديو (كود $ytError)"
             } + "\n[كود $ytError · WebView ${webViewVersion.ifBlank { "؟" }}]"
             Column(

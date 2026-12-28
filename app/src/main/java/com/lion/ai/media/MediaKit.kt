@@ -32,7 +32,6 @@ object MediaKit {
         GENERATE_IMAGE("generate_image", "توليد صورة", Asset.IMAGE, listOf("image_generate")),
         EDIT_IMAGE("edit_image", "تعديل صورة", Asset.IMAGE, listOf("image_edit")),
         EDIT_VIDEO("edit_video", "مونتاج وتعديل فيديو (دمج، موسيقى، نص، سرعة، علامة مائية، GIF، إطار)", Asset.VIDEO, listOf("video_edit")),
-        VIDEO_FX("video_fx", "مؤثرات سينمائية: ألوان وLUT وكروما وانتقالات وترجمة وتثبيت وخفض الموسيقى", Asset.VIDEO, listOf("video_fx")),
         EDIT_AUDIO("edit_audio", "تعديل الصوت (قص، دمج، مزج، مستوى، تلاشي، تسريع، عكس، تنقية)", Asset.AUDIO, listOf("audio_edit")),
         TEXT_ART("text_art", "كتابة نص عربي بخط مرفق للمخطوطات والشعارات والبوستات", Asset.IMAGE, listOf("arabic_text")),
         MEDIA_SOURCES("media_sources", "إضافة مصادر وسائط مجانية إلى قاعدة المواقع", Asset.ANY, listOf("media_sites")),
