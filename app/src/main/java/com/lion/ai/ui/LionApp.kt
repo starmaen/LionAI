@@ -1480,7 +1480,7 @@ fun LionApp() {
                         com.lion.ai.media.MediaBrain.Intent.CLARIFY -> plan.ask
                         com.lion.ai.media.MediaBrain.Intent.PLAY -> {
                             toolStatus[chatId] = brain.announce(plan)
-                            withContext(Dispatchers.IO) { brain.play(prefs, prompt, plan, root, previous) }
+                            withContext(Dispatchers.IO) { brain.play(context, prefs, prompt, plan, root, previous) }
                         }
                         com.lion.ai.media.MediaBrain.Intent.LIVE -> {
                             toolStatus[chatId] = brain.announce(plan)

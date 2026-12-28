@@ -88,19 +88,38 @@ object MediaBrain {
         return picks.filter { p -> p.fromYouTube || words.isEmpty() || words.any { it in TextNorm.forMatch(p.title) } }
     }
 
-    suspend fun play(prefs: SharedPreferences, prompt: String, plan: Plan, root: File, previous: String): String {
+    suspend fun play(
+        context: android.content.Context, prefs: SharedPreferences, prompt: String, plan: Plan,
+        root: File, previous: String
+    ): String {
         // الموقع أو المنصة المسمّاة تبقى في نص المستخدم؛ غير ذلك نبحث بالموضوع المفهوم وحده.
         val keepOriginal = MediaAutoBlock.asksYouTube(prompt) || PlatformSearch.isPlatformRequest(prompt) ||
             MediaAutoBlock.isPlainPlayCommand(prompt)
         val request = if (keepOriginal) prompt else "شغل " + plan.query
         val built = MediaAutoBlock.buildFull(prefs, request, root = root, previous = previous)
         if (built.reply.isNotBlank()) return built.reply
-        val picks = relevant(built.picks, plan.query)
+        var picks = relevant(built.picks, plan.query)
+        // يوتيوب لم يصل ضمن ميزانية البناء المشتركة: ابحث فيه وحده بمهلة أطول، ثم عبر yt-dlp.
+        if (picks.none { it.fromYouTube } && !PlatformSearch.isPlatformRequest(prompt)) {
+            val hits = youTube(context, plan.query)
+            picks = hits.map { MediaAutoBlock.Pick(it.title, it.url, true) } + picks
+        }
         if (picks.isEmpty()) {
-            return "لم أجد نتيجة قابلة للتشغيل لـ«${plan.query}». ابحث مباشرة: " +
-                MediaLinks.youTubeSearchUrl(plan.query) + "\nأو اذكر اسم الأغنية أو الفنان بدقة أكثر."
+            val why = MediaBrowser.lastError.ifBlank { "لا رد خلال المهلة" }
+            return "تعذّر الوصول إلى بحث يوتيوب الآن (السبب: $why). المشكلة في الاتصال لا في اسم الأغنية.\n" +
+                "ابحث مباشرة: " + MediaLinks.youTubeSearchUrl(plan.query)
         }
         return "▶️ هذه نتائج «${plan.query}»:\n" + MediaAutoBlock.directReply(request, picks).substringAfter('\n')
+    }
+
+    private suspend fun youTube(context: android.content.Context, query: String): List<MediaBrowser.SearchHit> {
+        val direct = TimeBox.await(
+            TimeBox.start(emptyList<MediaBrowser.SearchHit>()) { MediaBrowser.search(query, 5) }, 25_000L, emptyList()
+        )
+        if (direct.isNotEmpty() || !MediaRunner.has(context, "yt-dlp")) return direct
+        val command = "yt-dlp --flat-playlist --no-warnings --print '%(id)s\t%(title)s' " +
+            MediaOps.quote("ytsearch5:$query")
+        return MediaBrowser.parseYtDlpSearch(MediaRunner.run(context, command, "yt-dlp", 40).output)
     }
 
     /** لا يعرض إلا قنوات ردّت فعلاً. null إن لم توجد قناة بهذا الاسم (يكمل المزود بأدواته). */
