@@ -832,28 +832,6 @@
   "connector": null
  },
  {
-  "name": "video_fx",
-  "group": "media",
-  "args": {
-   "op": "grade",
-   "path": "uploads/clip.mp4",
-   "with": "",
-   "look": "cinematic",
-   "brightness": 0,
-   "contrast": 1,
-   "saturation": 1,
-   "gamma": 1,
-   "key_color": "0x00FF00",
-   "similarity": 0.18,
-   "blend": 0.08,
-   "transition": "fade",
-   "seconds": 1
-  },
-  "description": "مؤثرات سينمائية على الفيديو: op=grade تصحيح ألوان (look: cinematic/warm/cool/vintage/bw/vivid)، lut ملف cube. في with، chroma إزالة خلفية خضراء واستبدالها بـwith، transition انتقال من path إلى with (fade/wipeleft/dissolve)، fade، subtitles حرق ترجمة srt من with، stabilize، denoise، sharpen، reverse، duck موسيقى with تنخفض تحت الكلام، loudness، scopes صورة مقاييس الإشارة عند الثانية seconds، contact_sheet لوحة 12 لقطة؛ النتيجة في media/ والأصل لا يتغيّر",
-  "write": true,
-  "connector": null
- },
- {
   "name": "audio_edit",
   "group": "media",
   "args": {

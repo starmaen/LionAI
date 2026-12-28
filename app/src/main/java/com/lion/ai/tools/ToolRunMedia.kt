@@ -42,7 +42,6 @@ internal suspend fun AiTools.aiRunMedia(ctx: ToolContext, name: String, args: JS
     "media_sites" -> MediaSites.run(ctx, args)
     "video_edit" -> MediaStudio.videoEdit(ctx, args)
     "audio_edit" -> MediaStudio.audioEdit(ctx, args)
-    "video_fx" -> FilmTools.run(ctx, args)
     else -> null
 }
 
@@ -590,7 +589,7 @@ private suspend fun mediaDo(ctx: ToolContext, args: JSONObject): String {
             MediaKit.Op.LIBRARY -> mediaLibrary(ctx, args)
             MediaKit.Op.CAPABILITIES -> mediaCapabilities(ctx)
             MediaKit.Op.GENERATE_IMAGE, MediaKit.Op.EDIT_IMAGE, MediaKit.Op.READ_IMAGE, MediaKit.Op.READ_VIDEO,
-            MediaKit.Op.EDIT_VIDEO, MediaKit.Op.EDIT_AUDIO, MediaKit.Op.VIDEO_FX ->
+            MediaKit.Op.EDIT_VIDEO, MediaKit.Op.EDIT_AUDIO ->
                 "هذه العملية أداة مستقلة: استعمل " + (MediaKit.toolFor(op, AiTools.knownToolNames()) ?: op.id) + " مباشرة (نفس المعاملات: path/prompt)."
             MediaKit.Op.TEXT_ART -> ArabicText.run(ctx, args)
             MediaKit.Op.MEDIA_SOURCES -> MediaSites.run(ctx, args)

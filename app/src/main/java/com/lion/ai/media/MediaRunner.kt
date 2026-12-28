@@ -248,22 +248,10 @@ object MediaRunner {
             }
             last = result.output.trim().takeLast(160)
         }
-        // السبب الغالب نسخة yt-dlp قديمة: حدّثها الآن مرة واحدة في الجلسة وأعد المحاولة، لا في الخلفية.
-        if (upgradeStarted.compareAndSet(false, true)) {
-            onStatus("أداة التشغيل قديمة — أحدّثها الآن (مرة واحدة، قد تستغرق دقائق)…")
-            if (runCatching { upgradeYtDlp(context, 300) }.getOrDefault(false)) {
-                onStatus("جارٍ استخراج رابط البث بالأداة المحدَّثة…")
-                val result = shell(context, YouTubeStreams.command(YouTubeStreams.ATTEMPTS.first(), MediaOps.quote(url)), 60)
-                val line = YouTubeStreams.pickUrl(result.output)
-                if (result.ok && line != null) {
-                    streamCache[url] = line to System.currentTimeMillis()
-                    return line
-                }
-                last = result.output.trim().takeLast(160)
-            }
-        }
+        // التحديث يستغرق دقائق: يجري في الخلفية مرة واحدة ولا يُبقي المستخدم منتظراً.
+        upgradeInBackground(context.applicationContext)
         onStatus(
-            "تعذّر استخراج البث. أعد المحاولة أو افتح في يوتيوب." +
+            "تعذّر استخراج البث. يجري تحديث أداة التشغيل في الخلفية؛ أعد المحاولة بعد قليل أو افتح في يوتيوب." +
                 if (last.isNotBlank()) "\n$last" else ""
         )
         return null
@@ -275,6 +263,16 @@ object MediaRunner {
     private val streamCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
     @Volatile private var goodAttempt = 0
     private val upgradeStarted = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun upgradeInBackground(context: Context) {
+        if (!upgradeStarted.compareAndSet(false, true)) return
+        Thread {
+            runCatching {
+                ShellTools.install(context, "python", 600)
+                shell(context, "pip install --break-system-packages -U 'yt-dlp[default]'", 600)
+            }
+        }.start()
+    }
 
     /** ymDlp: معلومات فيديو بلا تنزيل (JSON). */
     fun youtubeInfo(context: Context, url: String): String {

@@ -206,7 +206,6 @@ object AiTools {
         Def("image_edit", ToolGroup.MEDIA, """{"path":"uploads/photo.jpg","ops":[{"op":"resize","max_side":1024},{"op":"crop","x":0,"y":0,"width":500,"height":500},{"op":"rotate","degrees":90},{"op":"flip","axis":"h"},{"op":"grayscale"},{"op":"brightness","value":20},{"op":"contrast","value":10},{"op":"text","text":"Lion AI","x":20,"y":60,"size":48,"color":"#FFFFFF"}],"output":{"format":"jpg","quality":90}}""", "تعديل صورة من مساحة العمل بسلسلة عمليات (resize/crop/rotate/flip/grayscale/brightness/contrast/text/blur/sharpen/sepia/invert/round/border/flatten وoverlay/merge بصورة ثانية عبر حقل image) أو تحويل صيغتها (jpg/png/webp)؛ تحفظ النتيجة في media/ وتعرضها في الدردشة والأصل لا يتغيّر. لتغيير الخلفية/الملابس بالذكاء الاصطناعي: استخدم خادم MCP مختصاً أو صف الطلب في image_generate"),
         Def("video_trim", ToolGroup.MEDIA, """{"path":"uploads/clip.mp4","start_ms":0,"end_ms":10000}""", "قص مقطع من فيديو بلا إعادة ترميز (start_ms/end_ms، وend_ms=0 حتى النهاية) وحفظه في media/ وعرضه في الدردشة؛ القص يبدأ من أقرب إطار مفتاحي والأصل لا يتغيّر"),
         Def("video_edit", ToolGroup.MEDIA, """{"path":"uploads/clip.mp4","start_ms":0,"end_ms":0,"speed":1.0,"rotate":0,"flip":"","crop":"","max_side":0,"text":"","audio":"","audio_volume":1.0,"mix":false,"mute":false,"volume":1.0,"image":"","watermark_pos":"bottom-right","format":"mp4"}""", "استوديو الفيديو (ffmpeg): مونتاج كامل بتمريرة واحدة — دمج عدة مقاطع عبر paths، قص (start_ms/end_ms)، سرعة، تدوير/قلب، قصّ إطار، تصغير، نص متراكب، علامة مائية (image)، إضافة موسيقى (audio) أو مزجها (mix) أو كتم، مستوى صوت، تحويل GIF، واستخراج إطار صورة عبر frame_ms؛ النتيجة في media/ والأصل لا يتغيّر", true),
-        Def("video_fx", ToolGroup.MEDIA, """{"op":"grade","path":"uploads/clip.mp4","with":"","look":"cinematic","brightness":0,"contrast":1,"saturation":1,"gamma":1,"key_color":"0x00FF00","similarity":0.18,"blend":0.08,"transition":"fade","seconds":1}""", "مؤثرات سينمائية على الفيديو: op=grade تصحيح ألوان (look: cinematic/warm/cool/vintage/bw/vivid)، lut ملف cube. في with، chroma إزالة خلفية خضراء واستبدالها بـwith، transition انتقال من path إلى with (fade/wipeleft/dissolve)، fade، subtitles حرق ترجمة srt من with، stabilize، denoise، sharpen، reverse، duck موسيقى with تنخفض تحت الكلام، loudness، scopes صورة مقاييس الإشارة عند الثانية seconds، contact_sheet لوحة 12 لقطة؛ النتيجة في media/ والأصل لا يتغيّر", true),
         Def("audio_edit", ToolGroup.MEDIA, """{"path":"media/song.mp3","start_ms":0,"end_ms":0,"volume":1.0,"fade_in_ms":0,"fade_out_ms":0,"speed":1.0,"reverse":false,"normalize":false,"effect":"","format":"mp3","bitrate":"192k"}""", "استوديو الصوت (ffmpeg): قص، دمغ عدة ملفات عبر paths أو مزجها معاً (mix=true)، مستوى صوت، تلاشي دخول/خروج، تسريع/إبطاء، عكس، تسوية loudnorm، تأثيرات (bass/treble/echo/reverb/clean)، وتحويل صيغة (mp3/m4a/wav/flac/ogg)؛ النتيجة في media/ والأصل لا يتغيّر", true),
         // ===== الوسائط الشاملة: عرض/بحث/تنزيل/تحويل/استخراج/مكتبة (تعمل مع أي مزود) =====
         Def("media_capabilities", ToolGroup.MEDIA, "{}", "جدول قدرات الوسائط الفعلية على هذا الجهاز (ما يعمل، حالة ffmpeg/yt-dlp، ومعرّفات media_do) — ابدأ به إن لم تتأكد من الأداة المناسبة"),
@@ -571,7 +570,7 @@ object AiTools {
         "file_read", "file_edit", "list_dir", "repo_map", "web_search", "github_repo_overview",
                 "media_present", "media_do", "media_capabilities", "mcp_find", "mcp_call",
         // LION-MEDIA-STUDIO: أدوات التعديل الثلاث تبقى ظاهرة للوكيل في كل خطوة فلا يعتذر عن المونتاج.
-        "image_edit", "video_edit", "video_fx", "audio_edit",
+        "image_edit", "video_edit", "audio_edit",
         // توليد وتعديل ودمج الصور بالذكاء الاصطناعي: لا يسقطه اقتطاع Top-K في محادثات الميديا.
         "image_ai",
         // LION-MEDIA-PIN: أدوات الوسائط التي اشتكى المستخدم من غيابها تُثبَّت هنا فلا يقتطعها
@@ -1427,7 +1426,6 @@ object AiTools {
         "video_read" to listOf("path"),
         "image_edit" to listOf("path"),
         "video_trim" to listOf("path"),
-        "video_fx" to listOf("op", "path"),
         "pdf_info" to listOf("path"),
         "pdf_read" to listOf("path"),
         "pdf_split" to listOf("path", "pages"),
