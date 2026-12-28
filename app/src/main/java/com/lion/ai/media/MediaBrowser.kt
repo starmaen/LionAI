@@ -20,6 +20,10 @@ object MediaBrowser {
         val url: String get() = MediaLinks.watchUrl(id)
     }
 
+    /** سبب آخر فشل شبكي للبحث، ليُعرض للمستخدم بدل «لم أجد». */
+    @Volatile var lastError: String = ""
+        private set
+
     private const val UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36"
 
     /** عميل البحث الداخلي لليوتيوب (youtubei/v1/search) — بلا مفتاح، ويعيد العناوين مباشرة. */
@@ -38,6 +42,7 @@ object MediaBrowser {
         return try {
             connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         } catch (e: Exception) {
+            lastError = e.javaClass.simpleName + " " + (runCatching { connection.responseCode }.getOrNull()?.toString() ?: "")
             ""
         } finally {
             runCatching { connection.disconnect() }
@@ -73,6 +78,7 @@ object MediaBrowser {
             connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         } catch (e: Exception) {
+            lastError = e.javaClass.simpleName + " " + (runCatching { connection.responseCode }.getOrNull()?.toString() ?: "")
             ""
         } finally {
             runCatching { connection.disconnect() }
@@ -85,15 +91,24 @@ object MediaBrowser {
      */
     private fun fetchYouTubei(query: String, timeoutMs: Int = 8_000): String {
         val web = fetchYouTubeiOnce(
-            YOUTUBEI_CONTEXT.format(query), "1", "2.20240701.00.00", timeoutMs
+            YOUTUBEI_CONTEXT.format(jsonSafe(query)), "1", "2.20240701.00.00", timeoutMs
         )
-        if (web.contains("videoRenderer")) return web
+        if (parseYouTubei(web, 1).isNotEmpty()) return web
         val android = fetchYouTubeiOnce(
-            YOUTUBEI_ANDROID_CONTEXT.format(query), "3", "19.09.37", timeoutMs
+            YOUTUBEI_ANDROID_CONTEXT.format(jsonSafe(query)), "3", "19.09.37", timeoutMs
         )
-        if (android.contains("videoRenderer")) return android
+        if (parseYouTubei(android, 1).isNotEmpty()) return android
         return web.ifBlank { android }
     }
+
+    private fun jsonSafe(s: String): String = s.replace("\\", " ").replace("\"", " ").replace("\n", " ")
+
+    /** سطور «معرّف<TAB>عنوان» من yt-dlp. */
+    internal fun parseYtDlpSearch(output: String): List<SearchHit> = output.lineSequence().mapNotNull { line ->
+        val id = line.substringBefore('\t').trim()
+        val title = line.substringAfter('\t', "").trim()
+        if (MediaLinks.isVideoId(id) && title.isNotEmpty()) SearchHit(id, title) else null
+    }.toList()
 
     /** عنوان وقناة الفيديو من oEmbed (بلا مفاتيح، خفيف جداً). */
     fun youTubeInfo(videoId: String): YouTubeInfo {
@@ -152,6 +167,7 @@ object MediaBrowser {
      */
     fun search(query: String, limit: Int = 8): List<SearchHit> {
         val clean = query.trim()
+        lastError = ""
         if (clean.isEmpty()) return emptyList()
         // 1) youtubei: نتائج فورية بعناوين حقيقية وقنواتها.
         val viaApi = runCatching { parseYouTubei(fetchYouTubei(clean), limit) }.getOrDefault(emptyList())
@@ -179,7 +195,7 @@ object MediaBrowser {
         walkVideoRenderers(root).forEach { v ->
             val id = v.optString("videoId").trim()
             if (!MediaLinks.isVideoId(id)) return@forEach
-            val title = firstText(v.optJSONObject("title"))
+            val title = firstText(v.optJSONObject("title")).ifBlank { firstText(v.optJSONObject("headline")) }
             val channel = firstText(v.optJSONObject("ownerText"))
                 .ifBlank { firstText(v.optJSONObject("longBylineText")) }
                 .ifBlank { firstText(v.optJSONObject("shortBylineText")) }
@@ -188,12 +204,15 @@ object MediaBrowser {
         return hits.take(limit)
     }
 
+    private val RENDERERS = listOf("videoRenderer", "compactVideoRenderer", "videoWithContextRenderer")
+
     /** يمشي شجرة JSON و يجمع كل كائن videoRenderer بالترتيب. */
     private fun walkVideoRenderers(node: Any?): List<org.json.JSONObject> {
         val out = mutableListOf<org.json.JSONObject>()
         when (node) {
             is org.json.JSONObject -> {
-                node.optJSONObject("videoRenderer")?.let { out += it }
+                // عميل ANDROID يعيد compactVideoRenderer / videoWithContextRenderer لا videoRenderer.
+                RENDERERS.forEach { name -> node.optJSONObject(name)?.let { out += it } }
                 node.keys().forEach { key -> out += walkVideoRenderers(node.opt(key)) }
             }
             is org.json.JSONArray -> {
