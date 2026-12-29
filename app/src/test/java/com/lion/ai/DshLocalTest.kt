@@ -49,6 +49,15 @@ class DshLocalTest {
     }
 
     @Test
+    fun tooLargeRequestIsRecognized() {
+        val err = "Request too large for model `qwen/qwen3.8-27b` ... Limit 7000, Requested 15970"
+        assertTrue(DshLocal.requestTooLarge(err))
+        assertTrue(DshLocal.requestTooLarge("\"code\":\"CONTEXT_WINDOW_EXCEEDED\""))
+        assertFalse(DshLocal.requestTooLarge("RATE_LIMIT Limit 8000, Used 3951, Requested 4934"))
+        assertFalse(DshLocal.requestTooLarge("401 bad key"))
+    }
+
+    @Test
     fun describesToolSteps() {
         val line = """{"type":"tool_call","callId":"t1","tool":"read","input":{"file_path":"/a.txt"}}"""
         assertEquals("🔧 read /a.txt", DshLocal.describe(line))
