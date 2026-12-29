@@ -171,6 +171,10 @@ object DshLocal {
 
     private const val MAX_RATE_RETRIES = 8
 
+    /** الخادم رفض الطلب لأنه أكبر من حد الحصة (مثل حد Groq المجاني 7000 رمز في الدقيقة). */
+    internal fun requestTooLarge(output: String): Boolean =
+        "Request too large" in output || "CONTEXT_WINDOW_EXCEEDED" in output
+
     /** ثواني الانتظار عند حد المعدل، أو null إن لم يكن حداً مؤقتاً (طلب أكبر من الحد لا ينفع انتظاره). */
     internal fun retryAfter(output: String): Long? {
         if ("RATE_LIMIT" !in output && "rate_limit" !in output) return null
@@ -245,9 +249,16 @@ object DshLocal {
         val tool = JSONObject(
             """{"type":"function","function":{"name":"noop","description":"noop","parameters":{"type":"object","properties":{}}}}"""
         )
+        val messages = org.json.JSONArray()
+        // Harness يرسل تعليماته وأدواته (نحو 10 آلاف رمز). Groq المجاني يرفض ذلك (حد 7000)،
+        // فنرسل في الفحص حمولة بحجم مشابه حتى لا يعطي «أخضر» ثم يفشل أول طلب حقيقي.
+        if ("api.groq.com" in backend.base) {
+            messages.put(JSONObject().put("role", "system").put("content", PROBE_PAD))
+        }
+        messages.put(JSONObject().put("role", "user").put("content", "ok"))
         val body = JSONObject()
             .put("model", backend.model)
-            .put("messages", org.json.JSONArray().put(JSONObject().put("role", "user").put("content", "ok")))
+            .put("messages", messages)
             .put("tools", org.json.JSONArray().put(tool))
             .put("stream", true)
         val connection = java.net.URL(backend.base + "/chat/completions").openConnection() as java.net.HttpURLConnection
@@ -271,17 +282,34 @@ object DshLocal {
         }
     }.getOrElse { "تعذر الاتصال: ${it.message}" }
 
-    /** أول خادم يقبل الطلب فعلاً، مع سبب رفض كل ما قبله. */
-    private fun select(apiKey: String, url: String, model: String): Pair<Backend?, String> {
+    /** كل الخوادم التي تقبل طلباً بحجم Harness فعلاً، مع سبب رفض الباقي. */
+    private fun usable(apiKey: String, url: String, model: String): Pair<List<Backend>, String> {
+        val good = ArrayList<Backend>()
         val failures = StringBuilder()
         for (backend in candidates(apiKey, url, model)) {
-            val error = probe(backend) ?: return backend to failures.toString()
-            failures.append("• ${backend.name} @ ${backend.base.substringAfter("://").substringBefore('/')} (${backend.model}): $error\n")
+            val error = probe(backend)
+            if (error == null) good.add(backend)
+            else failures.append("• ${backend.name} @ ${backend.base.substringAfter("://").substringBefore('/')} (${backend.model}): $error\n")
         }
-        return null to failures.toString().ifBlank {
-            "• لا يوجد أي مفتاح محفوظ. أضف مفتاح OpenRouter أو Groq أو Mistral في إعدادات مزوده.\n"
+        return good to failures.toString().ifBlank {
+            if (good.isEmpty()) "• لا يوجد أي مفتاح محفوظ. أضف مفتاح OpenRouter أو Groq أو Mistral في إعدادات مزوده.\n" else ""
         }
     }
+
+    /** أول خادم يقبل الطلب فعلاً. */
+    private fun select(apiKey: String, url: String, model: String): Pair<Backend?, String> {
+        val (good, failures) = usable(apiKey, url, model)
+        return good.firstOrNull() to failures
+    }
+
+    /** نص إنجليزي متنوع لقياس حد الرموز في Groq (نحو 10000 رمز). */
+    private val PROBE_PAD: String = (
+        "The harness sends a long system prompt and many tool definitions with every request. " +
+            "Each tool has a name, a description, and a JSON schema with typed fields, required keys, " +
+            "and notes about when the tool should be used and when it should not be used. " +
+            "Because the whole package travels on every turn, a provider with a small token budget " +
+            "rejects the request before the model can answer. This padding text only measures that budget. "
+        ).repeat(140)
 
     /** لزر الاختبار: لا يثبّت شيئاً، يقرر فقط ما هو موجود وما يعمل. */
     fun status(apiKey: String, url: String, model: String): String {
@@ -374,14 +402,33 @@ object DshLocal {
         history: List<ChatTurn>, chatId: String, chatMode: ChatMode? = null
     ): String {
         val context = ContextHolder.require()
-        val (backend, failures) = select(apiKey, baseUrl, model)
-        if (backend == null) return "⚠️ لم يبدأ Harness لأن لا خادم نماذج يقبل الطلب:\n$failures"
+        val (backends, failures) = usable(apiKey, baseUrl, model)
+        if (backends.isEmpty()) return "⚠️ لم يبدأ Harness لأن لا خادم نماذج يقبل الطلب:\n$failures"
         WebSessionService.hold(context)
         try {
             install()?.let { return it }
+            val tooSmall = StringBuilder()
+            for (backend in backends) {
+                val reply = converse(backend, context, message, history, chatId, chatMode)
+                if (!requestTooLarge(reply)) return reply
+                tooSmall.append("• ${backend.name} (${backend.model})\n")
+            }
+            return "⚠️ لا يوجد خادم عندك يقبل حجم طلب Harness.\n$tooSmall" +
+                "حد الحصة أصغر من التعليمات والأدوات التي يرسلها Harness. استعمل مزوداً بحد أعلى " +
+                "(مثل DeepSeek أو OpenRouter) أو رقّ خطة المزود."
+        } finally {
+            WebSessionService.release(context)
+        }
+    }
+
+    private fun converse(
+        backend: Backend, context: android.content.Context, message: String,
+        history: List<ChatTurn>, chatId: String, chatMode: ChatMode?
+    ): String {
             var session = sessions[chatId]
+            // سياق مختصر: Harness يضيف تعليماته الضخمة، فنتجنب دفع الطلب فوق حد المزود.
             var task = if (session != null || history.isEmpty()) message else
-                "سياق سابق:\n" + history.takeLast(8).joinToString("\n") { "${it.role}: ${it.content.take(1500)}" } +
+                "سياق سابق:\n" + history.takeLast(4).joinToString("\n") { "${it.role}: ${it.content.take(700)}" } +
                     "\n\nالطلب الحالي:\n" + message
             val root = FileTools.root(context)
             // وضع «المطوّر» يسمح بالتعديل والتنفيذ دون انتظار كلمة «نفذ».
@@ -457,8 +504,5 @@ object DshLocal {
                 if (!write) append("\n\n(وضع القراءة فقط — اكتب «نفذ» للسماح بالتعديل.)")
             }
             return outcome.text + notes + "\n\n— DeepSeek Harness • ${backend.model}"
-        } finally {
-            WebSessionService.release(context)
-        }
     }
 }
