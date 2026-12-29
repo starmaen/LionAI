@@ -535,6 +535,26 @@ const CORS = {
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS"
 };
 
+// الوكلاء (مثل DeepSeek Harness) يطلبون stream: نحوّل الرد الكامل إلى SSE مع حفظ استدعاءات الأدوات.
+async function toSse(reply) {
+  if (!reply.ok) return reply;
+  const data = await reply.clone().json().catch(() => null);
+  const choice = data && data.choices && data.choices[0];
+  if (!choice) return reply;
+  const message = choice.message || {};
+  const delta = { role: "assistant", content: message.content || "" };
+  if (message.tool_calls) delta.tool_calls = message.tool_calls.map((call, index) => Object.assign({ index }, call));
+  const base = { id: data.id || "chatcmpl-lion", object: "chat.completion.chunk", created: data.created || 0, model: data.model };
+  const chunks = [
+    Object.assign({}, base, { choices: [{ index: 0, delta, finish_reason: null }] }),
+    Object.assign({}, base, { choices: [{ index: 0, delta: {}, finish_reason: choice.finish_reason || "stop" }], usage: data.usage })
+  ];
+  const headers = new Headers(reply.headers);
+  headers.set("Content-Type", "text/event-stream; charset=utf-8");
+  headers.delete("Content-Length");
+  return new Response(chunks.map((c) => "data: " + JSON.stringify(c) + "\n\n").join("") + "data: [DONE]\n\n", { status: 200, headers });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -580,7 +600,9 @@ export default {
     }
 
     if (request.method === "POST" && path === "/v1/chat/completions") {
-      return handleChat(request, env);
+      const wants = await request.clone().json().then((p) => p.stream === true, () => false);
+      const reply = await handleChat(request, env);
+      return wants ? await toSse(reply) : reply;
     }
 
     return errorResponse(404, "Not found", "not_found_error", CORS);

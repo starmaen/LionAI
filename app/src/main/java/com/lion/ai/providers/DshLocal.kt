@@ -2,7 +2,9 @@ package com.lion.ai.providers
 
 import com.lion.ai.data.ContextHolder
 import com.lion.ai.data.LinuxEnv
+import com.lion.ai.data.SecurePrefs
 import com.lion.ai.tools.FileTools
+import com.lion.ai.web.WebGateway
 import com.lion.ai.web.WebSessionService
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
@@ -42,8 +44,12 @@ object DshLocal {
     }
 
     /** اسم DeepSeek الافتراضي لا يصلح لخادم آخر. */
-    internal fun modelFor(base: String, model: String): String =
-        if (base == GEMINI_URL && !model.startsWith("gemini")) "gemini-3.5-flash" else model
+    internal fun modelFor(base: String, model: String): String = when {
+        base == GEMINI_URL && !model.startsWith("gemini") -> "gemini-3.5-flash"
+        "api.groq.com" in base && model.startsWith("deepseek-") -> "openai/gpt-oss-120b"
+        "openrouter.ai" in base && model == "deepseek-flash" -> providerInfo("openrouter").defaultModel
+        else -> model
+    }
 
     /** التعديل والتنفيذ يحتاجان كلمة إذن صريحة؛ غيرها قراءة فقط. */
     internal fun canWrite(message: String): Boolean {
@@ -103,7 +109,8 @@ object DshLocal {
 
     /** إعداد هارينس الصريح أولاً، ثم مفاتيح المزودين المحفوظة في التطبيق. */
     private fun candidates(apiKey: String, url: String, model: String): List<Backend> {
-        val prefs = ContextHolder.require().getSharedPreferences("lion", android.content.Context.MODE_PRIVATE)
+        // المفاتيح محفوظة في التخزين المشفّر لا في ملف التفضيلات العادي.
+        val prefs = SecurePrefs.get(ContextHolder.require())
         fun saved(name: String) = prefs.getString(name, "").orEmpty().trim()
         val list = ArrayList<Backend>()
         if (apiKey.isNotBlank()) {
@@ -125,6 +132,15 @@ object DshLocal {
             val name = saved("model_$id").ifBlank { providerInfo(id).defaultModel }
             if (key.isNotBlank() && base.startsWith("http") && name.isNotBlank()) list.add(Backend(id, base, key, name))
         }
+        // خادم Lion الخارجي يتجاوز حجب الشبكة، بمفاتيحه هو.
+        val token = saved(WebGateway.KEY_TOKEN).filterNot { it.isWhitespace() }
+        if (token.isNotBlank()) {
+            val gate = WebGateway.normalizeBase(saved(WebGateway.KEY_URL).ifBlank { WebGateway.DEFAULT_URL })
+                .removeSuffix("/chat/completions")
+            listOf("groq", "openrouter", "mistral", "gemini").forEach { id ->
+                list.add(Backend("الخادم الخارجي/$id", gate, token, WebGateway.gatewayModel(id, providerInfo(id).defaultModel)))
+            }
+        }
         return list
     }
 
@@ -143,6 +159,7 @@ object DshLocal {
             .put("model", backend.model)
             .put("messages", org.json.JSONArray().put(JSONObject().put("role", "user").put("content", "ok")))
             .put("tools", org.json.JSONArray().put(tool))
+            .put("stream", true)
         val connection = java.net.URL(backend.base + "/chat/completions").openConnection() as java.net.HttpURLConnection
         try {
             connection.requestMethod = "POST"
@@ -153,7 +170,10 @@ object DshLocal {
             connection.setRequestProperty("Authorization", "Bearer " + backend.key)
             connection.outputStream.use { it.write(body.toString().toByteArray()) }
             val code = connection.responseCode
-            if (code in 200..299) null
+            if (code in 200..299) {
+                if (connection.contentType.orEmpty().contains("event-stream")) null
+                else "الخادم لا يدعم البث الذي يحتاجه الوكيل"
+            }
             else explain(code, connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty())
                 .replace(backend.key, "***")
         } finally {
@@ -166,7 +186,7 @@ object DshLocal {
         val failures = StringBuilder()
         for (backend in candidates(apiKey, url, model)) {
             val error = probe(backend) ?: return backend to failures.toString()
-            failures.append("• ${backend.name} (${backend.model}): $error\n")
+            failures.append("• ${backend.name} @ ${backend.base.substringAfter("://").substringBefore('/')} (${backend.model}): $error\n")
         }
         return null to failures.toString().ifBlank {
             "• لا يوجد أي مفتاح محفوظ. أضف مفتاح OpenRouter أو Groq أو Mistral في إعدادات مزوده.\n"

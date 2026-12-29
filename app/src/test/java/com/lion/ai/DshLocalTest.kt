@@ -37,6 +37,11 @@ class DshLocalTest {
     }
 
     @Test
+    fun deepseekModelIsNotSentToGroq() {
+        assertEquals("openai/gpt-oss-120b", DshLocal.modelFor("https://api.groq.com/openai/v1", "deepseek-flash"))
+    }
+
+    @Test
     fun configStripsChatPath() {
         val yaml = DshLocal.config("https://x.test/v1/chat/completions", "m")
         assertTrue(yaml.contains("apiKeyEnv: LION_DSH_KEY"))
