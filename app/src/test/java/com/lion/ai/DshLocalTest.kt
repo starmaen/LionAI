@@ -49,6 +49,13 @@ class DshLocalTest {
     }
 
     @Test
+    fun describesToolSteps() {
+        val line = """{"type":"tool_call","callId":"t1","tool":"read","input":{"file_path":"/a.txt"}}"""
+        assertEquals("🔧 read /a.txt", DshLocal.describe(line))
+        assertEquals(null, DshLocal.describe("""{"type":"status","phase":"turn_start"}"""))
+    }
+
+    @Test
     fun configStripsChatPath() {
         val yaml = DshLocal.config("https://x.test/v1/chat/completions", "m")
         assertTrue(yaml.contains("apiKeyEnv: LION_DSH_KEY"))

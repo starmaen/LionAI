@@ -507,6 +507,18 @@ fun ProviderCard(
                     }
                 }
 
+                if (id == com.lion.ai.providers.DshLocal.ID) {
+                    DshWebButton {
+                        saveFields()
+                        LlmClient.reloadOverrides(prefs)
+                        com.lion.ai.providers.DshLocal.startWeb(
+                            keys[id].orEmpty().ifBlank { prefs.getString("api_key_$id", "") ?: "" },
+                            LlmClient.endpoint(id, com.lion.ai.providers.DshLocal.DEFAULT_URL),
+                            models[id].orEmpty().ifBlank { info.defaultModel }
+                        )
+                    }
+                }
+
                 if (testButtonLabel.isNotBlank()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TextButton(
