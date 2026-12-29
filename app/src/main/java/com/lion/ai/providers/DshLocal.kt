@@ -191,6 +191,12 @@ object DshLocal {
 
     data class Backend(val name: String, val base: String, val key: String, val model: String)
 
+    /** مزودات البوابة التي تقبل طلب Harness الكبير (Kilo مجاني وبلا مفتاح، فيعمل حين تنفد حصة غيره). */
+    internal val GATEWAY_PROVIDERS = listOf("kilo", "gemini", "unorouter", "groq", "openrouter", "mistral")
+
+    /** رد الفشل من مزود (يبدأ بـ ⚠️) يعني تجربة المزود التالي بدل إيقاف الطلب. */
+    internal fun backendFailed(reply: String): Boolean = reply.trimStart().startsWith("⚠️")
+
     private val OPENAI_BASES = linkedMapOf(
         "openrouter" to "https://openrouter.ai/api/v1",
         "groq" to "https://api.groq.com/openai/v1",
@@ -226,12 +232,18 @@ object DshLocal {
             val name = saved("model_$id").ifBlank { providerInfo(id).defaultModel }
             if (key.isNotBlank() && base.startsWith("http") && name.isNotBlank()) list.add(Backend(id, base, key, name))
         }
+        // مفتاح Gemini المحفوظ في التطبيق يُستعمل مباشرة أيضاً (لا عبر البوابة فقط).
+        val gemKey = saved("api_key_gemini")
+        if (gemKey.isNotBlank()) {
+            val gemModel = saved("model_gemini").ifBlank { providerInfo("gemini").defaultModel }
+            list.add(Backend("gemini", GEMINI_URL, gemKey, modelFor(GEMINI_URL, gemModel)))
+        }
         // خادم Lion الخارجي يتجاوز حجب الشبكة، بمفاتيحه هو.
         val token = saved(WebGateway.KEY_TOKEN).filterNot { it.isWhitespace() }
         if (token.isNotBlank()) {
             val gate = WebGateway.normalizeBase(saved(WebGateway.KEY_URL).ifBlank { WebGateway.DEFAULT_URL })
                 .removeSuffix("/chat/completions")
-            listOf("groq", "openrouter", "mistral", "gemini").forEach { id ->
+            GATEWAY_PROVIDERS.forEach { id ->
                 list.add(Backend("الخادم الخارجي/$id", gate, token, WebGateway.gatewayModel(id, providerInfo(id).defaultModel)))
             }
         }
@@ -407,15 +419,17 @@ object DshLocal {
         WebSessionService.hold(context)
         try {
             install()?.let { return it }
-            val tooSmall = StringBuilder()
+            val failed = StringBuilder()
             for (backend in backends) {
                 val reply = converse(backend, context, message, history, chatId, chatMode)
-                if (!requestTooLarge(reply)) return reply
-                tooSmall.append("• ${backend.name} (${backend.model})\n")
+                if (!backendFailed(reply)) return reply
+                val reason = reply.lineSequence().drop(1).firstOrNull { it.isNotBlank() }?.trim()
+                    .orEmpty().ifBlank { reply.trim() }.take(170)
+                failed.append("• ${backend.name} (${backend.model}): $reason\n")
             }
-            return "⚠️ لا يوجد خادم عندك يقبل حجم طلب Harness.\n$tooSmall" +
-                "حد الحصة أصغر من التعليمات والأدوات التي يرسلها Harness. استعمل مزوداً بحد أعلى " +
-                "(مثل DeepSeek أو OpenRouter) أو رقّ خطة المزود."
+            return "⚠️ جربت كل الخوادم ولم ينجح أي منها:\n$failed" +
+                "غالباً انتهت حصة أحد المزودات المجانية. أضف مفتاح مزود آخر " +
+                "(مثل Mistral أو Cerebras) من الإعدادات، أو انتظر تجدد الحصة."
         } finally {
             WebSessionService.release(context)
         }
