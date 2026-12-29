@@ -1767,6 +1767,7 @@ fun LionApp() {
                 (if (sources.isNotEmpty()) "\n\n" + LLM_GROUNDED_RULES else "") + githubNote + toolsNote +
                 mcpAwareness + siteAwareness +
                 continuityBlock +
+                com.lion.ai.providers.DshLocal.listeners.remove(chatId)
                 // LION-SEARCH-PROMISE: هذا المسار المباشر لا يمرّر أي أدوات للمزود، فنُبطل تعليمات
                 // «ابحث بـ web_search» التي كانت تجعل الرد «سأبحث عن…» بلا بحث ولا جواب.
                 (if (!agentRequested) "\n\n" + com.lion.ai.providers.LLM_DIRECT_NO_TOOLS_NOTE else "")
@@ -2004,6 +2005,9 @@ fun LionApp() {
                     null
                 }
                 // No tool-less retry: it would discard execution state and can invent completion.
+                if (route.provider == com.lion.ai.providers.DshLocal.ID) {
+                    com.lion.ai.providers.DshLocal.listeners[chatId] = { steps -> scope.launch { toolStatus[chatId] = steps } }
+                }
                 var r = agentResult?.answer ?: withContext(Dispatchers.IO) {
                     LlmClient.ask(
                         message = if (WebChatRuntime.handles(route.provider)) promptForWeb else promptForApi,

@@ -23,6 +23,69 @@ object DshLocal {
     private const val TOTAL_MS = 45L * 60 * 1000
     private val sessions = ConcurrentHashMap<String, String>()
 
+    /** مستمع لكل محادثة يعرض خطوات الوكيل أثناء العمل. */
+    val listeners = ConcurrentHashMap<String, (String) -> Unit>()
+
+    /** سطر مفهوم من حدث `--json`، أو null لما لا يهم المستخدم. */
+    internal fun describe(line: String): String? {
+        val json = runCatching { JSONObject(line.trim()) }.getOrNull() ?: return null
+        return when (json.optString("type")) {
+            "tool_call" -> {
+                val input = json.optJSONObject("input")
+                val target = listOf("command", "file_path", "path", "pattern", "query", "url")
+                    .firstNotNullOfOrNull { key -> input?.optString(key)?.takeIf { it.isNotBlank() } }.orEmpty()
+                "🔧 ${json.optString("tool")} ${target.replace('\n', ' ').take(70)}".trim()
+            }
+            "tool_result" -> if (json.optString("status") == "completed") null else "⚠️ تعذرت الخطوة"
+            "text" -> json.optString("text").lineSequence().firstOrNull { it.isNotBlank() }?.let { "💬 " + it.take(90) }
+            else -> null
+        }
+    }
+
+    private var webProcess: Process? = null
+
+    /** يشغّل `dsh web` داخل البيئة ويعيد رابطه المحلي مع رمز الجلسة، أو رسالة خطأ تبدأ بـ ⚠️. */
+    @Synchronized
+    fun startWeb(apiKey: String, url: String, model: String): String {
+        val context = ContextHolder.require()
+        stopWeb()
+        install()?.let { return it }
+        val (backend, failures) = select(apiKey, url, model)
+        if (backend == null) return "⚠️ لا خادم نماذج يقبل الطلب:\n$failures"
+        val script = prepare(backend, "workspace-write") + "exec dsh web --no-open --port 3811"
+        val process = LinuxEnv.start(context, script, FileTools.root(context))
+        webProcess = process
+        WebSessionService.hold(context)
+        val found = java.util.concurrent.ArrayBlockingQueue<String>(1)
+        val tail = StringBuffer()
+        thread(name = "dsh-web", isDaemon = true) {
+            runCatching {
+                process.inputStream.bufferedReader().forEachLine { line ->
+                    Regex("http://127\\.0\\.0\\.1:\\d+/\\S*").find(line)?.let { found.offer(it.value) }
+                    if (tail.length < 2000) tail.appendLine(line)
+                }
+            }
+        }
+        val link = found.poll(90, java.util.concurrent.TimeUnit.SECONDS)
+        if (link != null) return link
+        stopWeb()
+        return "⚠️ لم تبدأ الواجهة:\n" + tail.toString().replace(backend.key, "***").takeLast(900)
+    }
+
+    @Synchronized
+    fun stopWeb() {
+        val process = webProcess ?: return
+        webProcess = null
+        process.destroyForcibly()
+        WebSessionService.release(ContextHolder.require())
+    }
+
+    private fun prepare(backend: Backend, permission: String): String =
+        "export DSH_HOME=\"\$HOME/.dsh-lion\" DSH_TELEMETRY_MODE=DISABLED " +
+            "PATH=/workspace/tools/node/bin:\$PATH " +
+            "LION_DSH_KEY=${quote(backend.key)} DSH_PERMISSION_MODE=$permission; " +
+            "mkdir -p \"\$DSH_HOME\" && printf %s ${quote(config(backend.base, backend.model))} > \"\$DSH_HOME/cordis.patch.yml\" && "
+
     data class Outcome(val sessionId: String, val text: String, val reason: String)
 
     private const val GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
@@ -263,21 +326,23 @@ object DshLocal {
             var output: List<String>
             var retries = 0
             while (true) {
-            val script = "export DSH_HOME=\"\$HOME/.dsh-lion\" DSH_TELEMETRY_MODE=DISABLED " +
-                "export PATH=/workspace/tools/node/bin:\$PATH " +
-                "LION_DSH_KEY=${quote(backend.key)} " +
-                "DSH_PERMISSION_MODE=${if (write) "danger-full-access" else "read-only"}; " +
-                "mkdir -p \"\$DSH_HOME\" && printf %s ${quote(config(backend.base, backend.model))} > \"\$DSH_HOME/cordis.patch.yml\" && " +
+            val script = prepare(backend, if (write) "danger-full-access" else "read-only") +
                 "printf %s ${quote(task)} | dsh headless --json" +
                 (session?.let { " --session-id ${quote(it)}" } ?: "")
             val process = LinuxEnv.start(context, script, root)
             val lines = ArrayList<String>()
             val last = AtomicLong(System.currentTimeMillis())
+            val steps = ArrayDeque<String>()
             val reader = thread(name = "dsh-reader", isDaemon = true) {
                 runCatching {
                     process.inputStream.bufferedReader().useLines { seq ->
                         seq.forEach {
                             last.set(System.currentTimeMillis())
+                            describe(it)?.let { step ->
+                                steps.addLast(step)
+                                if (steps.size > 6) steps.removeFirst()
+                                listeners[chatId]?.invoke(steps.joinToString("\n"))
+                            }
                             synchronized(lines) {
                                 lines.add(it)
                                 if (lines.size > 400) lines.removeAt(0)
@@ -309,6 +374,7 @@ object DshLocal {
             session = resumeId
             sessions[chatId] = resumeId
             task = "أكمل المهمة السابقة من حيث توقفت دون إعادة ما أُنجز."
+            listeners[chatId]?.invoke("⏳ حد الباقة: أنتظر $wait ثانية ثم أكمل…")
             Thread.sleep(wait * 1000)
             }
             if (outcome == null || outcome.text.isBlank()) {
