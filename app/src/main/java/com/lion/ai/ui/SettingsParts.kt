@@ -398,6 +398,21 @@ fun ProviderCard(
                     val key = keys[id].orEmpty().ifBlank { prefs.getString("api_key_$id", "") ?: "" }
                     val account = accountId
                     val isServer = info.custom || id == "local_proxy" || id.startsWith(UserPlatforms.PREFIX)
+                    if (id == com.lion.ai.providers.DshLocal.ID) {
+                        scope.launch {
+                            testStatus = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    com.lion.ai.providers.DshLocal.status(
+                                        key,
+                                        LlmClient.endpoint(id, com.lion.ai.providers.DshLocal.DEFAULT_URL),
+                                        models[id].orEmpty().ifBlank { info.defaultModel }
+                                    )
+                                }.getOrElse { "❌ " + it.message }
+                            }
+                            testing = false
+                        }
+                        return
+                    }
                     scope.launch {
                         val outcome = withContext(Dispatchers.IO) {
                             runCatching {

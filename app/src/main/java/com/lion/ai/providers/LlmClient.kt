@@ -360,7 +360,7 @@ object LlmClient {
             return "⚠️ Workers AI مجاني لكنه يعمل عبر خادم الويب فقط.\n" +
                 "الإعدادات ← الخادم المحلي ← مزودات خادم الويب ← «خادم أولاً» مع الرابط و RELAY_TOKEN."
         }
-        if (apiKey.isBlank() && !viaGateway && !providerInfo(provider).keyless && !provider.startsWith("imp_")) {
+        if (apiKey.isBlank() && !viaGateway && !providerInfo(provider).keyless && !provider.startsWith("imp_") && provider != DshLocal.ID) {
             return "⚠️ يرجى إدخال مفتاح API للمزود من الإعدادات (⚙️)"
         }
         if (provider == "cloudflare" && !viaGateway && accountId.isBlank()) {

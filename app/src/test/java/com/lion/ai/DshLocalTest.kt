@@ -24,6 +24,12 @@ class DshLocalTest {
     }
 
     @Test
+    fun htmlRefusalIsExplained() {
+        assertTrue(DshLocal.explain(403, "<!DOCTYPE html>").contains("صفحة حجب"))
+        assertTrue(DshLocal.explain(401, "{\"error\":\"bad key\"}").contains("bad key"))
+    }
+
+    @Test
     fun configStripsChatPath() {
         val yaml = DshLocal.config("https://x.test/v1/chat/completions", "m")
         assertTrue(yaml.contains("apiKeyEnv: LION_DSH_KEY"))

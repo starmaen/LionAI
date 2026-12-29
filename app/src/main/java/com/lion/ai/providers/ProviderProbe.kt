@@ -56,19 +56,16 @@ object ProviderProbe {
         val account = prefs.getString("cf_account_id", "") ?: ""
         val isServer = info.custom || id == "local_proxy" || id.startsWith(UserPlatforms.PREFIX)
 
-        if (key.isBlank() && !info.keyless && !isServer) {
+        if (key.isBlank() && !info.keyless && !isServer && id != DshLocal.ID) {
             return finish(prefs, id, State.FAIL, "لا يوجد مفتاح API", model)
         }
         if (info.needsAccountId && account.isBlank()) {
             return finish(prefs, id, State.FAIL, "Account ID ناقص", model)
         }
         if (id == DshLocal.ID) {
-            // فحص المفتاح والعنوان فقط؛ تشغيل الوكيل هنا يبدأ تثبيتاً طويلاً بلا رد.
-            return runCatching { LlmClient.listModels(id, key, account) }.fold(
-                { if (it.isEmpty()) finish(prefs, id, State.FAIL, "لا نماذج من الخادم", model)
-                  else finish(prefs, id, State.OK, "", model) },
-                { finish(prefs, id, State.FAIL, it.message ?: "تعذر الاتصال", model) }
-            )
+            val report = DshLocal.status(key, LlmClient.endpoint(id, DshLocal.DEFAULT_URL), model)
+            return if ("✅ سيعمل" in report) finish(prefs, id, State.OK, "", model)
+            else finish(prefs, id, State.FAIL, report.takeLast(200), model)
         }
         val probe = "أجب بكلمة واحدة فقط: تم"
         val reply = runCatching {
