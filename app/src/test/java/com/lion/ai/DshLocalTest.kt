@@ -58,6 +58,13 @@ class DshLocalTest {
     }
 
     @Test
+    fun freeKiloIsAGatewayCandidate() {
+        assertTrue("kilo" in DshLocal.GATEWAY_PROVIDERS)
+        assertTrue(DshLocal.backendFailed("⚠️ جربت كل الخوادم"))
+        assertFalse(DshLocal.backendFailed("جواب عادي"))
+    }
+
+    @Test
     fun describesToolSteps() {
         val line = """{"type":"tool_call","callId":"t1","tool":"read","input":{"file_path":"/a.txt"}}"""
         assertEquals("🔧 read /a.txt", DshLocal.describe(line))
