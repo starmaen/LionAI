@@ -100,7 +100,7 @@ internal fun DshWebButton(start: () -> String) {
                                 ) {
                                     if (request?.isForMainFrame == true) {
                                         loading = false
-                                        pageError = "⚠️ تعذر فتح واجهة Harness: " + error?.description.orEmpty()
+                                        pageError = "⚠️ تعذر فتح واجهة Harness: " + (error?.description?.toString() ?: "")
                                     }
                                 }
                             }
