@@ -63,6 +63,24 @@ class DshLocalTest {
     }
 
     @Test
+    fun readsWebLinkFromOutput() {
+        assertEquals(
+            "http://127.0.0.1:41234/?token=abc",
+            DshLocal.webLink("dsh web: http://127.0.0.1:41234/?token=abc")
+        )
+        assertEquals("http://localhost:3080", DshLocal.webLink("dsh web: http://localhost:3080"))
+        assertEquals(null, DshLocal.webLink("dsh web: no link yet"))
+    }
+
+    @Test
+    fun koffiFixTargetsMuslBuild() {
+        val script = DshLocal.KOFFI_FIX
+        assertTrue(script.contains("koffi-3.6.0.tgz"))
+        assertTrue(script.contains("koffi-linux-arm64"))
+        assertTrue(script.contains("require('\$pkg')"))
+    }
+
+    @Test
     fun readsFinalEvent() {
         val out = DshLocal.parse(listOf("noise", """{"type":"final","sessionId":"s1","reason":{"kind":"completed"},"text":"PONG"}"""))
         assertEquals("s1", out?.sessionId)

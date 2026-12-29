@@ -1,5 +1,6 @@
 package com.lion.ai.providers
 
+import com.lion.ai.agent.ChatMode
 import com.lion.ai.data.ContextHolder
 import com.lion.ai.data.LinuxEnv
 import com.lion.ai.data.SecurePrefs
@@ -44,6 +45,10 @@ object DshLocal {
 
     private var webProcess: Process? = null
 
+    /** رابط الواجهة كما يطبعه `dsh web` (مع رمز الجلسة)، من أي مضيف محلي. */
+    internal fun webLink(line: String): String? =
+        Regex("https?://(?:127\\.0\\.0\\.1|localhost|\\[::1\\])(?::\\d+)?(?:/\\S*)?").find(line)?.value
+
     /** يشغّل `dsh web` داخل البيئة ويعيد رابطه المحلي مع رمز الجلسة، أو رسالة خطأ تبدأ بـ ⚠️. */
     @Synchronized
     fun startWeb(apiKey: String, url: String, model: String): String {
@@ -52,7 +57,8 @@ object DshLocal {
         install()?.let { return it }
         val (backend, failures) = select(apiKey, url, model)
         if (backend == null) return "⚠️ لا خادم نماذج يقبل الطلب:\n$failures"
-        val script = prepare(backend, "workspace-write") + "exec dsh web --no-open --port 3811"
+        // منفذ 0 يجعل النظام يختار منفذاً حراً، فلا يتعارض مع خادم قديم أو عملية لم تُغلق بعد.
+        val script = prepare(backend, "workspace-write") + "exec dsh web --no-open --host 127.0.0.1 --port 0"
         val process = LinuxEnv.start(context, script, FileTools.root(context))
         webProcess = process
         WebSessionService.hold(context)
@@ -61,23 +67,30 @@ object DshLocal {
         thread(name = "dsh-web", isDaemon = true) {
             runCatching {
                 process.inputStream.bufferedReader().forEachLine { line ->
-                    Regex("http://127\\.0\\.0\\.1:\\d+/\\S*").find(line)?.let { found.offer(it.value) }
+                    webLink(line)?.let { found.offer(it) }
                     if (tail.length < 2000) tail.appendLine(line)
                 }
             }
         }
-        val link = found.poll(90, java.util.concurrent.TimeUnit.SECONDS)
+        val until = System.currentTimeMillis() + 180_000L
+        var link: String? = null
+        while (System.currentTimeMillis() < until) {
+            link = found.poll(500, java.util.concurrent.TimeUnit.MILLISECONDS)
+            if (link != null || !process.isAlive) break
+        }
         if (link != null) return link
-        stopWeb()
-        return "⚠️ لم تبدأ الواجهة:\n" + tail.toString().replace(backend.key, "***").takeLast(900)
+        runCatching { process.destroyForcibly() }
+        webProcess = null
+        runCatching { WebSessionService.release(context) }
+        return "⚠️ لم تبدأ الواجهة:\n" + tail.toString().replace(backend.key, "***").takeLast(1200)
     }
 
     @Synchronized
     fun stopWeb() {
         val process = webProcess ?: return
         webProcess = null
-        process.destroyForcibly()
-        WebSessionService.release(ContextHolder.require())
+        runCatching { process.destroyForcibly() }
+        runCatching { WebSessionService.release(ContextHolder.require()) }
     }
 
     private fun prepare(backend: Backend, permission: String): String =
@@ -283,9 +296,56 @@ object DshLocal {
         return "$installed\n$link" + if (failures.isNotBlank()) "\n$failures" else ""
     }
 
+    /**
+     * koffi 3.1.1 (اعتمادية dsh-subprocess-local) يحمّل ثنائي glibc على Alpine/musl فينهار
+     * bash tool بـ std::system_error. نستبدله بـ 3.6.0 الذي يقرأ libc من الملف التنفيذي
+     * ويختار ثنائي musl، مع حزمة @koromix/koffi-linux-arm64 التي تحمل الثنائيات.
+     */
+    internal val KOFFI_FIX: String = """
+        set -e
+        ROOT=/workspace/tools/node/lib/node_modules/@deepseek-ai/dsh
+        [ -d "§ROOT" ] || exit 0
+        case "§(uname -m)" in
+          aarch64|arm64) KP=koffi-linux-arm64 ;;
+          x86_64) KP=koffi-linux-x64 ;;
+          *) exit 0 ;;
+        esac
+        NEED=0
+        for pkg in §(find "§ROOT" -type d -path '*/node_modules/koffi' 2>/dev/null); do
+          [ -f "§pkg/package.json" ] || continue
+          V=§(node -e "try{console.log(require('§pkg/package.json').version)}catch(e){}" 2>/dev/null)
+          case "§V" in 3.[3-9].*|[4-9].*|[1-9][0-9].*) continue ;; esac
+          NEED=1
+        done
+        [ "§NEED" = 0 ] && exit 0
+        IDX=/workspace/tools/koffi-fix
+        rm -rf "§IDX" && mkdir -p "§IDX"
+        curl -fsSL --retry 4 --retry-delay 2 --connect-timeout 20 -o "§IDX/koffi.tgz" https://registry.npmjs.org/koffi/-/koffi-3.6.0.tgz
+        curl -fsSL --retry 4 --retry-delay 2 --connect-timeout 20 -o "§IDX/native.tgz" "https://registry.npmjs.org/@koromix/§KP/-/§KP-3.6.0.tgz"
+        for pkg in §(find "§ROOT" -type d -path '*/node_modules/koffi' 2>/dev/null); do
+          [ -f "§pkg/package.json" ] || continue
+          parent=§(dirname "§pkg")
+          rm -rf "§pkg" && mkdir -p "§pkg"
+          tar xzf "§IDX/koffi.tgz" -C "§pkg" --strip-components=1
+          mkdir -p "§parent/@koromix/§KP"
+          tar xzf "§IDX/native.tgz" -C "§parent/@koromix/§KP" --strip-components=1
+          node -e "const k=require('§pkg'); if(!k.version) process.exit(1); console.log('koffi ' + k.version)" || exit 1
+        done
+        rm -rf "§IDX"
+    """.trimIndent().replace('§', '$')
+
+    private fun fixKoffi(): String? {
+        val context = ContextHolder.require()
+        if (!LinuxEnv.ready(context)) return null
+        val result = LinuxEnv.run(context, KOFFI_FIX, 300)
+        return if (result.ok) null else "⚠️ فشل إصلاح koffi (ثنائي musl):\n" + result.output.takeLast(900)
+    }
+
     private fun install(): String? {
         val context = ContextHolder.require()
         if (!LinuxEnv.ready(context)) return "⚠️ ثبّت بيئة Linux أولاً من «البيئة المحلية» ثم أعد الإرسال."
+        // التثبيت القديم يحمل koffi 3.1.1 المعطل، فنصلحه قبل أي تشغيل حتى لا ينهار bash tool.
+        fixKoffi()?.let { return it }
         // تثبيت سابق قد يكون ناقصاً بسبب نسخ zod المتداخلة، فننظفها هنا أيضاً.
         val present = "export PATH=/workspace/tools/node/bin:\$PATH && command -v dsh && { " +
             "find /workspace/tools/node/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai " +
@@ -302,13 +362,16 @@ object DshLocal {
                 "export PATH=/workspace/tools/node/bin:\$PATH && command -v dsh",
             1800
         )
-        return if (result.ok) null else "⚠️ فشل تثبيت DeepSeek Harness:\n" + result.output.takeLast(1500)
+        if (!result.ok) return "⚠️ فشل تثبيت DeepSeek Harness:\n" + result.output.takeLast(1500)
+        // بعد التثبيت: استبدل koffi 3.1.1 بـ 3.6.0.
+        fixKoffi()?.let { return it }
+        return null
     }
 
     @Synchronized
     fun chat(
         message: String, apiKey: String, baseUrl: String, model: String,
-        history: List<ChatTurn>, chatId: String
+        history: List<ChatTurn>, chatId: String, chatMode: ChatMode? = null
     ): String {
         val context = ContextHolder.require()
         val (backend, failures) = select(apiKey, baseUrl, model)
@@ -321,7 +384,8 @@ object DshLocal {
                 "سياق سابق:\n" + history.takeLast(8).joinToString("\n") { "${it.role}: ${it.content.take(1500)}" } +
                     "\n\nالطلب الحالي:\n" + message
             val root = FileTools.root(context)
-            val write = canWrite(message)
+            // وضع «المطوّر» يسمح بالتعديل والتنفيذ دون انتظار كلمة «نفذ».
+            val write = canWrite(message) || chatMode == ChatMode.CODE
             var outcome: Outcome?
             var output: List<String>
             var retries = 0
