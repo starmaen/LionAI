@@ -93,6 +93,20 @@ object DshLocal {
         )
     }
 
+    private const val MAX_RATE_RETRIES = 8
+
+    /** ثواني الانتظار عند حد المعدل، أو null إن لم يكن حداً مؤقتاً (طلب أكبر من الحد لا ينفع انتظاره). */
+    internal fun retryAfter(output: String): Long? {
+        if ("RATE_LIMIT" !in output && "rate_limit" !in output) return null
+        val limit = Regex("Limit (\\d+)").find(output)?.groupValues?.get(1)?.toLongOrNull()
+        val requested = Regex("Requested (\\d+)").find(output)?.groupValues?.get(1)?.toLongOrNull()
+        if (limit != null && requested != null && requested > limit) return null
+        val seconds = Regex("try again in (?:(\\d+)m)?([\\d.]+)s").find(output)?.let {
+            (it.groupValues[1].toLongOrNull() ?: 0) * 60 + (it.groupValues[2].toDoubleOrNull() ?: 0.0).toLong()
+        } ?: 60
+        return (seconds + 3).takeIf { it <= 180 }
+    }
+
     private fun quote(value: String) = "'" + value.replace("'", "'\\''") + "'"
 
     data class Backend(val name: String, val base: String, val key: String, val model: String)
@@ -239,12 +253,16 @@ object DshLocal {
         WebSessionService.hold(context)
         try {
             install()?.let { return it }
-            val session = sessions[chatId]
-            val task = if (session != null || history.isEmpty()) message else
+            var session = sessions[chatId]
+            var task = if (session != null || history.isEmpty()) message else
                 "سياق سابق:\n" + history.takeLast(8).joinToString("\n") { "${it.role}: ${it.content.take(1500)}" } +
                     "\n\nالطلب الحالي:\n" + message
             val root = FileTools.root(context)
             val write = canWrite(message)
+            var outcome: Outcome?
+            var output: List<String>
+            var retries = 0
+            while (true) {
             val script = "export DSH_HOME=\"\$HOME/.dsh-lion\" DSH_TELEMETRY_MODE=DISABLED " +
                 "export PATH=/workspace/tools/node/bin:\$PATH " +
                 "LION_DSH_KEY=${quote(backend.key)} " +
@@ -282,10 +300,22 @@ object DshLocal {
                 if (process.isAlive) process.destroyForcibly()
             }
             reader.join(3000)
-            val output = synchronized(lines) { lines.toList() }
-            val outcome = parse(output)
+            output = synchronized(lines) { lines.toList() }
+            outcome = parse(output)
+            val wait = if (outcome == null || outcome.reason == "error") retryAfter(output.joinToString("\n")) else null
+            val resumeId = outcome?.sessionId.orEmpty()
+            if (wait == null || resumeId.isBlank() || retries >= MAX_RATE_RETRIES) break
+            retries++
+            session = resumeId
+            sessions[chatId] = resumeId
+            task = "أكمل المهمة السابقة من حيث توقفت دون إعادة ما أُنجز."
+            Thread.sleep(wait * 1000)
+            }
             if (outcome == null || outcome.text.isBlank()) {
-                sessions.remove(chatId)
+                // حد المعدل لا يفسد الجلسة، فنبقيها ليكمل «أكمل التنفيذ».
+                if (retryAfter(output.joinToString("\n")) == null) sessions.remove(chatId)
+                else return "⚠️ حد الباقة المجانية عند ${backend.name} لم يسمح بإكمال المهمة. " +
+                    "انتظر دقيقة واكتب «أكمل التنفيذ»، أو استعمل مزوداً بحد أعلى."
                 return "⚠️ لم يصل جواب من DeepSeek Harness:\n" +
                     output.takeLast(12).joinToString("\n").replace(backend.key, "***").takeLast(1200)
             }
