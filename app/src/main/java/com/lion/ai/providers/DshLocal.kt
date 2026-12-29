@@ -87,7 +87,11 @@ object DshLocal {
         val result = LinuxEnv.run(
             context,
             "apk add --no-cache nodejs npm git build-base python3 linux-headers && " +
-                "npm install -g @deepseek-ai/dsh@$VERSION --prefix /workspace/tools/node && " +
+                                                                "npm install -g @deepseek-ai/dsh@$VERSION --prefix /workspace/tools/node && " +
+                // نسخ npm المتداخلة لـ zod تصل ناقصة فتفشل 27 إضافة بـ ERR_MODULE_NOT_FOUND؛
+                // حذفها يجعل Node يصعد إلى zod الأم في dsh/node_modules.
+                "find /workspace/tools/node/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai " +
+                "-type d -name zod -prune -exec rm -rf {} + ; " +
                 "export PATH=/workspace/tools/node/bin:\$PATH && command -v dsh",
             1800
         )
