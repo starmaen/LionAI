@@ -2,7 +2,9 @@ package com.lion.ai.providers
 
 import com.lion.ai.data.ContextHolder
 import com.lion.ai.data.LinuxEnv
+import com.lion.ai.data.SecurePrefs
 import com.lion.ai.tools.FileTools
+import com.lion.ai.web.WebGateway
 import com.lion.ai.web.WebSessionService
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
@@ -42,8 +44,12 @@ object DshLocal {
     }
 
     /** اسم DeepSeek الافتراضي لا يصلح لخادم آخر. */
-    internal fun modelFor(base: String, model: String): String =
-        if (base == GEMINI_URL && !model.startsWith("gemini")) "gemini-3.5-flash" else model
+    internal fun modelFor(base: String, model: String): String = when {
+        base == GEMINI_URL && !model.startsWith("gemini") -> "gemini-3.5-flash"
+        "api.groq.com" in base && model.startsWith("deepseek-") -> "openai/gpt-oss-120b"
+        "openrouter.ai" in base && model == "deepseek-flash" -> providerInfo("openrouter").defaultModel
+        else -> model
+    }
 
     /** التعديل والتنفيذ يحتاجان كلمة إذن صريحة؛ غيرها قراءة فقط. */
     internal fun canWrite(message: String): Boolean {
@@ -87,6 +93,20 @@ object DshLocal {
         )
     }
 
+    private const val MAX_RATE_RETRIES = 8
+
+    /** ثواني الانتظار عند حد المعدل، أو null إن لم يكن حداً مؤقتاً (طلب أكبر من الحد لا ينفع انتظاره). */
+    internal fun retryAfter(output: String): Long? {
+        if ("RATE_LIMIT" !in output && "rate_limit" !in output) return null
+        val limit = Regex("Limit (\\d+)").find(output)?.groupValues?.get(1)?.toLongOrNull()
+        val requested = Regex("Requested (\\d+)").find(output)?.groupValues?.get(1)?.toLongOrNull()
+        if (limit != null && requested != null && requested > limit) return null
+        val seconds = Regex("try again in (?:(\\d+)m)?([\\d.]+)s").find(output)?.let {
+            (it.groupValues[1].toLongOrNull() ?: 0) * 60 + (it.groupValues[2].toDoubleOrNull() ?: 0.0).toLong()
+        } ?: 60
+        return (seconds + 3).takeIf { it <= 180 }
+    }
+
     private fun quote(value: String) = "'" + value.replace("'", "'\\''") + "'"
 
     data class Backend(val name: String, val base: String, val key: String, val model: String)
@@ -103,7 +123,8 @@ object DshLocal {
 
     /** إعداد هارينس الصريح أولاً، ثم مفاتيح المزودين المحفوظة في التطبيق. */
     private fun candidates(apiKey: String, url: String, model: String): List<Backend> {
-        val prefs = ContextHolder.require().getSharedPreferences("lion", android.content.Context.MODE_PRIVATE)
+        // المفاتيح محفوظة في التخزين المشفّر لا في ملف التفضيلات العادي.
+        val prefs = SecurePrefs.get(ContextHolder.require())
         fun saved(name: String) = prefs.getString(name, "").orEmpty().trim()
         val list = ArrayList<Backend>()
         if (apiKey.isNotBlank()) {
@@ -125,6 +146,15 @@ object DshLocal {
             val name = saved("model_$id").ifBlank { providerInfo(id).defaultModel }
             if (key.isNotBlank() && base.startsWith("http") && name.isNotBlank()) list.add(Backend(id, base, key, name))
         }
+        // خادم Lion الخارجي يتجاوز حجب الشبكة، بمفاتيحه هو.
+        val token = saved(WebGateway.KEY_TOKEN).filterNot { it.isWhitespace() }
+        if (token.isNotBlank()) {
+            val gate = WebGateway.normalizeBase(saved(WebGateway.KEY_URL).ifBlank { WebGateway.DEFAULT_URL })
+                .removeSuffix("/chat/completions")
+            listOf("groq", "openrouter", "mistral", "gemini").forEach { id ->
+                list.add(Backend("الخادم الخارجي/$id", gate, token, WebGateway.gatewayModel(id, providerInfo(id).defaultModel)))
+            }
+        }
         return list
     }
 
@@ -143,6 +173,7 @@ object DshLocal {
             .put("model", backend.model)
             .put("messages", org.json.JSONArray().put(JSONObject().put("role", "user").put("content", "ok")))
             .put("tools", org.json.JSONArray().put(tool))
+            .put("stream", true)
         val connection = java.net.URL(backend.base + "/chat/completions").openConnection() as java.net.HttpURLConnection
         try {
             connection.requestMethod = "POST"
@@ -153,7 +184,10 @@ object DshLocal {
             connection.setRequestProperty("Authorization", "Bearer " + backend.key)
             connection.outputStream.use { it.write(body.toString().toByteArray()) }
             val code = connection.responseCode
-            if (code in 200..299) null
+            if (code in 200..299) {
+                if (connection.contentType.orEmpty().contains("event-stream")) null
+                else "الخادم لا يدعم البث الذي يحتاجه الوكيل"
+            }
             else explain(code, connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty())
                 .replace(backend.key, "***")
         } finally {
@@ -166,7 +200,7 @@ object DshLocal {
         val failures = StringBuilder()
         for (backend in candidates(apiKey, url, model)) {
             val error = probe(backend) ?: return backend to failures.toString()
-            failures.append("• ${backend.name} (${backend.model}): $error\n")
+            failures.append("• ${backend.name} @ ${backend.base.substringAfter("://").substringBefore('/')} (${backend.model}): $error\n")
         }
         return null to failures.toString().ifBlank {
             "• لا يوجد أي مفتاح محفوظ. أضف مفتاح OpenRouter أو Groq أو Mistral في إعدادات مزوده.\n"
@@ -219,12 +253,16 @@ object DshLocal {
         WebSessionService.hold(context)
         try {
             install()?.let { return it }
-            val session = sessions[chatId]
-            val task = if (session != null || history.isEmpty()) message else
+            var session = sessions[chatId]
+            var task = if (session != null || history.isEmpty()) message else
                 "سياق سابق:\n" + history.takeLast(8).joinToString("\n") { "${it.role}: ${it.content.take(1500)}" } +
                     "\n\nالطلب الحالي:\n" + message
             val root = FileTools.root(context)
             val write = canWrite(message)
+            var outcome: Outcome?
+            var output: List<String>
+            var retries = 0
+            while (true) {
             val script = "export DSH_HOME=\"\$HOME/.dsh-lion\" DSH_TELEMETRY_MODE=DISABLED " +
                 "export PATH=/workspace/tools/node/bin:\$PATH " +
                 "LION_DSH_KEY=${quote(backend.key)} " +
@@ -262,10 +300,22 @@ object DshLocal {
                 if (process.isAlive) process.destroyForcibly()
             }
             reader.join(3000)
-            val output = synchronized(lines) { lines.toList() }
-            val outcome = parse(output)
+            output = synchronized(lines) { lines.toList() }
+            outcome = parse(output)
+            val wait = if (outcome == null || outcome.reason == "error") retryAfter(output.joinToString("\n")) else null
+            val resumeId = outcome?.sessionId.orEmpty()
+            if (wait == null || resumeId.isBlank() || retries >= MAX_RATE_RETRIES) break
+            retries++
+            session = resumeId
+            sessions[chatId] = resumeId
+            task = "أكمل المهمة السابقة من حيث توقفت دون إعادة ما أُنجز."
+            Thread.sleep(wait * 1000)
+            }
             if (outcome == null || outcome.text.isBlank()) {
-                sessions.remove(chatId)
+                // حد المعدل لا يفسد الجلسة، فنبقيها ليكمل «أكمل التنفيذ».
+                if (retryAfter(output.joinToString("\n")) == null) sessions.remove(chatId)
+                else return "⚠️ حد الباقة المجانية عند ${backend.name} لم يسمح بإكمال المهمة. " +
+                    "انتظر دقيقة واكتب «أكمل التنفيذ»، أو استعمل مزوداً بحد أعلى."
                 return "⚠️ لم يصل جواب من DeepSeek Harness:\n" +
                     output.takeLast(12).joinToString("\n").replace(backend.key, "***").takeLast(1200)
             }

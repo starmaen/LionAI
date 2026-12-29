@@ -37,6 +37,18 @@ class DshLocalTest {
     }
 
     @Test
+    fun deepseekModelIsNotSentToGroq() {
+        assertEquals("openai/gpt-oss-120b", DshLocal.modelFor("https://api.groq.com/openai/v1", "deepseek-flash"))
+    }
+
+    @Test
+    fun rateLimitWaitsOnlyWhenItCanHelp() {
+        assertEquals(9L, DshLocal.retryAfter("RATE_LIMIT Limit 8000, Used 3951, Requested 4934. try again in 6.6375s"))
+        assertEquals(null, DshLocal.retryAfter("RATE_LIMIT Limit 8000, Requested 9000"))
+        assertEquals(null, DshLocal.retryAfter("401 bad key"))
+    }
+
+    @Test
     fun configStripsChatPath() {
         val yaml = DshLocal.config("https://x.test/v1/chat/completions", "m")
         assertTrue(yaml.contains("apiKeyEnv: LION_DSH_KEY"))
