@@ -25,6 +25,15 @@ object DshLocal {
 
     private const val GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
 
+    /** بادئة المفتاح تدل على صاحبه حين يوضع في حقل Harness والعنوان افتراضي. */
+    internal fun ownerOf(apiKey: String): Pair<String, String>? = when {
+        apiKey.startsWith("gsk_") -> "groq" to "https://api.groq.com/openai/v1"
+        apiKey.startsWith("sk-or-") -> "openrouter" to "https://openrouter.ai/api/v1"
+        apiKey.startsWith("xai-") -> "xai" to "https://api.x.ai/v1"
+        apiKey.startsWith("csk-") -> "cerebras" to "https://api.cerebras.ai/v1"
+        else -> null
+    }
+
     /** مفتاح Gemini مع العنوان الافتراضي يُوجَّه إلى Gemini تلقائياً. */
     internal fun baseFor(apiKey: String, url: String): String {
         val clean = url.trim().trimEnd('/').removeSuffix("/chat/completions")
@@ -98,8 +107,17 @@ object DshLocal {
         fun saved(name: String) = prefs.getString(name, "").orEmpty().trim()
         val list = ArrayList<Backend>()
         if (apiKey.isNotBlank()) {
-            val base = baseFor(apiKey, url)
-            list.add(Backend("إعداد Harness", base, apiKey, modelFor(base, model)))
+            val owner = ownerOf(apiKey)?.takeIf { url.isBlank() || url.trim().trimEnd('/') == DEFAULT_URL }
+            if (owner == null) {
+                val base = baseFor(apiKey, url)
+                list.add(Backend("إعداد Harness", base, apiKey, modelFor(base, model)))
+            } else {
+                val name = model.takeUnless { it.isBlank() || it.startsWith("deepseek") }
+                    ?: saved("model_${owner.first}").ifBlank {
+                        if (owner.first == "xai") "grok-4" else providerInfo(owner.first).defaultModel
+                    }
+                list.add(Backend(owner.first, owner.second, apiKey, name))
+            }
         }
         OPENAI_BASES.forEach { (id, default) ->
             val key = saved("api_key_$id")

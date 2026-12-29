@@ -30,6 +30,13 @@ class DshLocalTest {
     }
 
     @Test
+    fun keyPrefixSelectsOwner() {
+        assertEquals("groq", DshLocal.ownerOf("gsk_x")?.first)
+        assertEquals("openrouter", DshLocal.ownerOf("sk-or-v1-x")?.first)
+        assertEquals(null, DshLocal.ownerOf("sk-x"))
+    }
+
+    @Test
     fun configStripsChatPath() {
         val yaml = DshLocal.config("https://x.test/v1/chat/completions", "m")
         assertTrue(yaml.contains("apiKeyEnv: LION_DSH_KEY"))
