@@ -80,10 +80,102 @@ object DshLocal {
 
     private fun quote(value: String) = "'" + value.replace("'", "'\\''") + "'"
 
+    data class Backend(val name: String, val base: String, val key: String, val model: String)
+
+    private val OPENAI_BASES = linkedMapOf(
+        "openrouter" to "https://openrouter.ai/api/v1",
+        "groq" to "https://api.groq.com/openai/v1",
+        "mistral" to "https://api.mistral.ai/v1",
+        "cerebras" to "https://api.cerebras.ai/v1",
+        "deepseek" to DEFAULT_URL,
+        "openai" to "https://api.openai.com/v1",
+        "custom" to ""
+    )
+
+    /** إعداد هارينس الصريح أولاً، ثم مفاتيح المزودين المحفوظة في التطبيق. */
+    private fun candidates(apiKey: String, url: String, model: String): List<Backend> {
+        val prefs = ContextHolder.require().getSharedPreferences("lion", android.content.Context.MODE_PRIVATE)
+        fun saved(name: String) = prefs.getString(name, "").orEmpty().trim()
+        val list = ArrayList<Backend>()
+        if (apiKey.isNotBlank()) {
+            val base = baseFor(apiKey, url)
+            list.add(Backend("إعداد Harness", base, apiKey, modelFor(base, model)))
+        }
+        OPENAI_BASES.forEach { (id, default) ->
+            val key = saved("api_key_$id")
+            val base = LlmClient.endpoint(id, default).trim().trimEnd('/').removeSuffix("/chat/completions")
+            val name = saved("model_$id").ifBlank { providerInfo(id).defaultModel }
+            if (key.isNotBlank() && base.startsWith("http") && name.isNotBlank()) list.add(Backend(id, base, key, name))
+        }
+        return list
+    }
+
+    internal fun explain(code: Int, body: String): String {
+        val text = body.trim()
+        return if (text.startsWith("<")) "HTTP $code صفحة حجب من الخادم أو الشبكة (الرفض قبل فحص المفتاح غالباً)"
+        else "HTTP $code " + text.replace(Regex("\\s+"), " ").take(160)
+    }
+
+    /** طلب صغير مع تعريف أداة: الوكيل لا يعمل دون خادم يقبل الأدوات. */
+    private fun probe(backend: Backend): String? = runCatching {
+        val tool = JSONObject(
+            """{"type":"function","function":{"name":"noop","description":"noop","parameters":{"type":"object","properties":{}}}}"""
+        )
+        val body = JSONObject()
+            .put("model", backend.model)
+            .put("messages", org.json.JSONArray().put(JSONObject().put("role", "user").put("content", "ok")))
+            .put("tools", org.json.JSONArray().put(tool))
+        val connection = java.net.URL(backend.base + "/chat/completions").openConnection() as java.net.HttpURLConnection
+        try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 15_000
+            connection.readTimeout = 40_000
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.setRequestProperty("Authorization", "Bearer " + backend.key)
+            connection.outputStream.use { it.write(body.toString().toByteArray()) }
+            val code = connection.responseCode
+            if (code in 200..299) null
+            else explain(code, connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty())
+                .replace(backend.key, "***")
+        } finally {
+            connection.disconnect()
+        }
+    }.getOrElse { "تعذر الاتصال: ${it.message}" }
+
+    /** أول خادم يقبل الطلب فعلاً، مع سبب رفض كل ما قبله. */
+    private fun select(apiKey: String, url: String, model: String): Pair<Backend?, String> {
+        val failures = StringBuilder()
+        for (backend in candidates(apiKey, url, model)) {
+            val error = probe(backend) ?: return backend to failures.toString()
+            failures.append("• ${backend.name} (${backend.model}): $error\n")
+        }
+        return null to failures.toString().ifBlank {
+            "• لا يوجد أي مفتاح محفوظ. أضف مفتاح OpenRouter أو Groq أو Mistral في إعدادات مزوده.\n"
+        }
+    }
+
+    /** لزر الاختبار: لا يثبّت شيئاً، يقرر فقط ما هو موجود وما يعمل. */
+    fun status(apiKey: String, url: String, model: String): String {
+        val context = ContextHolder.require()
+        val installed = if (!LinuxEnv.ready(context)) "❌ بيئة Linux غير مثبتة" else {
+            val result = LinuxEnv.run(context, "export PATH=/workspace/tools/node/bin:\$PATH && dsh --version", 90)
+            if (result.ok) "✅ Harness مثبت: " + result.output.trim().takeLast(60)
+            else "❌ Harness غير مثبت بعد (يُثبَّت مع أول رسالة): " + result.output.trim().takeLast(200)
+        }
+        val (backend, failures) = select(apiKey, url, model)
+        val link = if (backend != null) "✅ سيعمل عبر ${backend.name} — ${backend.model}" else "❌ لا يوجد خادم يقبل الطلب"
+        return "$installed\n$link" + if (failures.isNotBlank()) "\n$failures" else ""
+    }
+
     private fun install(): String? {
         val context = ContextHolder.require()
         if (!LinuxEnv.ready(context)) return "⚠️ ثبّت بيئة Linux أولاً من «البيئة المحلية» ثم أعد الإرسال."
-        if (LinuxEnv.run(context, "command -v dsh", 30).ok) return null
+        // تثبيت سابق قد يكون ناقصاً بسبب نسخ zod المتداخلة، فننظفها هنا أيضاً.
+        val present = "export PATH=/workspace/tools/node/bin:\$PATH && command -v dsh && { " +
+            "find /workspace/tools/node/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai " +
+            "-type d -name zod -prune -exec rm -rf {} + ; true; }"
+        if (LinuxEnv.run(context, present, 60).ok) return null
         val result = LinuxEnv.run(
             context,
             "apk add --no-cache nodejs npm git build-base python3 linux-headers && " +
@@ -104,7 +196,8 @@ object DshLocal {
         history: List<ChatTurn>, chatId: String
     ): String {
         val context = ContextHolder.require()
-        val base = baseFor(apiKey, baseUrl)
+        val (backend, failures) = select(apiKey, baseUrl, model)
+        if (backend == null) return "⚠️ لم يبدأ Harness لأن لا خادم نماذج يقبل الطلب:\n$failures"
         WebSessionService.hold(context)
         try {
             install()?.let { return it }
@@ -116,9 +209,9 @@ object DshLocal {
             val write = canWrite(message)
             val script = "export DSH_HOME=\"\$HOME/.dsh-lion\" DSH_TELEMETRY_MODE=DISABLED " +
                 "export PATH=/workspace/tools/node/bin:\$PATH " +
-                "LION_DSH_KEY=${quote(apiKey)} " +
+                "LION_DSH_KEY=${quote(backend.key)} " +
                 "DSH_PERMISSION_MODE=${if (write) "danger-full-access" else "read-only"}; " +
-                "mkdir -p \"\$DSH_HOME\" && printf %s ${quote(config(base, modelFor(base, model)))} > \"\$DSH_HOME/cordis.patch.yml\" && " +
+                "mkdir -p \"\$DSH_HOME\" && printf %s ${quote(config(backend.base, backend.model))} > \"\$DSH_HOME/cordis.patch.yml\" && " +
                 "printf %s ${quote(task)} | dsh headless --json" +
                 (session?.let { " --session-id ${quote(it)}" } ?: "")
             val process = LinuxEnv.start(context, script, root)
@@ -156,7 +249,7 @@ object DshLocal {
             if (outcome == null || outcome.text.isBlank()) {
                 sessions.remove(chatId)
                 return "⚠️ لم يصل جواب من DeepSeek Harness:\n" +
-                    output.takeLast(12).joinToString("\n").replace(apiKey, "***").takeLast(1200)
+                    output.takeLast(12).joinToString("\n").replace(backend.key, "***").takeLast(1200)
             }
             if (outcome.sessionId.isNotBlank()) sessions[chatId] = outcome.sessionId
             val notes = buildString {
@@ -165,7 +258,7 @@ object DshLocal {
                 }
                 if (!write) append("\n\n(وضع القراءة فقط — اكتب «نفذ» للسماح بالتعديل.)")
             }
-            return outcome.text + notes
+            return outcome.text + notes + "\n\n— DeepSeek Harness • ${backend.model}"
         } finally {
             WebSessionService.release(context)
         }
