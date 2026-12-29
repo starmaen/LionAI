@@ -1,12 +1,18 @@
 package com.lion.ai.ui
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -18,6 +24,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -35,6 +42,8 @@ internal fun DshWebButton(start: () -> String) {
     var link by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var pageError by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(false) }
 
     TextButton(enabled = !busy, onClick = {
         busy = true
@@ -50,18 +59,51 @@ internal fun DshWebButton(start: () -> String) {
     if (link.isNotBlank()) {
         val close = {
             link = ""
+            pageError = ""
             DshLocal.stopWeb()
         }
         Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Column(Modifier.fillMaxSize().background(Color.Black).systemBarsPadding()) {
                 TextButton(onClick = close) { Text("✕ إغلاق وإيقاف", color = Color.White) }
+                if (loading || pageError.isNotBlank()) {
+                    Text(
+                        if (pageError.isNotBlank()) pageError else "⏳ تُفتح واجهة Harness…",
+                        color = if (pageError.isNotBlank()) Color(0xFFFF8A80) else Color(0xFFB0B0B0),
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
+                }
                 AndroidView(
                     modifier = Modifier.fillMaxWidth().weight(1f),
                     factory = { context ->
                         WebView(context).apply {
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
-                            webViewClient = WebViewClient()
+                            settings.databaseEnabled = true
+                            settings.javaScriptCanOpenWindowsAutomatically = true
+                            settings.mediaPlaybackRequiresUserGesture = false
+                            settings.loadWithOverviewMode = true
+                            settings.useWideViewPort = true
+                            CookieManager.getInstance().setAcceptCookie(true)
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                            webChromeClient = WebChromeClient()
+                            webViewClient = object : WebViewClient() {
+                                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                    loading = true
+                                    pageError = ""
+                                }
+                                override fun onPageFinished(view: WebView?, url: String?) {
+                                    loading = false
+                                }
+                                override fun onReceivedError(
+                                    view: WebView?, request: WebResourceRequest?, error: WebResourceError?
+                                ) {
+                                    if (request?.isForMainFrame == true) {
+                                        loading = false
+                                        pageError = "⚠️ تعذر فتح واجهة Harness: " + error?.description.orEmpty()
+                                    }
+                                }
+                            }
                             loadUrl(link)
                         }
                     },
