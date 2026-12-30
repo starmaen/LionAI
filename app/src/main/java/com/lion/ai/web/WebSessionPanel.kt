@@ -10,6 +10,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
@@ -30,6 +32,9 @@ fun WebSessionPanel(content: @Composable () -> Unit) {
     var showSession by remember { mutableStateOf(false) }
     var label by remember { mutableStateOf("") }
     var host by remember { mutableStateOf<AndroidWebSessionHost?>(null) }
+    // ارتفاع الشريط العلوي يُقاس فعلياً (يتغير مع حجم الخط وعرض الشاشة) بدل قيمة ثابتة.
+    var headerPx by remember { mutableIntStateOf(0) }
+    val headerHeight = with(LocalDensity.current) { headerPx.toDp() }
     fun closeSession() {
         showSession = false
         host?.setInteractive(false)
@@ -58,8 +63,12 @@ fun WebSessionPanel(content: @Composable () -> Unit) {
                 host?.setInteractive(showSession)
             },
             modifier = Modifier.fillMaxSize()
-                .padding(top = if (showSession) 100.dp else 0.dp)
-                .then(if (showSession) Modifier.windowInsetsPadding(WindowInsets.systemBars) else Modifier)
+                // safeDrawing = أشرطة النظام + النوتش + لوحة المفاتيح: تتقلص الصفحة فوق الكيبورد.
+                // الجلسة المخفية تبقى بالحجم الكامل ولا تتأثر بالكيبورد.
+                .then(
+                    if (showSession) Modifier.windowInsetsPadding(WindowInsets.safeDrawing).padding(top = headerHeight)
+                    else Modifier
+                )
                 .zIndex(if (showSession) 1f else -1f)
         )
         // Opaque full-size Surface also prevents touches falling through to the hidden browser.
@@ -67,10 +76,18 @@ fun WebSessionPanel(content: @Composable () -> Unit) {
             content()
         }
         if (showSession) {
-            Surface(modifier = Modifier.fillMaxWidth().statusBarsPadding().height(100.dp).zIndex(2f), color = Color(0xFF191919)) {
+            Surface(
+                modifier = Modifier.fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                    .onSizeChanged { headerPx = it.height }
+                    .zIndex(2f),
+                color = Color(0xFF191919)
+            ) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-                    Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        Text(label, color = Color(0xFFEDEDED), fontSize = 12.sp, maxLines = 2, modifier = Modifier.weight(1f))
+                    Text(label, color = Color(0xFFEDEDED), fontSize = 12.sp, maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                         TextButton(onClick = { host?.goBack() }) { Text("رجوع") }
                         TextButton(onClick = { host?.reloadCurrent() }) { Text("تحديث") }
                         TextButton(onClick = { host?.openCurrentInBrowser() }) { Text("المتصفح") }

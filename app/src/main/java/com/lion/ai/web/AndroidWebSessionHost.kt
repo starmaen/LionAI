@@ -203,7 +203,9 @@ internal class AndroidWebSessionHost(
         var manualInput = false
         /** آخر لمسة مستخدم حقيقية (لمسات التطبيق الاصطناعية بلا مصدر شاشة لمس). */
         @Volatile var userTouchAt = 0L
-        private fun imeAllowed() = manualInput && SystemClock.uptimeMillis() - userTouchAt < 20_000L
+        // بعد أول لمسة في الجلسة اليدوية تبقى الكتابة متاحة؛ المهلة القديمة (20ث) كانت تقطع
+        // الإدخال إذا أعادت الصفحة بناء صندوق الكتابة أثناء الطباعة.
+        private fun imeAllowed() = manualInput && userTouchAt > 0L
         override fun onCheckIsTextEditor(): Boolean = imeAllowed() && super.onCheckIsTextEditor()
         override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? =
             if (imeAllowed()) super.onCreateInputConnection(outAttrs) else null
@@ -217,6 +219,7 @@ internal class AndroidWebSessionHost(
             ViewGroup.FOCUS_AFTER_DESCENDANTS else ViewGroup.FOCUS_BLOCK_DESCENDANTS
         pool.values.forEach { view ->
             (view as? SessionWebView)?.manualInput = value
+            if (!value) (view as? SessionWebView)?.userTouchAt = 0L
             val focusAllowed = value || view === inputLease
             view.isFocusable = focusAllowed
             view.isFocusableInTouchMode = focusAllowed
