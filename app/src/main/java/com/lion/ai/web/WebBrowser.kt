@@ -444,7 +444,13 @@ internal fun LionWebScreen(controller: LionWebController, onClose: () -> Unit) {
     Column(modifier = Modifier.fillMaxSize().background(WEB_BG).windowInsetsPadding(safeInsets)) {
         LionWebBar(controller = controller, onClose = onClose)
         Box(modifier = Modifier.fillMaxWidth().weight(1f).imePadding()) {
-            AndroidView(factory = { ctx -> WebView(ctx).also { controller.attach(it) } }, modifier = Modifier.fillMaxSize())
+            AndroidView(factory = { ctx ->
+                WebView(ctx).also {
+                    // بدون MATCH_PARENT قد تحسب بعض الصفحات ارتفاع 100vh خطأً فلا تتجاوب.
+                    it.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                    controller.attach(it)
+                }
+            }, modifier = Modifier.fillMaxSize())
             if (controller.isLoading) {
                 LinearProgressIndicator(
                     progress = { controller.progress / 100f },
