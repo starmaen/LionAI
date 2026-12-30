@@ -55,8 +55,10 @@ object DshLocal {
         val context = ContextHolder.require()
         stopWeb()
         install()?.let { return it }
-        val (backend, failures) = select(apiKey, url, model)
-        if (backend == null) return "⚠️ لا خادم نماذج يقبل الطلب:\n$failures"
+        // الواجهة تفتح حتى لو فشل الفحص؛ خطأ الخادم يظهر داخلها.
+        val (passing, failures) = select(apiKey, url, model)
+        val backend = passing ?: candidates(apiKey, url, model).firstOrNull()
+            ?: return "⚠️ لا خادم نماذج:\n$failures"
         // منفذ 0 يجعل النظام يختار منفذاً حراً، فلا يتعارض مع خادم قديم أو عملية لم تُغلق بعد.
         val script = prepare(backend, "workspace-write") + "exec dsh web --no-open --host 127.0.0.1 --port 0"
         val process = LinuxEnv.start(context, script, FileTools.root(context))
@@ -226,9 +228,23 @@ object DshLocal {
                 list.add(Backend(owner.first, owner.second, apiKey, name))
             }
         }
+        // المنصات التي أضافها المستخدم ثم كل مزود متوافق مع OpenAI له مفتاح محفوظ.
+        PROVIDERS.filter { it.id != ID && it.id != "opencode-local" && it.id !in OPENAI_BASES && it.endpoint.isNotBlank() }
+            .sortedByDescending { it.id.startsWith(UserPlatforms.PREFIX) }
+            .forEach { info ->
+                val key = saved("api_key_${info.id}").ifBlank { if (info.keyless && info.id.startsWith(UserPlatforms.PREFIX)) "none" else "" }
+                if (key.isBlank()) return@forEach
+                val base = openAiBase(LlmClient.endpoint(info.id, info.endpoint))
+                var name = saved("model_${info.id}").ifBlank { info.defaultModel }
+                if (name == "default") {
+                    name = runCatching { UserPlatforms.fetchModels(base, key).firstOrNull() }.getOrNull() ?: name
+                }
+                if (base.startsWith("http") && name.isNotBlank()) list.add(Backend(info.label, base, key, name))
+            }
         OPENAI_BASES.forEach { (id, default) ->
             val key = saved("api_key_$id")
-            val base = LlmClient.endpoint(id, default).trim().trimEnd('/').removeSuffix("/chat/completions")
+            val raw = LlmClient.endpoint(id, default)
+            val base = if (id == "custom" && raw.isNotBlank()) openAiBase(raw) else raw.trim().trimEnd('/').removeSuffix("/chat/completions")
             val name = saved("model_$id").ifBlank { providerInfo(id).defaultModel }
             if (key.isNotBlank() && base.startsWith("http") && name.isNotBlank()) list.add(Backend(id, base, key, name))
         }
@@ -249,6 +265,15 @@ object DshLocal {
         }
         return list
     }
+
+    /** يقبل الرابط كما يُلصق (بلا /v1 أو مع /chat/completions) ويعيد الأساس الصحيح. */
+    private fun openAiBase(url: String): String =
+        LlmClient.normalizeCustomUrl(UserPlatforms.sanitizeBaseUrl(url)).trimEnd('/').removeSuffix("/chat/completions")
+
+    /** جولة انقطعت لسبب لا يعني الفشل: نكملها تلقائياً. */
+    internal fun continuable(reason: String): Boolean = reason == "max-tokens" || reason == "interrupted"
+
+    private const val MAX_AUTO_CONTINUE = 6
 
     internal fun explain(code: Int, body: String): String {
         val text = body.trim()
@@ -294,24 +319,19 @@ object DshLocal {
         }
     }.getOrElse { "تعذر الاتصال: ${it.message}" }
 
-    /** كل الخوادم التي تقبل طلباً بحجم Harness فعلاً، مع سبب رفض الباقي. */
-    private fun usable(apiKey: String, url: String, model: String): Pair<List<Backend>, String> {
-        val good = ArrayList<Backend>()
+    private const val NO_KEYS = "• لا يوجد أي مفتاح محفوظ. أضف منصة متوافقة مع OpenAI أو مفتاح أحد المزودين.\n"
+
+    private fun failure(backend: Backend, reason: String) =
+        "• ${backend.name} @ ${backend.base.substringAfter("://").substringBefore('/')} (${backend.model}): $reason\n"
+
+    /** أول خادم يقبل الطلب فعلاً؛ الفحص يتوقف عنده فلا ننتظر كل الخوادم. */
+    private fun select(apiKey: String, url: String, model: String): Pair<Backend?, String> {
         val failures = StringBuilder()
         for (backend in candidates(apiKey, url, model)) {
-            val error = probe(backend)
-            if (error == null) good.add(backend)
-            else failures.append("• ${backend.name} @ ${backend.base.substringAfter("://").substringBefore('/')} (${backend.model}): $error\n")
+            val error = probe(backend) ?: return backend to failures.toString()
+            failures.append(failure(backend, error))
         }
-        return good to failures.toString().ifBlank {
-            if (good.isEmpty()) "• لا يوجد أي مفتاح محفوظ. أضف مفتاح OpenRouter أو Groq أو Mistral في إعدادات مزوده.\n" else ""
-        }
-    }
-
-    /** أول خادم يقبل الطلب فعلاً. */
-    private fun select(apiKey: String, url: String, model: String): Pair<Backend?, String> {
-        val (good, failures) = usable(apiKey, url, model)
-        return good.firstOrNull() to failures
+        return null to failures.toString().ifBlank { NO_KEYS }
     }
 
     /** نص إنجليزي متنوع لقياس حد الرموز في Groq (نحو 10000 رمز). */
@@ -414,22 +434,29 @@ object DshLocal {
         history: List<ChatTurn>, chatId: String, chatMode: ChatMode? = null
     ): String {
         val context = ContextHolder.require()
-        val (backends, failures) = usable(apiKey, baseUrl, model)
-        if (backends.isEmpty()) return "⚠️ لم يبدأ Harness لأن لا خادم نماذج يقبل الطلب:\n$failures"
+        val backends = candidates(apiKey, baseUrl, model)
+        if (backends.isEmpty()) return "⚠️ لم يبدأ Harness:\n$NO_KEYS"
         WebSessionService.hold(context)
         try {
             install()?.let { return it }
             val failed = StringBuilder()
             for (backend in backends) {
-                val reply = converse(backend, context, message, history, chatId, chatMode)
+                val error = probe(backend)
+                if (error != null) {
+                    failed.append(failure(backend, error))
+                    continue
+                }
+                // بعد فشل خادم سابق: نطلب متابعة ما أُنجز في الجلسة نفسها.
+                val request = if (failed.isNotEmpty() && sessions[chatId] != null)
+                    "تابع الطلب التالي دون تكرار ما أُنجز:\n$message" else message
+                val reply = converse(backend, context, request, history, chatId, chatMode)
                 if (!backendFailed(reply)) return reply
                 val reason = reply.lineSequence().drop(1).firstOrNull { it.isNotBlank() }?.trim()
                     .orEmpty().ifBlank { reply.trim() }.take(170)
-                failed.append("• ${backend.name} (${backend.model}): $reason\n")
+                failed.append(failure(backend, reason))
             }
             return "⚠️ جربت كل الخوادم ولم ينجح أي منها:\n$failed" +
-                "غالباً انتهت حصة أحد المزودات المجانية. أضف مفتاح مزود آخر " +
-                "(مثل Mistral أو Cerebras) من الإعدادات، أو انتظر تجدد الحصة."
+                "أضف منصة أخرى أو انتظر تجدد الحصة، ثم اكتب «أكمل التنفيذ»."
         } finally {
             WebSessionService.release(context)
         }
@@ -450,6 +477,8 @@ object DshLocal {
             var outcome: Outcome?
             var output: List<String>
             var retries = 0
+            var continues = 0
+            val parts = StringBuilder()
             while (true) {
             val script = prepare(backend, if (write) "danger-full-access" else "read-only") +
                 "printf %s ${quote(task)} | dsh headless --json" +
@@ -494,18 +523,32 @@ object DshLocal {
             outcome = parse(output)
             val wait = if (outcome == null || outcome.reason == "error") retryAfter(output.joinToString("\n")) else null
             val resumeId = outcome?.sessionId.orEmpty()
-            if (wait == null || resumeId.isBlank() || retries >= MAX_RATE_RETRIES) break
-            retries++
-            session = resumeId
-            sessions[chatId] = resumeId
+            // نحفظ الجلسة حتى عند الفشل، ليكمل الخادم التالي من حيث توقف هذا.
+            if (resumeId.isNotBlank()) {
+                session = resumeId
+                sessions[chatId] = resumeId
+            }
+            if (wait != null && resumeId.isNotBlank() && retries < MAX_RATE_RETRIES) {
+                retries++
+                listeners[chatId]?.invoke("⏳ حد الباقة: أنتظر $wait ثانية ثم أكمل…")
+                Thread.sleep(wait * 1000)
+            } else if (outcome != null && continuable(outcome.reason) && resumeId.isNotBlank() && continues < MAX_AUTO_CONTINUE) {
+                continues++
+                if (outcome.text.isNotBlank()) parts.append(outcome.text).append("\n\n")
+                listeners[chatId]?.invoke("↻ أتابع المهمة تلقائياً ($continues)…")
+            } else break
             task = "أكمل المهمة السابقة من حيث توقفت دون إعادة ما أُنجز."
-            listeners[chatId]?.invoke("⏳ حد الباقة: أنتظر $wait ثانية ثم أكمل…")
-            Thread.sleep(wait * 1000)
+            }
+            if (outcome != null && outcome.reason == "error" && retryAfter(output.joinToString("\n")) == null) {
+                return "⚠️ خطأ من ${backend.name}:\n" +
+                    output.takeLast(4).joinToString("\n").replace(backend.key, "***").takeLast(600)
             }
             if (outcome == null || outcome.text.isBlank()) {
                 // حد المعدل لا يفسد الجلسة، فنبقيها ليكمل «أكمل التنفيذ».
-                if (retryAfter(output.joinToString("\n")) == null) sessions.remove(chatId)
-                else return "⚠️ حد الباقة المجانية عند ${backend.name} لم يسمح بإكمال المهمة. " +
+                if (retryAfter(output.joinToString("\n")) == null) {
+                    // جلسة لا يعرفها Harness لا تصلح للاستئناف.
+                    if (outcome == null) sessions.remove(chatId)
+                } else return "⚠️ حد الباقة المجانية عند ${backend.name} لم يسمح بإكمال المهمة. " +
                     "انتظر دقيقة واكتب «أكمل التنفيذ»، أو استعمل مزوداً بحد أعلى."
                 return "⚠️ لم يصل جواب من DeepSeek Harness:\n" +
                     output.takeLast(12).joinToString("\n").replace(backend.key, "***").takeLast(1200)
@@ -517,6 +560,6 @@ object DshLocal {
                 }
                 if (!write) append("\n\n(وضع القراءة فقط — اكتب «نفذ» للسماح بالتعديل.)")
             }
-            return outcome.text + notes + "\n\n— DeepSeek Harness • ${backend.model}"
+            return parts.toString() + outcome.text + notes + "\n\n— DeepSeek Harness • ${backend.model}"
     }
 }

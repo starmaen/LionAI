@@ -54,18 +54,41 @@ class WebSessionService : Service() {
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .build()
         try {
-            if (Build.VERSION.SDK_INT >= 29) {
+            // specialUse لا يخضع لمهلة 6 ساعات المفروضة على dataSync منذ أندرويد 15.
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else if (Build.VERSION.SDK_INT >= 29) {
                 startForeground(ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
             } else {
                 startForeground(ID, notification)
             }
         } catch (_: Throwable) {
             // لا نكسر الطلب إن رفض النظام الخدمة الأمامية (مثلاً التطبيق في الخلفية البحتة).
+            synchronized(WebSessionService) { starting = false; stopRequested = false }
             stopSelf()
             return START_NOT_STICKY
         }
+        synchronized(WebSessionService) {
+            starting = false
+            // طُلب الإيقاف قبل وصولنا إلى هنا: نتوقف الآن بعد startForeground لا قبلها.
+            if (stopRequested) {
+                stopRequested = false
+                stopSelf()
+                return START_NOT_STICKY
+            }
+        }
         acquireWakeLock()
         return START_NOT_STICKY
+    }
+
+    /** مهلة النظام: التوقف فوراً وإلا أُسقط التطبيق بـ ForegroundServiceDidNotStopInTimeException. */
+    override fun onTimeout(startId: Int) = quit()
+
+    override fun onTimeout(startId: Int, fgsType: Int) = quit()
+
+    private fun quit() {
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        stopSelf()
     }
 
     private fun ensureChannel() {
@@ -84,6 +107,8 @@ class WebSessionService : Service() {
 
         private var webActive = false
         private var agentHolds = 0
+        private var starting = false
+        private var stopRequested = false
 
         /** إبقاء التطبيق حياً أثناء عمل وكيل طويل، حتى والشاشة مطفأة. */
         @Synchronized
@@ -111,13 +136,17 @@ class WebSessionService : Service() {
         }
 
         private fun launch(context: Context) {
+            stopRequested = false
             runCatching {
                 ContextCompat.startForegroundService(context, Intent(context, WebSessionService::class.java))
+                starting = true
             }
         }
 
         private fun halt(context: Context) {
-            runCatching { context.stopService(Intent(context, WebSessionService::class.java)) }
+            // إيقاف خدمة لم تستدعِ startForeground بعد يُسقط التطبيق.
+            if (starting) stopRequested = true
+            else runCatching { context.stopService(Intent(context, WebSessionService::class.java)) }
         }
     }
 }
