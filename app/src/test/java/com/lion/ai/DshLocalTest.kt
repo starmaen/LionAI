@@ -97,6 +97,15 @@ class DshLocalTest {
     }
 
     @Test
+    fun onlyInterruptedRoundsAutoContinue() {
+        assertTrue(DshLocal.continuable("max-tokens"))
+        assertTrue(DshLocal.continuable("interrupted"))
+        assertFalse(DshLocal.continuable("completed"))
+        assertFalse(DshLocal.continuable("error"))
+        assertFalse(DshLocal.continuable("aborted"))
+    }
+
+    @Test
     fun readsFinalEvent() {
         val out = DshLocal.parse(listOf("noise", """{"type":"final","sessionId":"s1","reason":{"kind":"completed"},"text":"PONG"}"""))
         assertEquals("s1", out?.sessionId)

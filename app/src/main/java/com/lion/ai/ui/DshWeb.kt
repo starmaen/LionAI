@@ -2,6 +2,7 @@ package com.lion.ai.ui
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -24,6 +25,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -65,6 +67,11 @@ internal fun DshWebButton(start: () -> String) {
         Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Column(Modifier.fillMaxSize().background(Color.Black).systemBarsPadding()) {
                 TextButton(onClick = close) { Text("✕ إغلاق وإيقاف", color = Color.White) }
+                // بديل حين يعجز WebView الهاتف عن رسم الواجهة: نفس الرابط في المتصفح.
+                val uriHandler = LocalUriHandler.current
+                TextButton(onClick = { runCatching { uriHandler.openUri(link) } }) {
+                    Text("فتح في المتصفح", color = Color.White)
+                }
                 if (loading || pageError.isNotBlank()) {
                     Text(
                         if (pageError.isNotBlank()) pageError else "⏳ تُفتح واجهة Harness…",
@@ -86,7 +93,14 @@ internal fun DshWebButton(start: () -> String) {
                             settings.useWideViewPort = true
                             CookieManager.getInstance().setAcceptCookie(true)
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                            webChromeClient = WebChromeClient()
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+                                    if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                                        pageError = "⚠️ " + message.message().take(200)
+                                    }
+                                    return true
+                                }
+                            }
                             webViewClient = object : WebViewClient() {
                                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                     loading = true
