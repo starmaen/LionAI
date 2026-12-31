@@ -106,8 +106,10 @@ object MediaPlayback {
         val withReferer = ResolvingDataSource.Factory(http) { spec ->
             val uri = spec.uri
             val host = uri.host
-            // خوادم بث يوتيوب لا تتوقع مُحيلاً من نطاقها؛ لا نضيفه لها.
-            if ((uri.scheme == "http" || uri.scheme == "https") && !host.isNullOrBlank() && !host.endsWith("googlevideo.com")) {
+            // خوادم بث يوتيوب وساوند كلاود لا تتوقع مُحيلاً؛ لا نضيفه لها.
+            val noReferer = host != null &&
+                listOf("googlevideo.com", "soundcloud.cloud", "sndcdn.com", "soundcloud.com").any { host.endsWith(it) }
+            if ((uri.scheme == "http" || uri.scheme == "https") && !host.isNullOrBlank() && !noReferer) {
                 spec.withAdditionalHeaders(mapOf("Referer" to uri.scheme + "://" + host + "/"))
             } else {
                 spec

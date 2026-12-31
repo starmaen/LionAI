@@ -20,9 +20,16 @@ class YouTubeStreamsTest {
     }
 
     @Test fun commandAllowsHlsLive() {
-        val c = YouTubeStreams.command(YouTubeStreams.ATTEMPTS.first(), "'u'")
+        val solver = YouTubeStreams.ATTEMPTS.first { it.contains("--js-runtimes node") }
+        val c = YouTubeStreams.command(solver, "'u'")
         assertTrue(c.contains("--js-runtimes node"))
         assertFalse(c.contains("protocol^=http"))
+    }
+
+    @Test fun firstAttemptNeedsNoJavaScript() {
+        val first = YouTubeStreams.ATTEMPTS.first()
+        assertFalse(YouTubeStreams.needsJs(first))
+        assertTrue(first.contains("android_vr"))
     }
 
     @Test fun manifestDetection() {

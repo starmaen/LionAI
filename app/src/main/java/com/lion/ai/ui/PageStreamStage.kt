@@ -27,6 +27,7 @@ import com.lion.ai.R
 import com.lion.ai.media.MediaLinks
 import com.lion.ai.media.MediaPlayback
 import com.lion.ai.media.MediaPlaybackService
+import com.lion.ai.media.MediaRunner
 import com.lion.ai.media.StreamEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -62,8 +63,17 @@ internal fun PageStreamStage(
     }
 
     LaunchedEffect(startUrl) {
-        if (MediaLinks.soundCloudEmbed(startUrl) != null) {
-            phase = PageStreamPhase.BROWSER
+        val soundCloud = MediaLinks.soundCloudEmbed(startUrl) != null
+        if (soundCloud) {
+            // ساوند كلاود: نستخرج رابط الصوت بـyt-dlp ونشغّله في المشغّل الموحّد (تحكم وخلفية)،
+            // ومشغّل الويب المضمّن يبقى احتياطاً إن فشل الاستخراج.
+            var reason = ""
+            val link = withContext(Dispatchers.IO) {
+                runCatching { MediaRunner.resolveSoundCloud(context, startUrl) { reason = it } }.getOrNull()
+            }
+            val started = link != null && MediaPlayback.playStream(context, startUrl, link, title)
+            diag = if (link == null) reason else ""
+            phase = if (started) PageStreamPhase.STREAM else PageStreamPhase.BROWSER
             onReady()
             return@LaunchedEffect
         }

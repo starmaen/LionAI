@@ -9,14 +9,19 @@ object YouTubeStreams {
     /** يوتيوب يفرض تحديات جافاسكربت: بدون مشغّل JS وسكربت الحل لا تبقى أي صيغة. */
     private const val SOLVER = "--js-runtimes node --remote-components ejs:github "
 
+    /** عميل لا يحتاج فك تحديات جافاسكربت ولا تنزيل سكربت من GitHub: الأسرع والأوثق على الهاتف. */
+    const val ANDROID_VR = "--extractor-args youtube:player_client=android_vr "
+
     /** بالترتيب؛ الأخيرة بلا خيارات جديدة لنسخ yt-dlp القديمة التي ترفضها. */
     val ATTEMPTS: List<String> = listOf(
+        ANDROID_VR,
         SOLVER,
         SOLVER + "--extractor-args youtube:player_client=web_safari,android_vr,tv ",
-        // عميل لا يحتاج فك تحديات جافاسكربت: ينجو إن تعذّر Node أو سكربت الحل.
-        "--extractor-args youtube:player_client=android_vr ",
         ""
     )
+
+    /** هل تحتاج هذه المحاولة مشغّل جافاسكربت (node) وسكربت الحل من GitHub؟ */
+    fun needsJs(extra: String): Boolean = extra.contains("--js-runtimes")
 
     fun command(extra: String, quotedUrl: String): String =
         "yt-dlp -g --no-warnings --no-playlist --no-progress -f '$FORMAT' " + extra + quotedUrl

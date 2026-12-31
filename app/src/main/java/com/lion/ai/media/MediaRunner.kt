@@ -49,7 +49,12 @@ object MediaRunner {
     /** ترقية yt-dlp عبر pip (نسخة Alpine قد تتخلف عن تغييرات يوتيوب فيرفض التنزيل). */
     fun upgradeYtDlp(context: Context, timeoutSec: Int = 300): Boolean {
         if (!has(context, "pip") && !has(context, "pip3")) ShellTools.install(context, "python", 600)
-        val result = shell(context, "pip install --break-system-packages -U 'yt-dlp[default]'", timeoutSec)
+        val pip = when {
+            has(context, "pip") -> "pip"
+            has(context, "pip3") -> "pip3"
+            else -> return false
+        }
+        val result = shell(context, "$pip install --break-system-packages -U 'yt-dlp[default]'", timeoutSec)
         return result.ok
     }
 
@@ -226,45 +231,45 @@ object MediaRunner {
             onStatus("تعذّر تثبيت yt-dlp — تحقق من الشبكة وفعّل بيئة Linux من أدوات المطوّر.")
             return null
         }
-        // yt-dlp المثبّت سابقاً قد يكون بلا Node، وهو لازم لفك تحديات يوتيوب.
-        if (!has(context, "node")) {
-            onStatus("جارٍ تثبيت مشغّل جافاسكربت…")
-            ShellTools.install(context, "node", 900)
-        }
         onStatus("جارٍ استخراج رابط البث…")
         var last = ""
-        // LION-FAST-STREAM: سقف كلي 60ث، وآخر صيغة نجحت تُجرَّب أولاً.
-        val deadline = System.currentTimeMillis() + RESOLVE_BUDGET_MS
-        val count = YouTubeStreams.ATTEMPTS.size
-        for (step in 0 until count) {
-            val left = ((deadline - System.currentTimeMillis()) / 1000).toInt()
-            if (left < 5) break
-            val index = (goodAttempt + step) % count
-            val result = shell(
-                context,
-                YouTubeStreams.command(YouTubeStreams.ATTEMPTS[index], MediaOps.quote(url)),
-                minOf(ATTEMPT_SEC, left)
-            )
-            val line = YouTubeStreams.pickUrl(result.output)
-            if (result.ok && line != null) {
-                goodAttempt = index
-                streamCache[url] = line to System.currentTimeMillis()
-                return line
-            }
-            last = result.output.trim().takeLast(160)
-        }
-        // السبب الغالب نسخة yt-dlp قديمة: حدّثها الآن مرة واحدة في الجلسة وأعد المحاولة، لا في الخلفية.
-        if (upgradeStarted.compareAndSet(false, true)) {
-            onStatus("أداة التشغيل قديمة — أحدّثها الآن (مرة واحدة، قد تستغرق دقائق)…")
-            if (runCatching { upgradeYtDlp(context, 300) }.getOrDefault(false)) {
-                onStatus("جارٍ استخراج رابط البث بالأداة المحدَّثة…")
-                val result = shell(context, YouTubeStreams.command(YouTubeStreams.ATTEMPTS.first(), MediaOps.quote(url)), 60)
+        // كل المحاولات ضمن ميزانية واحدة؛ آخر محاولة نجحت تُجرَّب أولاً.
+        fun attemptAll(label: String, budgetMs: Long): String? {
+            onStatus(label)
+            val deadline = System.currentTimeMillis() + budgetMs
+            val count = YouTubeStreams.ATTEMPTS.size
+            for (step in 0 until count) {
+                val left = ((deadline - System.currentTimeMillis()) / 1000).toInt()
+                if (left < 5) break
+                val index = (goodAttempt + step) % count
+                val extra = YouTubeStreams.ATTEMPTS[index]
+                // node وسكربت الحل من GitHub مطلوبان فقط لمحاولات فك تحديات جافاسكربت؛
+                // لا نثبّت node قبل المحاولة الأولى (android_vr تعمل بدونه).
+                if (YouTubeStreams.needsJs(extra) && !has(context, "node")) {
+                    onStatus("جارٍ تثبيت مشغّل جافاسكربت…")
+                    ShellTools.install(context, "node", 900)
+                }
+                val result = shell(
+                    context,
+                    YouTubeStreams.command(extra, MediaOps.quote(url)),
+                    minOf(ATTEMPT_SEC, left)
+                )
                 val line = YouTubeStreams.pickUrl(result.output)
                 if (result.ok && line != null) {
+                    goodAttempt = index
                     streamCache[url] = line to System.currentTimeMillis()
                     return line
                 }
                 last = result.output.trim().takeLast(160)
+            }
+            return null
+        }
+        attemptAll("جارٍ استخراج رابط البث…", RESOLVE_BUDGET_MS)?.let { return it }
+        // السبب الغالب نسخة yt-dlp قديمة: حدّثها الآن ثم أعد كل المحاولات، لا الأولى فقط.
+        if (shouldUpgrade()) {
+            onStatus("أداة التشغيل قديمة — أحدّثها الآن (مرة واحدة، قد تستغرق دقائق)…")
+            if (runCatching { upgradeYtDlp(context, 300) }.getOrDefault(false)) {
+                attemptAll("جارٍ استخراج رابط البث بالأداة المحدَّثة…", RESOLVE_BUDGET_MS)?.let { return it }
             }
         }
         onStatus(
@@ -274,12 +279,55 @@ object MediaRunner {
         return null
     }
 
+    /**
+     * رابط بث صوتي لصفحة ساوند كلاود عبر yt-dlp (عادة HLS صوتي). يشغّله ExoPlayer مباشرة
+     * بدل الاعتماد على مشغّل الويب المضمّن الذي قد لا يعمل داخل WebView.
+     */
+    fun resolveSoundCloud(context: Context, url: String, onStatus: (String) -> Unit = {}): String? {
+        streamCache[url]?.let { (link, at) -> if (System.currentTimeMillis() - at < STREAM_TTL_MS) return link }
+        onStatus("جارٍ تجهيز رابط التشغيل…")
+        if (!ensure(context, YTDLP, 900)) {
+            onStatus("تعذّر تثبيت yt-dlp — تحقق من الشبكة.")
+            return null
+        }
+        onStatus("جارٍ استخراج رابط الصوت…")
+        val command = "yt-dlp -g --no-warnings --no-playlist --no-progress -f 'bestaudio/best' " + MediaOps.quote(url)
+        var result = shell(context, command, 45)
+        var link = YouTubeStreams.pickUrl(result.output)
+        if (!result.ok || link == null) {
+            lastYtDlpOutput = result.output.trim().takeLast(2000)
+            if (runCatching { upgradeYtDlp(context, 300) }.getOrDefault(false)) {
+                onStatus("جارٍ استخراج رابط الصوت بالأداة المحدَّثة…")
+                result = shell(context, command, 60)
+                link = YouTubeStreams.pickUrl(result.output)
+            }
+        }
+        if (result.ok && link != null) {
+            streamCache[url] = link to System.currentTimeMillis()
+            return link
+        }
+        lastYtDlpOutput = result.output.trim().takeLast(2000)
+        onStatus(
+            "تعذّر استخراج بث ساوند كلاود." +
+                if (lastYtDlpOutput.isNotBlank()) "\n" + lastYtDlpOutput.takeLast(160) else ""
+        )
+        return null
+    }
+
     private const val STREAM_TTL_MS = 10 * 60_000L
-    private const val RESOLVE_BUDGET_MS = 60_000L
-    private const val ATTEMPT_SEC = 30
+    private const val RESOLVE_BUDGET_MS = 90_000L
+    private const val ATTEMPT_SEC = 40
     private val streamCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
     @Volatile private var goodAttempt = 0
-    private val upgradeStarted = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile private var lastUpgradeAt = 0L
+
+    /** ترقية yt-dlp مرة واحدة كل 10 دقائق كحد أقصى (لا تتكرر مع كل محاولة تشغيل). */
+    @Synchronized private fun shouldUpgrade(): Boolean {
+        val now = System.currentTimeMillis()
+        if (now - lastUpgradeAt < 10 * 60_000L) return false
+        lastUpgradeAt = now
+        return true
+    }
 
     /** ymDlp: معلومات فيديو بلا تنزيل (JSON). */
     fun youtubeInfo(context: Context, url: String): String {
