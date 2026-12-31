@@ -58,6 +58,7 @@ internal fun YouTubeSmartStage(
     // 0 = تضمين، 1 = استخراج جارٍ، 2 = بث مباشر، 3 = فشل
     var phase by remember(url) { mutableStateOf(0) }
     var status by remember(url) { mutableStateOf("") }
+    var embedError by remember(url) { mutableStateOf(0) }
 
     fun startDirect() {
         if (phase == 1 || phase == 2) return
@@ -73,6 +74,7 @@ internal fun YouTubeSmartStage(
             } else {
                 phase = 3
                 if (status.isBlank() || status.startsWith("جارٍ")) status = "تعذّر استخراج البث المباشر."
+                if (embedError != 0) status += "\n[كود التضمين $embedError]"
             }
         }
     }
@@ -97,7 +99,7 @@ internal fun YouTubeSmartStage(
                 autoPlay = autoPlay,
                 onOpenLink = onOpenLink,
                 onReady = onReady,
-                onFailed = { startDirect() }
+                onFailed = { code -> embedError = code; startDirect() }
             )
             2 -> {
                 AndroidView(

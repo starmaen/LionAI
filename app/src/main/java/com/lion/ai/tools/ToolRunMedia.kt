@@ -146,7 +146,7 @@ private fun mediaPresent(ctx: ToolContext, args: JSONObject): String {
 private const val MEDIA_SITES_BUDGET_MS = 5_000L
 
 /** السقف الكلي لانتظار يوتيوب (واجهة youtubei سريعة عادةً: 1–3 ثوانٍ). */
-private const val MEDIA_YT_BUDGET_MS = 9_000L
+private const val MEDIA_YT_BUDGET_MS = 14_000L
 
 /** yt-dlp احتياط فقط ويُستعمل إن كان مثبّتاً أصلاً — لا تثبيت تلقائي داخل البحث. */
 private const val MEDIA_YTDLP_BUDGET_MS = 25_000L
