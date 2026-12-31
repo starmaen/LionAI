@@ -65,6 +65,7 @@ object MediaPlayback {
         "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
 
     private val fallbackTried = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val youTubeRetries = java.util.concurrent.ConcurrentHashMap<String, Int>()
     @Volatile private var player: ExoPlayer? = null
     @Volatile private var sources: DefaultMediaSourceFactory? = null
     @Volatile private var app: Context? = null
@@ -105,7 +106,8 @@ object MediaPlayback {
         val withReferer = ResolvingDataSource.Factory(http) { spec ->
             val uri = spec.uri
             val host = uri.host
-            if ((uri.scheme == "http" || uri.scheme == "https") && !host.isNullOrBlank()) {
+            // خوادم بث يوتيوب لا تتوقع مُحيلاً من نطاقها؛ لا نضيفه لها.
+            if ((uri.scheme == "http" || uri.scheme == "https") && !host.isNullOrBlank() && !host.endsWith("googlevideo.com")) {
                 spec.withAdditionalHeaders(mapOf("Referer" to uri.scheme + "://" + host + "/"))
             } else {
                 spec
@@ -147,6 +149,7 @@ object MediaPlayback {
                 // محاولة بديلة تلقائية مرة واحدة لكل رابط: جلب الملف عبر المُنزِّل (مُحيل/كوكيز/تحويلات)
                 // ثم تشغيله محلياً، بدل ترك مشغّل بشريط خطأ.
                 val failedUrl = state.url
+                if (MediaLinks.isYouTubeHost(failedUrl) && recoverYouTube(appContext, failedUrl, error)) return
                 if ((failedUrl.startsWith("http://") || failedUrl.startsWith("https://")) &&
                     !MediaLinks.isYouTubeHost(failedUrl) &&
                     failedUrl.substringBefore('?').substringAfterLast('.', "").lowercase() !in setOf("m3u8", "mpd", "ts") &&
@@ -168,6 +171,41 @@ object MediaPlayback {
                     return
                 }
                 reportError(error)
+            }
+
+            /**
+             * رابط بث يوتيوب مرفوض: رابط جديد بعميل آخر (مرتين)، ثم تنزيل الملف بـyt-dlp وتشغيله محلياً.
+             */
+            private fun recoverYouTube(context: Context, url: String, error: PlaybackException): Boolean {
+                val attempt = youTubeRetries.merge(url, 1, Int::plus) ?: 1
+                if (attempt > 3) {
+                    youTubeRetries.remove(url)
+                    return false
+                }
+                val title = state.title
+                val startSec = (player?.currentPosition ?: 0L).div(1000L).toInt()
+                state = state.copy(buffering = true, error = "")
+                flush(force = true)
+                Thread {
+                    val link = runCatching {
+                        if (attempt < 3) {
+                            MediaRunner.forgetStream(url)
+                            MediaRunner.resolveStream(context, url)
+                        } else {
+                            MediaRunner.fetchWithYtDlp(context, url, false)
+                                ?.let { android.net.Uri.fromFile(it).toString() }
+                        }
+                    }.getOrNull()
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        if (!stillWanted(state.url, url)) return@post
+                        if (link != null) playStream(context, url, link, title, startSec)
+                        else {
+                            youTubeRetries.remove(url)
+                            reportError(error)
+                        }
+                    }
+                }.start()
+                return true
             }
 
             private fun reportError(error: PlaybackException) {

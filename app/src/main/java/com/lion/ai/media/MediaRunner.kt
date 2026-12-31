@@ -210,6 +210,11 @@ object MediaRunner {
         return (if (preferred.isNotEmpty()) preferred else created).sortedBy { it.lastModified() }
     }
 
+    fun forgetStream(url: String) {
+        streamCache.remove(url)
+        goodAttempt = (goodAttempt + 1) % YouTubeStreams.ATTEMPTS.size
+    }
+
     /**
      * رابط بث مباشر لفيديو يوتيوب عبر yt-dlp لتشغيله بـExoPlayer (حجم قابل للتحكم، خلفية، بلا WebView).
      * يجرّب صيغاً متعددة ثم يعيد المحاولة بمشغّل جافاسكربت node؛ يعيد null عند الفشل مع سبب في [onStatus].
