@@ -2,6 +2,7 @@ package com.lion.ai.ui
 
 import android.content.SharedPreferences
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -77,6 +78,11 @@ internal fun MediaPagesSection(
         pages.forEach { info ->
             var on by remember(info.id, refresh) { mutableStateOf(providerEnabled(prefs, info.id)) }
             val selected = selectedProvider == info.id
+            fun choose() {
+                on = true
+                setProviderEnabled(prefs, info.id, true)
+                onLink(info.id)
+            }
             Surface(
                 color = Color(0xFF1E1E1E),
                 shape = RoundedCornerShape(16.dp),
@@ -84,6 +90,7 @@ internal fun MediaPagesSection(
                     .fillMaxWidth()
                     .padding(vertical = 3.dp)
                     .border(1.dp, Color(if (selected) 0xFFEDEDED else 0xFF2A2A2A), RoundedCornerShape(16.dp))
+                    .clickable { choose() }
             ) {
                 Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -97,10 +104,10 @@ internal fun MediaPagesSection(
                         })
                     }
                     Row {
-                        TextButton(onClick = { onLink(info.id) }) {
-                            Text(if (selected) "مربوطة بالشات ✔" else "ربط بالشات", fontSize = 11.sp)
+                        TextButton(onClick = { choose() }) {
+                            Text(if (selected) "مختارة للشات ✔" else "استخدام في الشات", fontSize = 11.sp)
                         }
-                        TextButton(onClick = { info.webviewUrl?.let(onOpen) }) { Text("فتح ↗", fontSize = 11.sp) }
+                        TextButton(onClick = { info.webviewUrl?.let(onOpen) }) { Text("فتح مستقل ↗", fontSize = 11.sp) }
                         TextButton(onClick = { onCheck(info.id) }) { Text("فحص", fontSize = 11.sp) }
                         if (info.id.startsWith(UserWebSites.PREFIX)) {
                             TextButton(onClick = {

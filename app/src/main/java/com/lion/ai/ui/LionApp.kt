@@ -3236,6 +3236,7 @@ fun LionApp() {
                     LlmClient.reloadOverrides(prefs)
                     selectedProvider = info.id
                     autoRoute = false
+                    if (com.lion.ai.web.MediaPages.isMediaPage(info.id)) chooseMode(ChatMode.MEDIA)
                     showModelSheet = false
                     syncActiveTab()
                 } else if (info.group == ProviderGroup.MEDIA && info.webviewUrl != null) {
@@ -3317,6 +3318,7 @@ fun LionApp() {
                 }
                 selectedProvider = id
                 autoRoute = false
+                if (com.lion.ai.web.MediaPages.isMediaPage(id)) chooseMode(ChatMode.MEDIA)
                 when (hub) {
                     HubCategory.EXTERNAL -> {
                         // اختيار مزود من نافذة الخادم الخارجي يفعّل قناته مع ترك

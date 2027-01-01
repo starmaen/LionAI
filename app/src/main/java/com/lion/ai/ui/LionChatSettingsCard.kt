@@ -345,7 +345,7 @@ fun LionChatSettingsCard(
                         }
                         val idle = !busy
                         ActionGroup("الاتصال", listOf(
-                            PAction("اختيار للشات", enabled = idle && WebChatRuntime.available(prefs, id)) { activate(id) },
+                            PAction("اختيار للشات", enabled = idle) { activate(id) },
                             PAction("فحص الاتصال", enabled = enabled && idle) { testOne(id) },
                             PAction("ربط / تسجيل الدخول", enabled = idle) { link(id, info) },
                             PAction("فتح الصفحة مستقلة", enabled = idle) { openStandalone(id, info) },
