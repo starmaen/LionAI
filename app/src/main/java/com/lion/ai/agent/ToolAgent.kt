@@ -309,7 +309,7 @@ object ToolAgent {
      */
     internal val MEDIA_ESSENTIALS = setOf(
         "tools_schema", "media_search", "media_present", "media_info", "media_capabilities", "media_library",
-        "image_generate", "image_ai", "image_edit", "image_read", "arabic_text",
+        "image_generate", "image_ai", "media_web", "image_edit", "image_read", "arabic_text",
         "video_edit", "video_trim", "audio_edit", "video_read", "media_convert", "media_extract_audio",
         "media_fetch", "media_download", "media_do", "media_sites", "live_play", "iptv_search",
         "site_search", "site_list", "web_search", "web_images", "web_fetch", "news_search"

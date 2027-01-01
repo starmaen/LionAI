@@ -362,7 +362,7 @@ object WebSiteAdapters {
     }
 
     fun all(): List<WebSiteAdapter> {
-        val infos = PROVIDERS.filter { it.group == ProviderGroup.WEB || MediaPages.isPage(it) }
+        val infos = PROVIDERS.filter { it.group == ProviderGroup.WEB }
         val added = runCatching { UserWebSites.entries() }.getOrDefault(emptyList())
         return infos.flatMap { info -> runCatching { build(listOf(info), added) }.getOrDefault(emptyList()) }
     }
@@ -394,8 +394,15 @@ object WebSiteAdapters {
             )
         }
 
+    /** محددات صفحات الوسائط: منفصلة عن [all] (دردشات الويب) لأن ناتجها ملف لا نص. */
+    fun mediaPages(): List<WebSiteAdapter> {
+        val added = runCatching { UserWebSites.entries() }.getOrDefault(emptyList())
+        return PROVIDERS.filter { MediaPages.isPage(it) }
+            .flatMap { info -> runCatching { build(listOf(info), added) }.getOrDefault(emptyList()) }
+    }
+
     fun get(id: String, prefs: SharedPreferences? = null): WebSiteAdapter? {
-        val base = all().firstOrNull { it.id == id } ?: return null
+        val base = (all() + mediaPages()).firstOrNull { it.id == id } ?: return null
         fun setting(key: String, default: String): String = prefs?.getString("$DOM_PREFIX${id}_$key", "")
             ?.trim()?.takeIf { it.isNotEmpty() } ?: default
         return base.copy(input = setting("input", base.input), send = setting("send", base.send),
@@ -406,5 +413,5 @@ object WebSiteAdapters {
     }
 
     /** كل مزودات الويب المعرَّفة (المدمجة + ما أُضيف يدوياً بالرابط): للبحث بنطاق الصفحة. */
-    fun byHost(url: String): WebSiteAdapter? = all().firstOrNull { it.accepts(url) }
+    fun byHost(url: String): WebSiteAdapter? = (all() + mediaPages()).firstOrNull { it.accepts(url) }
 }
