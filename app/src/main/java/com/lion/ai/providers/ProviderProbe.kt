@@ -46,7 +46,8 @@ object ProviderProbe {
         val id = info.id
         if (WebChatRuntime.isWeb(id)) {
             if (!WebChatRuntime.available(prefs, id)) return finish(prefs, id, State.FAIL, "فعّل جلسة الموقع وسجّل الدخول أولاً")
-            val reply = runCatching { WebChatRuntime.test(prefs, id, timeoutOverrideMs = 25_000L) }
+            val cap = if (com.lion.ai.web.MediaPages.isMediaPage(id)) 360_000L else TIMEOUT_MS
+            val reply = runCatching { WebChatRuntime.test(prefs, id, timeoutOverrideMs = cap) }
                 .getOrElse { "❌ " + (it.message ?: "تعذر فحص الجلسة") }
             return if (reply.startsWith("✅")) finish(prefs, id, State.OK, "")
                 else finish(prefs, id, State.FAIL, reply)
@@ -116,9 +117,10 @@ object ProviderProbe {
             async(Dispatchers.IO) {
                 gate.withPermit {
                     withContext(Dispatchers.Main) { onStart(info.id) }
-                    val r = withTimeoutOrNull(TIMEOUT_MS) {
+                    val cap = if (com.lion.ai.web.MediaPages.isMediaPage(info.id)) 360_000L else TIMEOUT_MS
+                    val r = withTimeoutOrNull(cap) {
                         withContext(Dispatchers.IO) { check(prefs, info) }
-                    } ?: finish(prefs, info.id, State.FAIL, "انتهت المهلة (${TIMEOUT_MS / 1000}ث)")
+                    } ?: finish(prefs, info.id, State.FAIL, "انتهت المهلة (${cap / 1000}ث)")
                     withContext(Dispatchers.Main) { onResult(info.id, r) }
                 }
             }

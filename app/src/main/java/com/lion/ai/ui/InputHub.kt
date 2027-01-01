@@ -126,6 +126,7 @@ private val Line = Color(0xFF2A2A2A)
 fun hubKindOf(provider: String, prefs: SharedPreferences, via: String = Channel.AUTO): HubCategory {
     if (provider == RoutePolicy.LOCAL_PROXY || via == Channel.LOCAL) return HubCategory.LOCAL
     val info = providerInfo(provider)
+    if (MediaPages.isMediaPage(provider)) return HubCategory.MEDIA
     if (WebChatRuntime.handles(provider)) return HubCategory.LION
     if (info.group == ProviderGroup.MEDIA) return HubCategory.MEDIA
     if (via == Channel.GATEWAY) return HubCategory.EXTERNAL
@@ -646,21 +647,19 @@ fun ProviderHubSheet(
 
                     HubCategory.MEDIA -> {
                         if (report.isNotBlank()) ReportText(report)
-                        // نفس خيارات صفحات الويب: اختيار للشات، فحص، جلسة، محددات المطور، مهلة.
+                        // نفس بطاقة صفحات الويب وخياراتها تماماً: اختيار للشات، فحص فعلي،
+                        // ربط/تسجيل دخول، فتح الصفحة مستقلة، اختبار الأدوات، محدّدات المطور، مهلة.
                         LionChatSettingsCard(
                             prefs,
+                            title = "Lion Chat — صفحات الوسائط",
+                            initiallyExpanded = true,
                             filter = { MediaPages.isPage(it) },
                             onActivate = { id ->
                                 onSelectProvider(id)
                                 onChanged()
                             }
                         )
-                        MediaPagesSection(
-                            prefs, selectedProvider,
-                            onLink = onSelectProvider,
-                            onOpen = onOpenWeb,
-                            onCheck = { id -> runCheck("⏳ أفحص الصفحة…") { MediaPages.check(prefs, id) } }
-                        )
+                        MediaPagesSection(prefs)
                     }
                 }
                 Spacer(Modifier.height(10.dp))

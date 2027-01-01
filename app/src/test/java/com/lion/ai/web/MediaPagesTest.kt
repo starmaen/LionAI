@@ -42,6 +42,19 @@ class MediaPagesTest {
     }
 
     @Test
+    fun checkPromptMatchesMediaKind() {
+        assertTrue(MediaPages.testPrompt(providerInfo("deepai_img")).isNotBlank())
+        assertTrue(MediaPages.testPrompt(providerInfo("suno_web")).isNotBlank())
+    }
+
+    @Test
+    fun disabledMediaPageCheckFailsCleanly() {
+        val prefs = FakePrefs()
+        prefs.edit().putBoolean("enabled_deepai_img", false).apply()
+        assertTrue(MediaPages.check(prefs, "deepai_img").contains("معطّلة"))
+    }
+
+    @Test
     fun userPageKeepsItsMediaCategory() {
         val entry = UserWebSites.Entry("web_clip", "Clip", "https://clip.test/create", category = "video")
         val restored = UserWebSites.parse(UserWebSites.serialize(listOf(entry))).single()

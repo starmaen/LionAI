@@ -132,11 +132,13 @@ private fun ProviderCard(
 fun LionChatSettingsCard(
     prefs: SharedPreferences,
     onActivate: (String) -> Unit = {},
-    filter: (ProviderInfo) -> Boolean = { it.group == ProviderGroup.WEB }
+    filter: (ProviderInfo) -> Boolean = { it.group == ProviderGroup.WEB },
+    title: String = "Lion Chat",
+    initiallyExpanded: Boolean = false
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(initiallyExpanded) }
     var openId by remember { mutableStateOf<String?>(null) }
     var revision by remember { mutableIntStateOf(0) }
     val results = remember { mutableStateMapOf<String, String>() }
@@ -253,13 +255,18 @@ fun LionChatSettingsCard(
         colors = CardDefaults.cardColors(containerColor = PANEL)) {
         Column(Modifier.padding(16.dp)) {
             Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }, verticalAlignment = Alignment.CenterVertically) {
-                Text("Lion Chat  ${if (expanded) "▴" else "▾"}", color = Color(0xFFEDEDED), fontSize = 20.sp, modifier = Modifier.weight(1f))
+                Text("$title  ${if (expanded) "▴" else "▾"}", color = Color(0xFFEDEDED), fontSize = 20.sp, modifier = Modifier.weight(1f))
                 Switch(enabled, { value ->
                     if (value) consent = true
                     else prefs.edit().putBoolean(WebChatRuntime.ENABLED, false).apply()
                 })
             }
-            Text("جلسات المواقع نفسها • دون API أو Cloudflare", color = MUTED, fontSize = 12.sp)
+            val selectedInList = providers.any { it.id == selectedId }
+            Text(
+                if (selectedInList) "المختار للشات: ${providerInfo(selectedId).shortName} • جلسات المواقع نفسها • دون API أو Cloudflare"
+                else "جلسات المواقع نفسها • دون API أو Cloudflare",
+                color = if (selectedInList) OK else MUTED, fontSize = 12.sp
+            )
             if (expanded) {
                 Text("المختار للشات: ${providerInfo(selectedId).shortName}", color = Color(0xFFEDEDED), fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
                 TextButton(onClick = { showHelp = !showHelp }, contentPadding = PaddingValues(0.dp)) {

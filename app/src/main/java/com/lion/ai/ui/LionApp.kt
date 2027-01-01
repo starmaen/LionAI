@@ -2558,7 +2558,14 @@ fun LionApp() {
         chatId: String, provider: String, text: String,
         image: com.lion.ai.data.ImageAttachment?, mediaPaths: List<String>
     ) {
-        if (text.isBlank()) {
+        val prompt = text.ifBlank {
+            when {
+                image != null -> "استخدم الصورة المرفقة"
+                mediaPaths.isNotEmpty() -> "استخدم الملف المرفق"
+                else -> ""
+            }
+        }
+        if (prompt.isBlank()) {
             appendToChat(chatId, Message("✍️ اكتب وصف المطلوب مع الملف المرفق.", false))
             return
         }
@@ -2568,7 +2575,7 @@ fun LionApp() {
             val reply = withContext(Dispatchers.IO) {
                 runCatching {
                     com.lion.ai.web.MediaPages.run(
-                        prefs, provider, text,
+                        prefs, provider, prompt,
                         com.lion.ai.web.MediaPages.uploads(context, image, mediaPaths), chatId
                     )
                 }.getOrElse { "⚠️ ${it.message ?: it.javaClass.simpleName}" }

@@ -39,7 +39,7 @@ object WebChatRuntime {
 
     fun test(prefs: SharedPreferences, id: String, timeoutOverrideMs: Long? = null): String {
         if (!isWeb(id)) return "❌ الفحص لموقع واحد فقط — اختر الموقع من زر فحص بجانبه."
-        if (MediaPages.isMediaPage(id)) return MediaPages.check(prefs, id)
+        if (MediaPages.isMediaPage(id)) return MediaPages.check(prefs, id, timeoutOverrideMs)
         LlmClient.reloadOverrides(prefs)
         val start = System.currentTimeMillis()
         val reply = LlmClient.ask(

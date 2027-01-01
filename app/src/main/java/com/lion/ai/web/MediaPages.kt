@@ -8,6 +8,10 @@ import com.lion.ai.data.FileDelivery
 import com.lion.ai.data.ImageAttachment
 import com.lion.ai.media.MediaPaths
 import com.lion.ai.data.UserWebSites
+import com.lion.ai.agent.Channel
+import com.lion.ai.agent.Route
+import com.lion.ai.agent.SmartRouter
+import com.lion.ai.providers.LlmClient
 import com.lion.ai.providers.PROVIDERS
 import com.lion.ai.providers.ProviderGroup
 import com.lion.ai.providers.ProviderInfo
@@ -142,24 +146,71 @@ object MediaPages {
         "file://" + file.absolutePath
     }.getOrDefault(item.url)
 
-    /** فحص بلا توليد (لا يستهلك الحصة): يحمّل الصفحة ويتأكد من ظهور حقل الوصف. */
-    fun check(prefs: SharedPreferences, id: String): String {
-        val name = providerInfo(id).shortName
+    /** وصف اختبار صغير يُرسل فعلاً للصفحة أثناء الفحص (مثل اختبار صفحات الويب). */
+    fun testPrompt(info: ProviderInfo): String = when (info.category) {
+        "video" -> "a red ball rolling on a white table, simple short clip"
+        "audio" -> "a single soft piano note"
+        else -> "a red circle on a white background"
+    }
+
+    /**
+     * فحص الصفحة بنفس طريقة صفحات الويب: أولاً تحميل الصفحة والتأكد من حقل الوصف (بلا توليد)،
+     * ثم اختبار حقيقي بطلب صغير يتأكد أن الصفحة تُنتج وسائط فعلاً. النجاح يعني أن الملف وصل.
+     */
+    fun check(prefs: SharedPreferences, id: String, timeoutOverrideMs: Long? = null): String {
+        val info = providerInfo(id)
+        val name = info.shortName
+        if (!providerEnabled(prefs, id)) {
+            val msg = "❌ $name: الصفحة معطّلة؛ فعّلها أولاً."
+            prefs.edit().putBoolean("web_session_verified_$id", false)
+                .putString("web_session_status_$id", msg).apply()
+            return msg
+        }
         UserWebSites.setBridgeEnabled(prefs, id, true)
-        prefs.edit().remove("web_session_dom_$id").apply()
+        prefs.edit().putBoolean("web_chat_enabled_$id", true)
+            .remove("web_session_dom_$id")
+            .putString("web_session_status_$id", "أفحص تحميل $name وحقل الوصف…").apply()
+        // 1) فحص الصفحة بلا توليد (لا يستهلك الحصة)
         WebSessionTransport.inspect(id)
-        val until = System.currentTimeMillis() + 45_000L
+        val until = System.currentTimeMillis() + 30_000L
+        var raw = ""
         while (System.currentTimeMillis() < until) {
-            val raw = prefs.getString("web_session_dom_$id", "").orEmpty()
-            if (raw.isNotBlank()) {
-                val inputs = runCatching { JSONObject(raw).optJSONArray("inputs")?.length() ?: 0 }.getOrDefault(0)
-                prefs.edit().putBoolean("web_session_verified_$id", inputs > 0).apply()
-                return if (inputs > 0) "✅ $name: الصفحة جاهزة وحقل الوصف ظاهر (لم يُرسل شيء)."
-                else "❌ $name: لم يظهر حقل الوصف؛ افتح الصفحة وسجّل الدخول أو أكمل التحقق."
-            }
+            raw = prefs.getString("web_session_dom_$id", "").orEmpty()
+            if (raw.isNotBlank()) break
             Thread.sleep(500)
         }
-        return "❌ $name: لم يكتمل الفحص (الجلسة مشغولة أو الصفحة لم تُحمّل)."
+        if (raw.isBlank()) {
+            val msg = "❌ $name: لم يكتمل فحص الصفحة (الجلسة مشغولة أو الصفحة لم تُحمّل)."
+            prefs.edit().putBoolean("web_session_verified_$id", false)
+                .putString("web_session_status_$id", msg).apply()
+            return msg
+        }
+        val inputs = runCatching { JSONObject(raw).optJSONArray("inputs")?.length() ?: 0 }.getOrDefault(0)
+        if (inputs <= 0) {
+            val msg = "❌ $name: لم يظهر حقل الوصف؛ افتح الصفحة وسجّل الدخول أو أكمل التحقق."
+            prefs.edit().putBoolean("web_session_verified_$id", false)
+                .putString("web_session_status_$id", msg).apply()
+            return msg
+        }
+        // 2) اختبار فعلي: طلب صغير حقيقي يتأكد أن الصفحة تعمل وتُنتج وسائط.
+        prefs.edit().putString("web_session_status_$id", "أختبر $name بطلب صغير فعلي…").apply()
+        WebChatRuntime.load(prefs)
+        val floor = if (info.category == "image") 180_000L else 360_000L
+        val timeout = maxOf(timeoutOverrideMs ?: 0L, WebChatRuntime.timeoutMs(prefs, id), floor)
+        val started = System.currentTimeMillis()
+        val reply = runCatching {
+            LlmClient.ask(
+                testPrompt(info), "", id, emptyList(),
+                systemPrompt = "", readTimeoutMs = timeout.coerceAtMost(900_000L).toInt()
+            )
+        }.getOrElse { "⚠️ ${it.message ?: it.javaClass.simpleName}" }
+        val ok = reply.contains("![نتيجة](") || reply.contains("[[VIDEO:") || reply.contains("[[AUDIO:")
+        SmartRouter.record(Route(id, "web-session", Channel.WEB), ok, System.currentTimeMillis() - started)
+        val msg = if (ok) "✅ $name: متصل — الاختبار الفعلي أنتج وسائط من الصفحة."
+        else "❌ $name: فشل الاختبار الفعلي — " + reply.lineSequence().first().take(200)
+        prefs.edit().putBoolean("web_session_verified_$id", ok)
+            .putString("web_session_status_$id", msg).apply()
+        return msg
     }
 
     /** الصفحات التي ربطها المستخدم فعلاً (اختارها أو فحصها)، الموثّقة أولاً. */
