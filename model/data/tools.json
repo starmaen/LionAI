@@ -235,6 +235,7 @@
  "media_sites",
  "media_summarize",
  "media_translate",
+ "media_web",
  "memory_delete",
  "memory_list",
  "memory_save",

@@ -521,6 +521,19 @@
   "connector": null
  },
  {
+  "name": "media_web",
+  "group": "media",
+  "args": {
+   "prompt": "a lion running, cinematic",
+   "kind": "video",
+   "site": "",
+   "file": ""
+  },
+  "description": "توليد أو تعديل صورة/فيديو/صوت عبر صفحة وسائط ربطها المستخدم داخل التطبيق (kind: image|video|audio، وfile مسار ملف في مساحة العمل للتعديل). استعمله عندما يطلب المستخدم صفحة بعينها أو فيديو/موسيقى لا تولّدها الأدوات المحلية",
+  "write": false,
+  "connector": null
+ },
+ {
   "name": "image_ai",
   "group": "media",
   "args": {
