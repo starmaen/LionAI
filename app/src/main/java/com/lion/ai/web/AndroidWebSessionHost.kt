@@ -774,7 +774,7 @@ internal class AndroidWebSessionHost(
             viewFor(adapter)
             display(true, "${providerInfo(provider).shortName} • سجّل الدخول هنا عند الحاجة")
             // فور فتح الجلسة: انعكس ما هو موجود في الصفحة من محادثة سابقة إلى الشات.
-            scheduleCapture(adapter, chatIds[adapter.id]?.takeIf { it.isNotBlank() } ?: ActiveChat.id, 4_000L)
+            if (adapter.media.isEmpty()) scheduleCapture(adapter, chatIds[adapter.id]?.takeIf { it.isNotBlank() } ?: ActiveChat.id, 4_000L)
         }
     }
     /** يفتح الصفحة الحالية في المتصفح العادي (تسجيل الدخول والتحقق يعملان فيه أفضل من WebView). */

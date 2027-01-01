@@ -647,20 +647,7 @@ fun ProviderHubSheet(
 
                     HubCategory.MEDIA -> {
                         if (report.isNotBlank()) ReportText(report)
-                        // نفس بطاقة صفحات الويب وخياراتها تماماً: اختيار للشات، فحص فعلي،
-                        // ربط/تسجيل دخول، فتح الصفحة مستقلة، اختبار الأدوات، محدّدات المطور، مهلة.
-                        LionChatSettingsCard(
-                            prefs,
-                            title = "Lion Chat — صفحات الوسائط",
-                            initiallyExpanded = true,
-                            mediaMode = true,
-                            filter = { MediaPages.isPage(it) },
-                            onActivate = { id ->
-                                onSelectProvider(id)
-                                onChanged()
-                            }
-                        )
-                        MediaPagesSection(prefs)
+                        MediaProvidersPanel(prefs, onOpenSession = onDismiss)
                     }
                 }
                 Spacer(Modifier.height(10.dp))

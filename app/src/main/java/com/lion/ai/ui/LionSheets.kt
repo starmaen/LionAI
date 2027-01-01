@@ -494,36 +494,8 @@ internal fun MediaPickerSheet(
                 color = Color(0xFFEDEDED), fontSize = 12.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
             )
-            listOf(
-                "توليد وتعديل الصور" to "image",
-                "فيديو وأنيميشن" to "video",
-                "صوت وموسيقى" to "audio"
-            ).forEach { (sectionTitle, category) ->
-                val items = PROVIDERS.filter { it.category == category }
-                if (items.isNotEmpty()) {
-                    Text(
-                        sectionTitle, color = Color(0xFF9A9A9A), fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 3.dp)
-                    )
-                    items.forEach { info ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onDismiss(); info.webviewUrl?.let(onOpen) }
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("▫️", fontSize = 14.sp)
-                            Spacer(Modifier.width(9.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(info.label, color = Color.White, fontSize = 12.sp)
-                                Text(info.tagline, color = Color(0xFF9A9A9A), fontSize = 9.sp, maxLines = 1)
-                            }
-                        }
-                    }
-                    HorizontalDivider(color = Color(0xFF2A2A2A))
-                }
+            Column(Modifier.padding(horizontal = 12.dp)) {
+                MediaProvidersPanel(remember { SecurePrefs.get(context) }, onOpenSession = onDismiss)
             }
         }
     }
