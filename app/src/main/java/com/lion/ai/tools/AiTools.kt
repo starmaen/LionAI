@@ -184,6 +184,7 @@ object AiTools {
         Def("site_toggle", ToolGroup.WEB, """{"site":"site.com","enabled":true}""", "تفعيل أو تعطيل موقع في قاعدة المواقع: المعطّل يبقى محفوظاً لكنه لا يدخل البحث ولا فهرس المزود"),
         Def("site_search", ToolGroup.WEB, """{"query":"...","category":""}""", "البحث داخل المواقع المضافة في قاعدة المواقع (يُستعمل لطلب فيلم أو أغنية أو بث مباراة أو تطبيق أو خبر أو بحث علمي من مواقع المستخدم)؛ category اختياري. للبث المباشر: category=sports ثم اكتب [[MEDIA:رابط صفحة البث]] فيستخرج التطبيق البث الحقيقي ويشغّله حيّاً"),
         Def("image_generate", ToolGroup.WEB, """{"prompt":"a red lion at sunset, digital art","width":1024,"height":1024}""", "توليد صورة من وصف نصي (الوصف بالإنجليزية يعطي نتيجة أفضل) وحفظها في media/ وعرضها في الدردشة بطاقة قابلة للتنزيل والمشاركة"),
+        Def("media_web", ToolGroup.MEDIA, """{"prompt":"a lion running, cinematic","kind":"video","site":"","file":""}""", "توليد أو تعديل صورة/فيديو/صوت عبر صفحة وسائط ربطها المستخدم داخل التطبيق (kind: image|video|audio، وfile مسار ملف في مساحة العمل للتعديل). استعمله عندما يطلب المستخدم صفحة بعينها أو فيديو/موسيقى لا تولّدها الأدوات المحلية"),
         Def("image_ai", ToolGroup.MEDIA, """{"prompt":"ضع الأسد في حديقة عند الغروب بأسلوب لوحة زيتية","images":["uploads/photo.jpg","uploads/style.jpg"],"width":1024,"height":1024}""", "توليد وتعديل ودمج الصور بالذكاء الاصطناعي بنموذج مفتوح المصدر (FLUX.2 klein 4B): بلا صور تولّد صورة من الوصف؛ مع صورة واحدة (path أو images) تعدّلها بأمر نصي (إزالة/إضافة عناصر، تغيير الخلفية أو الملابس أو النص)؛ مع عدة صور (حتى 8) تدمج عناصرها في مشهد واحد أو تنقل الأسلوب الفني بينها. النتيجة في media/ والأصل لا يتغير. التوليد بلا مفتاح يعمل فوراً، والتعديل والدمج يحتاجان مفتاح Pollinations المجاني من إعدادات المزودات"),
         Def("web_images", ToolGroup.WEB, """{"url":"https://site.com/news-article","query":""}""", "روابط صور حقيقية لعرضها في الرد: url لصفحة خبر (صورة الخبر الرئيسية) أو query لبحث صور حرة؛ تعيد أسطر ![..](..) جاهزة للصق فتظهر للمستخدم"),
         Def("web_api", ToolGroup.WEB, """{"url":"https://...","method":"GET","body":"","content_type":"application/json"}""", "استدعاء API وإرجاع JSON/نص"),
@@ -572,7 +573,7 @@ object AiTools {
         // LION-MEDIA-STUDIO: أدوات التعديل الثلاث تبقى ظاهرة للوكيل في كل خطوة فلا يعتذر عن المونتاج.
         "image_edit", "video_edit", "audio_edit",
         // توليد وتعديل ودمج الصور بالذكاء الاصطناعي: لا يسقطه اقتطاع Top-K في محادثات الميديا.
-        "image_ai",
+        "image_ai", "media_web",
         // LION-MEDIA-PIN: أدوات الوسائط التي اشتكى المستخدم من غيابها تُثبَّت هنا فلا يقتطعها
         // TopK في محادثة الميديا (يوتيوب/البث/قراءة الصور/توليدها/التنزيل).
         "media_search", "image_read", "image_generate", "media_fetch",
@@ -1397,6 +1398,7 @@ object AiTools {
         "web_search" to listOf("query"),
         "news_search" to listOf("query"),
         "image_generate" to listOf("prompt"),
+        "media_web" to listOf("prompt"),
         "image_ai" to listOf("prompt"),
         "media_translate" to listOf("to"),
         "media_shorts" to listOf("path"),

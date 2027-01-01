@@ -976,15 +976,15 @@ internal class AndroidWebSessionHost(
             // بصمة الرد كي لا ينعكس من الصفحة مكرراً، ثم استخراج أي أدوار جديدة ظهرت بعد الاكتمال.
             mirrorFor(p.adapter.id, p.chatId).markOwn(reply.text)
             if (p.lastText.isNotBlank()) mirrorFor(p.adapter.id, p.chatId).markOwn(p.lastText)
-            scheduleCapture(p.adapter, p.chatId, 1_200L)
+            if (p.adapter.media.isEmpty()) scheduleCapture(p.adapter, p.chatId, 1_200L)
         } else {
             prefs.edit().putBoolean("web_session_verified_${p.adapter.id}", false).apply()
             level(p.adapter.id, WebSessionStatus.Level.RED, reply.text.take(120))
             display(false, reply.text)
             // مهلة/فشل بعد إرسال الرسالة: الصفحة غالباً ما زالت تولّد الرد. نلتقطه لاحقاً إلى المحادثة بدل أن يضيع في الصفحة.
-            scheduleCapture(p.adapter, p.chatId, 25_000L)
-            scheduleCapture(p.adapter, p.chatId, 75_000L)
-            scheduleCapture(p.adapter, p.chatId, 160_000L)
+            if (p.adapter.media.isEmpty()) scheduleCapture(p.adapter, p.chatId, 25_000L)
+            if (p.adapter.media.isEmpty()) scheduleCapture(p.adapter, p.chatId, 75_000L)
+            if (p.adapter.media.isEmpty()) scheduleCapture(p.adapter, p.chatId, 160_000L)
         }
         CookieManager.getInstance().flush()
         p.done(reply)
@@ -1006,7 +1006,7 @@ internal class AndroidWebSessionHost(
             // الانتظار بدل قطع نموذج تفكير عميق يعمل بصمت بلا نص مرئي وبلا مؤشر توليد قابل للكشف
             // (لذلك لم يكن bump() يُستدعى أصلًا). كل تمديد 90ث وبحد 10 مرات، والسقف المطلق يبقى مطبقاً.
             // وإن أعلن الجسر «send_unconfirmed» بعد 45ث من النقرة فشل الطلب فوراً في الاستطلاع التالي.
-            if (p.submitted && p.lastStatus in liveAfterSubmit && p.pollExtends < maxPollExtends) {
+            if (p.submitted && p.lastStatus in liveAfterSubmit && p.pollExtends < (if (p.adapter.media.isEmpty()) maxPollExtends else 6)) {
                 p.pollExtends++
                 p.stage = "poll"
                 p.deadline = minOf(System.currentTimeMillis() + 90_000L, p.hardLimit)
@@ -1269,7 +1269,7 @@ internal class AndroidWebSessionHost(
                         if (text != p.lastText) {
                             p.lastText = text
                             p.lastTextAt = now
-                            WebSessionMirror.partial(p.chatId, p.adapter.id, text)
+                            if (p.adapter.media.isEmpty()) WebSessionMirror.partial(p.chatId, p.adapter.id, text)
                         }
                         if (now - p.completeSeenAt >= grace) {
                             finish(p, WebSessionTransport.Reply(text, true, true))

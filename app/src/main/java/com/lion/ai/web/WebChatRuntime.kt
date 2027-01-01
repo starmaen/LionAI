@@ -18,7 +18,7 @@ object WebChatRuntime {
     @Volatile private var settings: SharedPreferences? = null
     fun load(prefs: SharedPreferences) { settings = prefs }
     fun prefs(): SharedPreferences? = settings
-    fun isWeb(id: String): Boolean = PROVIDERS.any { it.id == id && it.group == ProviderGroup.WEB }
+    fun isWeb(id: String): Boolean = PROVIDERS.any { it.id == id && (it.group == ProviderGroup.WEB || MediaPages.isPage(it)) }
     fun handles(id: String): Boolean = id == HUB || isWeb(id)
     fun enabled(prefs: SharedPreferences, id: String): Boolean =
         prefs.getBoolean(ENABLED, false) &&
@@ -39,6 +39,7 @@ object WebChatRuntime {
 
     fun test(prefs: SharedPreferences, id: String, timeoutOverrideMs: Long? = null): String {
         if (!isWeb(id)) return "❌ الفحص لموقع واحد فقط — اختر الموقع من زر فحص بجانبه."
+        if (MediaPages.isMediaPage(id)) return MediaPages.check(prefs, id)
         LlmClient.reloadOverrides(prefs)
         val start = System.currentTimeMillis()
         val reply = LlmClient.ask(

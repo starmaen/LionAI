@@ -2554,6 +2554,31 @@ fun LionApp() {
         WebSessionTransport.haltGeneration(id)
     }
 
+    fun runMediaPage(
+        chatId: String, provider: String, text: String,
+        image: com.lion.ai.data.ImageAttachment?, mediaPaths: List<String>
+    ) {
+        if (text.isBlank()) {
+            appendToChat(chatId, Message("✍️ اكتب وصف المطلوب مع الملف المرفق.", false))
+            return
+        }
+        loadingChats[chatId] = true
+        toolStatus[chatId] = "🎨 ${providerInfo(provider).shortName}: أرسل الوصف وأنتظر الناتج…"
+        chatJobs[chatId] = scope.launch {
+            val reply = withContext(Dispatchers.IO) {
+                runCatching {
+                    com.lion.ai.web.MediaPages.run(
+                        prefs, provider, text,
+                        com.lion.ai.web.MediaPages.uploads(context, image, mediaPaths), chatId
+                    )
+                }.getOrElse { "⚠️ ${it.message ?: it.javaClass.simpleName}" }
+            }
+            loadingChats[chatId] = false
+            toolStatus.remove(chatId)
+            appendToChat(chatId, Message(reply, false))
+        }
+    }
+
     fun sendMessage() {
         // إجابة على سؤال الوكيل [[ASK]] داخل نفس حلقة التنفيذ: تُسلَّم للحلقة الجارية
         // بدل بدء دور جديد، فتبقى الخطوات المنفذة والسياق وإذن الكتابة كما هي.
@@ -2712,11 +2737,18 @@ fun LionApp() {
             autoResumes[chatId] = 0
             messages = messages + Message(displayText, true, replyTo = reply?.text)
         }
+        val mediaPaths = attachedMedia
         input = ""
         attachment = null
         imageAttachment = null
         attachedMedia = emptyList()
         saveCurrent()
+
+        // صفحة وسائط مختارة يدوياً: الوصف يذهب إليها كما كتبته (بلا تأريض ولا بروتوكول أدوات).
+        if (!autoRoute && com.lion.ai.web.MediaPages.isMediaPage(selectedProvider)) {
+            runMediaPage(chatId, selectedProvider, text, image, mediaPaths)
+            return
+        }
 
         // الوضع المباشر يسبق كل اعتراضات التطبيق (محرر الصور/أوامر الجهاز/روابط الوسائط).
         if (currentMode == ChatMode.DIRECT) {

@@ -29,7 +29,9 @@ data class WebSiteAdapter(
     /** تعابير نمطية تُحذف من الجواب الملتقط من نص الصفحة (تذييل/مؤشرات الموقع). */
     val noise: List<String> = emptyList(),
     /** تعبير نمطي لنص مؤشر «الموقع يعمل الآن» (مثل «AI is thinking») حين لا يوجد زر إيقاف معروف. */
-    val busyText: String = ""
+    val busyText: String = "",
+    /** "image" / "video" / "audio" لصفحة وسائط: يُلتقط الملف الناتج لا النص. */
+    val media: String = ""
 ) {
     /** النطاقات المقبولة: المعرَّفة + ما تعلّمه الجسر من تحويل صفحة أضافها المستخدم (www ← chat وأمثالها). */
     fun allHosts(): Set<String> = hosts + learnedFor(id)
@@ -118,7 +120,7 @@ data class WebSiteAdapter(
     fun json(): JSONObject = JSONObject().put("id", id).put("hosts", org.json.JSONArray(allHosts().toList()))
         .put("input", input).put("send", send).put("answer", answer)
         .put("stop", stop).put("complete", complete).put("fallback", fallback).put("joinAnswers", joinAnswers).put("settleMs", settleMs).put("error", error)
-        .put("tap", tap).put("noise", org.json.JSONArray(noise)).put("busyText", busyText)
+        .put("tap", tap).put("noise", org.json.JSONArray(noise)).put("busyText", busyText).put("media", media)
 }
 
 object WebSiteAdapters {
@@ -360,7 +362,7 @@ object WebSiteAdapters {
     }
 
     fun all(): List<WebSiteAdapter> {
-        val infos = PROVIDERS.filter { it.group == ProviderGroup.WEB }
+        val infos = PROVIDERS.filter { it.group == ProviderGroup.WEB || MediaPages.isPage(it) }
         val added = runCatching { UserWebSites.entries() }.getOrDefault(emptyList())
         return infos.flatMap { info -> runCatching { build(listOf(info), added) }.getOrDefault(emptyList()) }
     }
@@ -376,7 +378,8 @@ object WebSiteAdapters {
             // صفحة أضافها المستخدم لموقع نعرفه (مثل صفحة نموذج آخر في AIFreeForever) ترث محددات الموقع المعروف.
             val spec = SPECS[info.id] ?: custom?.let { specForHost(it.url) } ?: Spec()
             val url = custom?.url ?: spec.url ?: requireNotNull(info.webviewUrl)
-            val settle = if (custom != null && custom.settleMs > 0) custom.settleMs else spec.settleMs
+            val settle = if (MediaPages.isPage(info)) 8000
+                else if (custom != null && custom.settleMs > 0) custom.settleMs else spec.settleMs
             WebSiteAdapter(
                 info.id, url, hostsOf(url, spec.hosts + custom?.hosts?.toSet().orEmpty()),
                 union(custom?.input.orEmpty(), spec.input, INPUT),
@@ -386,7 +389,8 @@ object WebSiteAdapters {
                 union(custom?.stop.orEmpty(), spec.stop, STOP),
                 union(spec.complete, COMPLETE),
                 spec.fallback, spec.joinAnswers, settle, spec.error, spec.altUrls,
-                spec.tap, spec.noise, spec.busyText
+                spec.tap, spec.noise, spec.busyText,
+                media = if (MediaPages.isPage(info)) info.category else ""
             )
         }
 

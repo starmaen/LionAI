@@ -102,6 +102,7 @@ import com.lion.ai.providers.ProviderGroup
 import com.lion.ai.providers.providerEnabled
 import com.lion.ai.providers.providerInfo
 import com.lion.ai.providers.setProviderEnabled
+import com.lion.ai.web.MediaPages
 import com.lion.ai.web.WebChatRuntime
 import com.lion.ai.web.WebGateway
 import com.lion.ai.web.supportsAppChat
@@ -382,7 +383,6 @@ fun ProviderHubSheet(
             (!WebChatRuntime.handles(it.id) || WebChatRuntime.available(prefs, it.id))
     }
     val web = PROVIDERS.filter { it.group == ProviderGroup.WEB }
-    val media = PROVIDERS.filter { it.group == ProviderGroup.MEDIA }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -625,35 +625,33 @@ fun ProviderHubSheet(
                         }
                     }
 
-                    HubCategory.WEB, HubCategory.MEDIA -> {
-                        if (category == HubCategory.WEB) {
-                            LionChatSettingsCard(prefs, onActivate = { id ->
-                                onSelectProvider(id)
-                                onChanged()
-                            })
-                        }
-                        val items = if (category == HubCategory.WEB) web else media
-                        items.forEach { info ->
+                    HubCategory.WEB -> {
+                        LionChatSettingsCard(prefs, onActivate = { id ->
+                            onSelectProvider(id)
+                            onChanged()
+                        })
+                        web.forEach { info ->
                             ProviderRow(
-                                icon = if (category == HubCategory.WEB) "🌐" else "🎨",
+                                icon = "🌐",
                                 label = info.label,
                                 subtitle = info.tagline,
                                 enabled = providerEnabled(prefs, info.id),
                                 selected = selectedProvider == info.id,
                                 onToggle = { setProviderEnabled(prefs, info.id, it) },
-                                onSelect = if (category == HubCategory.WEB) {
-                                    { onSelectProvider(info.id) }
-                                } else {
-                                    { info.webviewUrl?.let(onOpenWeb) }
-                                },
-                                onOpen = if (category == HubCategory.WEB) {
-                                    { info.webviewUrl?.let(onOpenWeb) }
-                                } else {
-                                    null
-                                },
-                                selectLabel = if (category == HubCategory.WEB) "اختيار" else "فتح"
+                                onSelect = { onSelectProvider(info.id) },
+                                onOpen = { info.webviewUrl?.let(onOpenWeb) }
                             )
                         }
+                    }
+
+                    HubCategory.MEDIA -> {
+                        if (report.isNotBlank()) ReportText(report)
+                        MediaPagesSection(
+                            prefs, selectedProvider,
+                            onLink = onSelectProvider,
+                            onOpen = onOpenWeb,
+                            onCheck = { id -> runCheck("⏳ أفحص الصفحة…") { MediaPages.check(prefs, id) } }
+                        )
                     }
                 }
                 Spacer(Modifier.height(10.dp))

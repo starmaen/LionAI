@@ -377,6 +377,7 @@ internal suspend fun AiTools.aiRunConnectors(
                     "• ${it.title}\n${it.url}\n${it.snippet.take(240)}"
                 }
             }
+            "media_web" -> MediaWeb.run(ctx, args)
             "image_generate" -> MediaGen.generateImage(ctx, args)
             "image_ai" -> ImageAI.run(ctx, args)
             "web_images" -> WebImages.run(args)
