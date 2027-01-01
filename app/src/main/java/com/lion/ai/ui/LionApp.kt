@@ -453,6 +453,8 @@ fun LionApp() {
         }
     }
     var contacts by remember { mutableStateOf(listOf<Contact>()) }
+    // صفحة الوسائط تُستعمل فقط للرسالة التي يفعّل لها المستخدم هذا الخيار.
+    var useMediaPage by remember { mutableStateOf(false) }
     var selectedProvider by remember {
         mutableStateOf(ProviderRemoval.resolve(prefs.getString("provider", "gemini") ?: "gemini"))
     }
@@ -608,6 +610,14 @@ fun LionApp() {
                 )
                 refreshChats()
             }
+        }
+    }
+
+    LaunchedEffect(selectedProvider) {
+        if (com.lion.ai.web.MediaPages.isMediaPage(selectedProvider)) {
+            com.lion.ai.web.MediaPages.setActive(prefs, selectedProvider)
+            prefs.edit().putString("provider", "gemini").apply()
+            selectedProvider = "gemini"
         }
     }
 
@@ -2641,7 +2651,7 @@ fun LionApp() {
         if (text.isEmpty() && file == null && image == null && attachedMedia.isEmpty()) return
         // مزود الوسائط: صفحة اختارها المستخدم من «مزودات الوسائط» لوضع الميديا فقط
         // (بلا صفحات = الميديا تعمل بمزودك العادي مع يوتيوب والأدوات والخدمات).
-        val mediaTarget = if (currentMode == ChatMode.MEDIA) com.lion.ai.web.MediaPages.active(prefs) else null
+        val mediaTarget = if (currentMode == ChatMode.MEDIA && useMediaPage) com.lion.ai.web.MediaPages.active(prefs) else null
         if (mediaTarget == null && !RoutePolicy.isManual(prefs) && !com.lion.ai.agent.AutoProviderPool.isValid(prefs)) {
             toast("اختر من 5 إلى 10 مزودين للوضع التلقائي، أو اختر مزوداً يدوياً")
             showModelSheet = true
@@ -2754,14 +2764,9 @@ fun LionApp() {
         attachedMedia = emptyList()
         saveCurrent()
 
-        // مزود الوسائط المختار: كل طلب في وضع الميديا يذهب إلى الصفحة كما كتبته (بلا تأريض ولا بروتوكول أدوات).
         if (mediaTarget != null) {
+            useMediaPage = false
             runMediaPage(chatId, mediaTarget.id, text, image, mediaPaths)
-            return
-        }
-        // صفحة وسائط مختارة يدوياً كمزود عام (توافق قديم): الوصف يذهب إليها مباشرة.
-        if (!autoRoute && com.lion.ai.web.MediaPages.isMediaPage(selectedProvider)) {
-            runMediaPage(chatId, selectedProvider, text, image, mediaPaths)
             return
         }
 
@@ -3753,7 +3758,8 @@ fun LionApp() {
 
                 val lastRoute = LastRoute.get(prefs, currentChat)
                 val lastAnswered = lastRoute?.provider
-                val mediaActive = if (currentMode == ChatMode.MEDIA) com.lion.ai.web.MediaPages.active(prefs) else null
+                val mediaPage = if (currentMode == ChatMode.MEDIA) com.lion.ai.web.MediaPages.active(prefs) else null
+                val mediaActive = mediaPage?.takeIf { useMediaPage }
                 val workingProvider = mediaActive?.id ?: if (!autoRoute) {
                     selectedProvider
                 } else {
@@ -3778,6 +3784,15 @@ fun LionApp() {
                 val workingKind = hubKindOf(workingProvider, prefs, workingVia)
                 val workingChannels = RoutePolicy.channels(prefs, workingProvider)
                     .joinToString("+") { Channel.icon(it) }
+                if (mediaPage != null) {
+                    Box(Modifier.padding(horizontal = 12.dp, vertical = 2.dp)) {
+                        HubPill(
+                            if (useMediaPage) "🎨 الرسالة التالية تُولَّد عبر ${mediaPage.shortName} ✔"
+                            else "🎨 ولّد عبر ${mediaPage.shortName}",
+                            selected = useMediaPage
+                        ) { useMediaPage = !useMediaPage }
+                    }
+                }
                 LionComposer(
                     attachment = attachment,
                     imageAttachment = imageAttachment,

@@ -542,20 +542,21 @@ fun SettingsScreen(
             }
 
             if (settingsTab == 0) {
-            listOf(ProviderGroup.WEB, ProviderGroup.MEDIA).forEach { group ->
+            SettingsSection(
+                title = "مزودات الوسائط",
+                subtitle = "اضغط اسم الصفحة لعرض خياراتها: فتح، تسجيل دخول، فحص، واختيارها للتوليد عند الحاجة.",
+                badge = "${PROVIDERS.count { it.group == ProviderGroup.MEDIA }} موقع"
+            ) {
+                MediaProvidersPanel(prefs, onOpenSession = onBack)
+            }
+            listOf(ProviderGroup.WEB).forEach { group ->
                 val groupProviders = PROVIDERS.filter { it.group == group }
                 if (groupProviders.isNotEmpty()) {
                     SettingsSection(
                         title = if (group == ProviderGroup.WEB) "مزودات صفحات الويب" else "مزودات الوسائط",
-                        subtitle = if (group == ProviderGroup.MEDIA)
-                            "اختر صفحة كمزود لوضع الميديا أدناه، أو اتركها بلا صفحات لتبقى الميديا مع يوتيوب والأدوات. اضغط أي موقع لفتحه."
-                        else "هذا مزود ويب: يُفتح داخل التطبيق من هنا أو من زر 🌐، ولا يحتاج مفتاحاً.",
+                        subtitle = "هذا مزود ويب: يُفتح داخل التطبيق من هنا أو من زر 🌐، ولا يحتاج مفتاحاً.",
                         badge = "${groupProviders.size} موقع"
                     ) {
-                        if (group == ProviderGroup.MEDIA) {
-                            MediaProviderPicker(prefs)
-                            Spacer(Modifier.height(6.dp))
-                        }
                         groupProviders.forEach { info ->
                             val openPage: () -> Unit = {
                                 info.webviewUrl?.let { url ->

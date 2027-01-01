@@ -136,7 +136,8 @@ fun LionChatSettingsCard(
     filter: (ProviderInfo) -> Boolean = { it.group == ProviderGroup.WEB },
     title: String = "Lion Chat",
     initiallyExpanded: Boolean = false,
-    mediaMode: Boolean = false
+    mediaMode: Boolean = false,
+    onOpenSession: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -231,6 +232,12 @@ fun LionChatSettingsCard(
         pendingLink = id
         context.startActivity(Intent(context, ArenaActivity::class.java).putExtra(ArenaActivity.EXTRA_URL, url))
     }
+    fun openInBrowser(id: String, info: com.lion.ai.providers.ProviderInfo) {
+        val url = WebSiteAdapters.get(id, prefs)?.url ?: info.webviewUrl ?: return
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+        }.onFailure { toast("لا يوجد متصفح على الجهاز") }
+    }
     /** فتح الصفحة وحدها في متصفح مستقل بلا ربطها بالشات. */
     fun openStandalone(id: String, info: com.lion.ai.providers.ProviderInfo) {
         val url = WebSiteAdapters.get(id, prefs)?.url ?: info.webviewUrl ?: return
@@ -295,6 +302,7 @@ fun LionChatSettingsCard(
                     Text("التفعيل يتيح الموقع فقط؛ اضغط اسمه ثم «اختيار للشات» لتوجيه الرسائل إليه. اختيار موقع يمنع الرجوع إلى مزود API.", color = Color.LightGray, fontSize = 12.sp)
                     Text("يكتب التطبيق في صفحة الموقع ويقرأ جوابه الجديد. إن طلب الموقع تسجيل دخول فاضغط «ربط / تسجيل الدخول» وأكمل الدخول، وعند الرجوع يُفحص الربط تلقائياً. فتح الصفحة لا يعني نجاح الربط؛ العلامة الخضراء لا تظهر إلا بعد استلام جواب مكتمل.", color = Color.LightGray, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
                 }
+                if (!mediaMode) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
                     Text("إتاحة المواقع المختبَرة للعقل المركزي", color = Color.White, modifier = Modifier.weight(1f), fontSize = 14.sp)
                     Switch(prefs.getBoolean(WebChatRuntime.CENTRAL, true), {
@@ -310,6 +318,11 @@ fun LionChatSettingsCard(
                 Text(
                     "مفعّل: صفحة الموقع تنفّذ المهام بأدوات التطبيق (ملفات/GitHub/أوامر) عبر الجسر مثل أي مزود فردي. " +
                         "معطّل: الصفحة للدردشة فقط بلا دورة أدوات.",
+                    color = MUTED, fontSize = 11.sp
+                )
+                }
+                if (mediaMode) Text(
+                    "تسجيل الدخول من «ربط / تسجيل الدخول» أو «فتح داخل الشات» يحفظه التطبيق. الدخول من المتصفح لا ينتقل إلى التطبيق. «فحص الاتصال» يولّد عينة صغيرة.",
                     color = MUTED, fontSize = 11.sp
                 )
                 Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -380,11 +393,15 @@ fun LionChatSettingsCard(
                             } else {
                                 add(PAction("اختيار للشات", enabled = idle) { activate(id) })
                             }
-                            add(PAction("فحص الاتصال", enabled = enabled && idle) { testOne(id) })
+                            add(PAction("فحص الاتصال", enabled = (enabled || mediaMode) && idle) { testOne(id) })
                             add(PAction("ربط / تسجيل الدخول", enabled = idle) { link(id, info) })
-                            add(PAction("فتح الصفحة مستقلة", enabled = idle) { openStandalone(id, info) })
-                            add(PAction("اختبار الأدوات", enabled = enabled && idle) { testOneTools(id) })
-                            add(PAction("فتح الجلسة", enabled = idle) { WebSessionTransport.open(id) })
+                            add(PAction("فتح داخل الشات", enabled = idle) {
+                                WebSessionTransport.open(id)
+                                onOpenSession()
+                            })
+                            add(PAction("فتح خارجي", enabled = idle) { openStandalone(id, info) })
+                            add(PAction("فتح بالمتصفح", enabled = idle) { openInBrowser(id, info) })
+                            if (!mediaMode) add(PAction("اختبار الأدوات", enabled = enabled && idle) { testOneTools(id) })
                             add(PAction("نسخ نتيجة الفحص") { copy("LionAI check", (results[id] ?: statusText)) })
                         })
                         ActionGroup("المطور", listOf(
