@@ -84,4 +84,5 @@ object WebChatRuntime {
 }
 
 val ProviderInfo.supportsAppChat: Boolean
-    get() = group == ProviderGroup.API || group == ProviderGroup.LION || group == ProviderGroup.WEB
+    get() = group == ProviderGroup.API || group == ProviderGroup.LION || group == ProviderGroup.WEB ||
+        MediaPages.isPage(this)

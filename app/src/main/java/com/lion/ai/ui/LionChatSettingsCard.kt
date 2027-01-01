@@ -41,7 +41,9 @@ import com.lion.ai.data.editPage
 import com.lion.ai.providers.LlmClient
 import com.lion.ai.providers.PROVIDERS
 import com.lion.ai.providers.ProviderGroup
+import com.lion.ai.providers.ProviderInfo
 import com.lion.ai.providers.providerInfo
+import com.lion.ai.web.MediaPages
 import com.lion.ai.web.WebChatRuntime
 import com.lion.ai.web.WebSessionTransport
 import com.lion.ai.web.WebSiteAdapters
@@ -127,7 +129,11 @@ private fun ProviderCard(
 }
 
 @Composable
-fun LionChatSettingsCard(prefs: SharedPreferences, onActivate: (String) -> Unit = {}) {
+fun LionChatSettingsCard(
+    prefs: SharedPreferences,
+    onActivate: (String) -> Unit = {},
+    filter: (ProviderInfo) -> Boolean = { it.group == ProviderGroup.WEB }
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var expanded by remember { mutableStateOf(false) }
@@ -153,7 +159,7 @@ fun LionChatSettingsCard(prefs: SharedPreferences, onActivate: (String) -> Unit 
     val rev = revision
     val enabled = remember(rev) { prefs.getBoolean(WebChatRuntime.ENABLED, false) }
     val userIds = remember(rev) { runCatching { UserWebSites.list(prefs).map { it.id }.toSet() }.getOrDefault(emptySet()) }
-    val all = PROVIDERS.filter { it.group == ProviderGroup.WEB }
+    val all = PROVIDERS.filter { (it.group == ProviderGroup.WEB || MediaPages.isPage(it)) && filter(it) }
     val hidden = all.filter { prefs.getBoolean("web_card_hidden_${it.id}", false) }
     val providers = all.filterNot { prefs.getBoolean("web_card_hidden_${it.id}", false) }
     val selectedId = prefs.getString("provider", "gemini") ?: "gemini"
@@ -165,7 +171,9 @@ fun LionChatSettingsCard(prefs: SharedPreferences, onActivate: (String) -> Unit 
         toast("تم النسخ")
     }
     fun activate(id: String) {
-        prefs.edit().putString("provider", id).putBoolean("auto_route", false).apply()
+        prefs.edit().putString("provider", id).putBoolean("auto_route", false)
+            .putBoolean(WebChatRuntime.ENABLED, true)
+            .putBoolean("web_chat_enabled_$id", true).apply()
         LlmClient.reloadOverrides(prefs)
         onActivate(id)
     }
@@ -213,6 +221,13 @@ fun LionChatSettingsCard(prefs: SharedPreferences, onActivate: (String) -> Unit 
         val url = WebSiteAdapters.get(id, prefs)?.url ?: info.webviewUrl ?: return
         pendingLink = id
         context.startActivity(Intent(context, ArenaActivity::class.java).putExtra(ArenaActivity.EXTRA_URL, url))
+    }
+    /** فتح الصفحة وحدها في متصفح مستقل بلا ربطها بالشات. */
+    fun openStandalone(id: String, info: com.lion.ai.providers.ProviderInfo) {
+        val url = WebSiteAdapters.get(id, prefs)?.url ?: info.webviewUrl ?: return
+        runCatching {
+            context.startActivity(Intent(context, ArenaActivity::class.java).putExtra(ArenaActivity.EXTRA_URL, url))
+        }
     }
     val lifecycleOwner = remember(context) {
         var c: Context? = context
@@ -333,6 +348,7 @@ fun LionChatSettingsCard(prefs: SharedPreferences, onActivate: (String) -> Unit 
                             PAction("اختيار للشات", enabled = idle && WebChatRuntime.available(prefs, id)) { activate(id) },
                             PAction("فحص الاتصال", enabled = enabled && idle) { testOne(id) },
                             PAction("ربط / تسجيل الدخول", enabled = idle) { link(id, info) },
+                            PAction("فتح الصفحة مستقلة", enabled = idle) { openStandalone(id, info) },
                             PAction("اختبار الأدوات", enabled = enabled && idle) { testOneTools(id) },
                             PAction("فتح الجلسة", enabled = idle) { WebSessionTransport.open(id) },
                             PAction("نسخ نتيجة الفحص") { copy("LionAI check", (results[id] ?: statusText)) }

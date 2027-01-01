@@ -3192,6 +3192,16 @@ fun LionApp() {
                     info.id == RoutePolicy.LOCAL_PROXY || info.group == ProviderGroup.LION
                 ) emptyList() else ModelCatalog.options(info, ModelCatalog.cached(prefs, info.id))
             },
+            onOpenPage = { info ->
+                showModelSheet = false
+                info.webviewUrl?.let { url ->
+                    runCatching {
+                        context.startActivity(
+                            Intent(context, ArenaActivity::class.java).putExtra(ArenaActivity.EXTRA_URL, url)
+                        )
+                    }
+                }
+            },
             onChooseModel = { info, model ->
                 // اختيار فردي مباشر: الموديل والمزود معاً من الصندوق نفسه، وبلا تفعيل التلقائي.
                 prefs.edit()

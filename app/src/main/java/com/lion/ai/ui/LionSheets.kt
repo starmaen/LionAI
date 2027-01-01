@@ -104,6 +104,7 @@ internal fun ModelPickerSheet(
     onChooseAuto: () -> Unit,
     onChooseProvider: (ProviderInfo) -> Unit,
     onChooseModel: (ProviderInfo, String) -> Unit,
+    onOpenPage: (ProviderInfo) -> Unit = {},
     onOpenSettings: () -> Unit,
     canProbe: (ProviderInfo) -> Boolean = { it.group == ProviderGroup.API || it.group == ProviderGroup.WEB }
 ) {
@@ -255,6 +256,15 @@ internal fun ModelPickerSheet(
                             RadioButton(selected = !autoRoute && selectedProvider == info.id && model == configured,
                                 onClick = { if (models.isEmpty()) onChooseProvider(info) else onChooseModel(info, model) })
                             Text(model, color = Color.White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    if (info.webviewUrl != null) {
+                        item(key = "open_page_${info.id}") {
+                            Row(Modifier.fillMaxWidth().clickable { onOpenPage(info) }
+                                .padding(start = 32.dp, end = 12.dp, top = 2.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Text("فتح الصفحة مستقلة ↗", color = Color(0xFF8AB4F8), fontSize = 12.sp)
+                            }
                         }
                     }
                     if (info.id.startsWith(UserPlatforms.PREFIX)) {

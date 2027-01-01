@@ -1,8 +1,10 @@
 package com.lion.ai.web
 
+import com.lion.ai.FakePrefs
 import com.lion.ai.data.UserWebSites
 import com.lion.ai.providers.BUILTIN_PROVIDERS
 import com.lion.ai.providers.ProviderGroup
+import com.lion.ai.providers.providerInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -29,6 +31,14 @@ class MediaPagesTest {
         val adapters = WebSiteAdapters.build(pages, emptyList())
         assertTrue(adapters.isNotEmpty())
         assertTrue(adapters.all { it.media in setOf("image", "video", "audio") })
+    }
+
+    @Test
+    fun mediaPageIsSelectableForChatLikeWebPage() {
+        val info = providerInfo("deepai_img")
+        assertTrue(info.supportsAppChat)
+        assertTrue(WebChatRuntime.isWeb("deepai_img"))
+        assertEquals("web-session", WebChatRuntime.model(FakePrefs(), "deepai_img"))
     }
 
     @Test

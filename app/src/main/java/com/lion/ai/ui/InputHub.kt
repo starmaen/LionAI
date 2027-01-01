@@ -646,6 +646,15 @@ fun ProviderHubSheet(
 
                     HubCategory.MEDIA -> {
                         if (report.isNotBlank()) ReportText(report)
+                        // نفس خيارات صفحات الويب: اختيار للشات، فحص، جلسة، محددات المطور، مهلة.
+                        LionChatSettingsCard(
+                            prefs,
+                            filter = { MediaPages.isPage(it) },
+                            onActivate = { id ->
+                                onSelectProvider(id)
+                                onChanged()
+                            }
+                        )
                         MediaPagesSection(
                             prefs, selectedProvider,
                             onLink = onSelectProvider,
