@@ -2596,6 +2596,36 @@ fun LionApp() {
         }
     }
 
+    fun runImageRequest(chatId: String, text: String, earlier: List<String>) {
+        val provider = selectedProvider
+        loadingChats[chatId] = true
+        toolStatus[chatId] = "🎨 أولّد الصورة…"
+        chatJobs[chatId] = scope.launch {
+            val reply = withContext(Dispatchers.IO) {
+                val request = com.lion.ai.media.ImageAsk.context(text, earlier)
+                val written = runCatching {
+                    LlmClient.ask(
+                        message = com.lion.ai.media.ImageAsk.instruction(request),
+                        apiKey = keyOf(provider), provider = provider, history = emptyList(),
+                        accountId = accountId(), chatId = chatId
+                    )
+                }.getOrDefault("")
+                val (width, height) = com.lion.ai.media.ImageAsk.size(request)
+                runCatching {
+                    com.lion.ai.tools.MediaGen.generateImage(
+                        com.lion.ai.tools.ToolContext(context, prefs, true, chatId, ChatMode.MEDIA),
+                        org.json.JSONObject()
+                            .put("prompt", com.lion.ai.media.ImageAsk.pick(written, request))
+                            .put("width", width).put("height", height)
+                    )
+                }.getOrElse { "⚠️ لم تُولَّد الصورة: ${it.message ?: it.javaClass.simpleName}" }
+            }
+            loadingChats[chatId] = false
+            toolStatus.remove(chatId)
+            appendToChat(chatId, Message(reply, false))
+        }
+    }
+
     fun sendMessage() {
         // إجابة على سؤال الوكيل [[ASK]] داخل نفس حلقة التنفيذ: تُسلَّم للحلقة الجارية
         // بدل بدء دور جديد، فتبقى الخطوات المنفذة والسياق وإذن الكتابة كما هي.
@@ -2763,6 +2793,13 @@ fun LionApp() {
         imageAttachment = null
         attachedMedia = emptyList()
         saveCurrent()
+
+        if (image == null && mediaTarget == null && currentMode == ChatMode.MEDIA &&
+            com.lion.ai.media.ImageAsk.isGenerate(text)
+        ) {
+            runImageRequest(chatId, text, messages.filter { it.isUser }.map { it.text }.dropLast(1))
+            return
+        }
 
         if (image == null) {
             val recalled = com.lion.ai.media.MediaRecall.reply(text, messages.filter { !it.isUser }.map { it.text }) {
