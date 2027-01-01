@@ -487,7 +487,7 @@
       if (!st || st.token !== token) return;
       sessionStorage.setItem(REQ_KEY, JSON.stringify({token: st.token, clicked: !!st.clicked, sent: !!st.sent,
         clickedAt: st.clickedAt || 0, sawStop: !!st.sawStop, tapped: !!st.tapped, fromEnter: !!st.fromEnter,
-        clicks: st.clicks || 0, baselineText: (st.baselineText || []).slice(-40).map(function (t) { return String(t).slice(0, 4000); })}));
+        clicks: st.clicks || 0, mediaBase: (st.mediaBase || []).slice(-200), baselineText: (st.baselineText || []).slice(-40).map(function (t) { return String(t).slice(0, 4000); })}));
     } catch (e) {}
   }
   function clearPersisted() { try { sessionStorage.removeItem(REQ_KEY); } catch (e) {} }
@@ -499,7 +499,7 @@
       if (!s || s.token !== token || !s.clicked) return null;
       return {token: token, baseline: [], baselineText: s.baselineText || [], sent: !!s.sent, clicked: true,
         clickedAt: s.clickedAt || Date.now(), sawStop: !!s.sawStop, last: '', changed: Date.now(), clicks: s.clicks || 1,
-        before: '', tapped: !!s.tapped, fromEnter: !!s.fromEnter, baselineErr: [], restored: true};
+        before: '', mediaBase: s.mediaBase || [], tapped: !!s.tapped, fromEnter: !!s.fromEnter, baselineErr: [], restored: true};
     } catch (e) { return null; }
   }
   function findSend() {
@@ -514,6 +514,10 @@
     };
     // محدد الموقع المسمّى صراحةً يبقى أولاً (قد يكون المحرر نفسه داخل لوحة/حوار).
     if (explicit && !isDisabled(explicit)) return explicit;
+    if (C.media) {
+      const make = buttons.find(function (b) { return usable(b) && /^(generate|create|إنشاء|أنشئ|توليد|ولّد)(\s|$)/i.test(labelOf(b).trim()); });
+      if (make) return make;
+    }
     const labeled = buttons.find(function (b) { return usable(b) && exact.test(labelOf(b)); });
     if (labeled) return labeled;
     const input = findInput();
@@ -637,6 +641,65 @@
       return collapsed(pageText(editor)).indexOf(wanted) !== -1;
     }
     return false;
+  }
+  // ===== LION-MEDIA-PAGE: التقاط الصور/الفيديو/الصوت الجديدة من صفحات الوسائط =====
+  function mediaKey(u) { return u.length > 300 ? u.length + ':' + u.slice(0, 120) + u.slice(-120) : u; }
+  function mediaItems() {
+    const out = [], seen = {};
+    function add(kind, url, el) {
+      if (!url || kind !== C.media || !/^(https:|blob:|data:)/i.test(url)) return;
+      if (isUserTurn(el) || (el.closest && el.closest('header, nav, footer'))) return;
+      const key = mediaKey(url);
+      if (!seen[key]) { seen[key] = 1; out.push({kind: kind, url: url, key: key}); }
+    }
+    nodes('img').forEach(function (n) {
+      if (visible(n) && n.naturalWidth >= 256 && n.naturalHeight >= 256) add('image', n.currentSrc || n.src, n);
+    });
+    nodes('video, audio').forEach(function (n) {
+      const source = n.querySelector('source');
+      add(n.tagName.toLowerCase(), n.currentSrc || n.src || (source && source.src), n);
+    });
+    nodes('a[download][href]').forEach(function (a) {
+      const h = a.href || '';
+      if (/\.(mp4|webm)(\?|$)/i.test(h)) add('video', h, a);
+      else if (/\.(mp3|wav|ogg|m4a)(\?|$)/i.test(h)) add('audio', h, a);
+    });
+    return out;
+  }
+  // blob: لا يُقرأ إلا داخل الصفحة: يُحوَّل إلى data: على دفعات الاستطلاع.
+  function readBlob(st, item) {
+    st.blobs = st.blobs || {};
+    if (st.blobs[item.key] === undefined) {
+      st.blobs[item.key] = null;
+      fetch(item.url).then(function (r) { return r.blob(); }).then(function (b) {
+        if (b.size > 40 * 1024 * 1024) { st.blobs[item.key] = ''; return; }
+        const reader = new FileReader();
+        reader.onload = function () { st.blobs[item.key] = String(reader.result || ''); };
+        reader.onerror = function () { st.blobs[item.key] = ''; };
+        reader.readAsDataURL(b);
+      }).catch(function () { st.blobs[item.key] = ''; });
+    }
+    return st.blobs[item.key];
+  }
+  function mediaPoll(st) {
+    const base = st.mediaBase || [];
+    const fresh = mediaItems().filter(function (m) { return base.indexOf(m.key) === -1; });
+    const busy = !!find(C.stop) || genericBusy();
+    // بلا إعادة نقر ولا Enter: تكرار «توليد» يستهلك حصة المستخدم.
+    if (!st.sent) { st.sent = true; persistState(st); }
+    const sig = fresh.map(function (m) { return m.key; }).join('|');
+    if (sig !== st.mediaSig) { st.mediaSig = sig; st.changed = Date.now(); }
+    const info = 'media=' + fresh.length + ' stop=' + (busy ? 1 : 0);
+    const settle = Number(C.settleMs) > 0 ? Number(C.settleMs) : 8000;
+    if (!fresh.length || busy || Date.now() - st.changed < settle) return result('waiting', {generating: busy, diag: info});
+    const items = [];
+    let pending = false;
+    fresh.slice(-4).forEach(function (m) {
+      const url = m.url.indexOf('blob:') === 0 ? readBlob(st, m) : m.url;
+      if (url === null) pending = true; else if (url) items.push({kind: m.kind, url: url});
+    });
+    if (pending || !items.length) return result('waiting', {generating: pending, diag: info});
+    return result('complete', {text: '__LION_MEDIA__' + JSON.stringify(items), observedStop: true, diag: info});
   }
   // ===== التقاط احتياطي عام عند عدم مطابقة محددات الموقع =====
   // نص الصفحة بدون حقل الكتابة نفسه (حتى لا يُحسب نص المسودة داخل المحرر كأنه رسالة ظاهرة).
@@ -940,7 +1003,8 @@
       const old = answers();
       state = {token: token, baseline: old, baselineText: old.map(answerText), sent: false, clicked: false, clickedAt: 0, sawStop: false,
         last: '', changed: Date.now(), clicks: 0, before: pageText(input), tapped: false,
-        baselineErr: C.error ? nodes(C.error).slice() : []};
+        baselineErr: C.error ? nodes(C.error).slice() : [],
+        mediaBase: C.media ? mediaItems().map(function (m) { return m.key; }) : []};
       window.__lionSessionRequest = state;
       persistState(state);
       if (!sameText(current, wanted)) {
@@ -1007,6 +1071,7 @@
     }
     if (action === 'poll') {
       if (!state.clicked) return result('not_sent');
+      if (C.media) return mediaPoll(state);
       const list = answers();
       const pick = newestUnseen(list, state.baselineText);
       const last = pick.node;

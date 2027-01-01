@@ -288,6 +288,11 @@ object LlmClient {
         via: String = Channel.AUTO,
         chatId: String = ""
     ): String {
+        if (com.lion.ai.web.MediaPages.isMediaPage(provider)) {
+            val prefs = WebChatRuntime.prefs() ?: return "⚠️ افتح إعدادات جلسات الويب أولاً."
+            val webFiles = image?.all()?.take(10)?.map { WebSessionTransport.WebFile(it.name, it.mime, it.base64) }.orEmpty()
+            return com.lion.ai.web.MediaPages.run(prefs, provider, message, webFiles, chatId, readTimeoutMs)
+        }
         if (WebChatRuntime.handles(provider)) {
             val prefs = WebChatRuntime.prefs() ?: return "⚠️ افتح إعدادات جلسات الويب أولاً."
             if (!WebChatRuntime.available(prefs, provider)) return "⚠️ فعّل جلسات الويب والموقع المطلوب من Lion Chat."

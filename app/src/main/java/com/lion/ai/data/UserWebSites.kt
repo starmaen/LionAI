@@ -46,7 +46,9 @@ object UserWebSites {
         val send: String = "",
         val stop: String = "",
         val answer: String = "",
-        val settleMs: Int = DEFAULT_SETTLE_MS
+        val settleMs: Int = DEFAULT_SETTLE_MS,
+        /** "chat" أو "image"/"video"/"audio" لصفحة وسائط. */
+        val category: String = "chat"
     )
 
     /** ما يُستخرج من HTML الصفحة الخام (بلا JavaScript): اسمها ومحددات محررها. */
@@ -141,7 +143,8 @@ object UserWebSites {
                     send = o.optString("send").trim(),
                     stop = o.optString("stop").trim(),
                     answer = o.optString("answer").trim(),
-                    settleMs = o.optInt("settleMs", DEFAULT_SETTLE_MS)
+                    settleMs = o.optInt("settleMs", DEFAULT_SETTLE_MS),
+                    category = o.optString("category", "chat").ifBlank { "chat" }
                 )
             }
         }.getOrDefault(emptyList())
@@ -152,7 +155,7 @@ object UserWebSites {
         entries.forEach {
             array.put(
                 JSONObject().put("id", it.id).put("label", it.label).put("url", it.url)
-                    .put("hosts", JSONArray(it.hosts)).put("settleMs", it.settleMs)
+                    .put("hosts", JSONArray(it.hosts)).put("settleMs", it.settleMs).put("category", it.category)
                     .put("input", it.input).put("send", it.send)
                     .put("stop", it.stop).put("answer", it.answer)
             )
@@ -174,7 +177,8 @@ object UserWebSites {
             "لدورة الأدوات الكاملة. سجّل الدخول داخل «الجلسة» إن طلبته الصفحة.",
         models = listOf("default"),
         keyless = true,
-        webviewUrl = e.url
+        webviewUrl = e.url,
+        category = e.category
     )
 
     private fun Entry.displayHost(): String = hostOf(url).removePrefix("www.").ifBlank { url }
@@ -340,7 +344,7 @@ object UserWebSites {
         if (!id.startsWith(PREFIX)) null else entries().firstOrNull { it.id == id }
 
     /** يضيف صفحة؛ الاسم اختياري (يُؤخذ من النطاق، ثم من عنوان الصفحة عند الكشف). */
-    fun add(prefs: SharedPreferences, name: String, url: String): Entry {
+    fun add(prefs: SharedPreferences, name: String, url: String, category: String = "chat"): Entry {
         val clean = normalizeUrl(url)
         require(hostOf(clean).isNotBlank()) { "الرابط بلا اسم نطاق" }
         val label = name.trim().ifBlank { hostOf(clean).removePrefix("www.") }
@@ -353,7 +357,7 @@ object UserWebSites {
                 "هذه الصفحة مضافة أصلاً باسم «${providerInfo(covered!!.id).shortName}» — فعّلها من بطاقة «Lion Chat» بدل إضافة نسخة."
             }
             require(existing.none { it.url == clean }) { "هذه الصفحة مضافة من قبل." }
-            val entry = Entry(idFor(existing.map { it.id }.toSet(), label, clean), label, clean)
+            val entry = Entry(idFor(existing.map { it.id }.toSet(), label, clean), label, clean, category = category)
             prefs.edit().putString(KEY, serialize(existing + entry)).apply()
             cacheRaw = null
             // ربط تلقائي كامل: التفعيل في الجسر والعقل المركزي، ثم فحص فعلي يعتمد الصفحة (verified) فتدخل

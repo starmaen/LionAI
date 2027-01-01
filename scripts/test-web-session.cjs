@@ -491,3 +491,36 @@ test('DeepAI-style page: named selectors from the site spec send and read the re
     assert.equal(done.text, 'ردّ من DeepAI');
   } finally { p.close(); }
 });
+
+function image(w, src, size = 512) {
+  const img = w.document.createElement('img');
+  img.src = src;
+  Object.defineProperty(img, 'naturalWidth', {value: size});
+  Object.defineProperty(img, 'naturalHeight', {value: size});
+  w.document.querySelector('#messages').append(img);
+}
+test('media page returns only new large images once they stay unchanged', () => withPage(p => {
+  p.config.media = 'image';
+  p.config.settleMs = 8000;
+  image(p.w, 'https://claude.ai/old.png');
+  p.run('prepare');
+  p.run('submit');
+  assert.equal(p.run('poll').status, 'waiting');
+  image(p.w, 'https://claude.ai/icon.png', 64);
+  image(p.w, 'https://claude.ai/new.png');
+  assert.equal(p.run('poll').status, 'waiting');
+  p.advance(9000);
+  const done = p.run('poll');
+  assert.equal(done.status, 'complete');
+  assert.equal(done.text, '__LION_MEDIA__[{"kind":"image","url":"https://claude.ai/new.png"}]');
+  assert.equal(p.clicks(), 1);
+}));
+test('media page presses a Generate button when the site selector does not match', () => withPage(p => {
+  p.config.media = 'video';
+  p.config.send = '.missing';
+  const button = p.w.document.querySelector('#send');
+  button.textContent = 'Generate';
+  p.run('prepare');
+  assert.equal(p.run('submit').status, 'clicked');
+  assert.equal(p.clicks(), 1);
+}));
