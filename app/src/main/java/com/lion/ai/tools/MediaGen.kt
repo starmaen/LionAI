@@ -82,6 +82,6 @@ object MediaGen {
         val bytes = fetchKeyless(prompt, width, height, seed)
         val file = saveImageFile(ctx, bytes)
         val relative = FileTools.relative(ctx.context, file)
-        return "✅ وُلِّدت الصورة ($width×$height) وحُفظت في $relative\n" + FileDelivery.marker(relative)
+        return "✅ وُلِّدت الصورة ($width×$height) وحُفظت في $relative\n![صورة]($relative)\n" + FileDelivery.marker(relative)
     }
 }
