@@ -200,6 +200,7 @@ internal fun ImageCard(url: String) {
     val shownUrl = if (fallback != null) "file://" + (fallback as File).absolutePath else url
     var full by remember { mutableStateOf(false) }
     var failed by remember(url) { mutableStateOf(false) }
+    val missing = com.lion.ai.media.MediaPaths.isRelativePath(url) && !url.startsWith("data:")
     // فشل التحميل المباشر (حجب/تحويلات/ترويسات): جلب الملف عبر المُنزِّل (مُحيل + كوكيز + تتبّع تحويلات) ثم عرضه محلياً.
     val onLoadError: () -> Unit = {
         if (!triedFallback && (url.startsWith("http://") || url.startsWith("https://"))) {
@@ -228,7 +229,8 @@ internal fun ImageCard(url: String) {
                     Text("🖼️", fontSize = 22.sp)
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        "تعذّر عرض الصورة — جرّب التنزيل أو افتح الرابط",
+                        if (missing) "لا يوجد ملف صورة: كتب المزود رابطاً دون توليدها. اطلب «أنشئ صورة…» من جديد."
+                        else "تعذّر عرض الصورة — جرّب التنزيل أو افتح الرابط",
                         color = Color(0xFF9A9A9A), fontSize = 12.sp
                     )
                 }
@@ -245,7 +247,7 @@ internal fun ImageCard(url: String) {
                     onError = { onLoadError() }
                 )
             }
-            MediaActions(url)
+            if (!missing) MediaActions(url)
         }
     }
     if (full) {
