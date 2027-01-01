@@ -55,6 +55,25 @@ class MediaPagesTest {
     }
 
     @Test
+    fun activeMediaProviderIsStoredAndCleared() {
+        val prefs = FakePrefs()
+        assertEquals("", MediaPages.activeId(prefs))
+        MediaPages.setActive(prefs, "deepai_img")
+        assertEquals("deepai_img", MediaPages.activeId(prefs))
+        assertEquals("deepai_img", MediaPages.linked(prefs).first().id)
+        MediaPages.setActive(prefs, null)
+        assertEquals("", MediaPages.activeId(prefs))
+    }
+
+    @Test
+    fun disabledMediaProviderIsNotActive() {
+        val prefs = FakePrefs()
+        MediaPages.setActive(prefs, "deepai_img")
+        prefs.edit().putBoolean("enabled_deepai_img", false).apply()
+        assertEquals("", MediaPages.activeId(prefs))
+    }
+
+    @Test
     fun userPageKeepsItsMediaCategory() {
         val entry = UserWebSites.Entry("web_clip", "Clip", "https://clip.test/create", category = "video")
         val restored = UserWebSites.parse(UserWebSites.serialize(listOf(entry))).single()

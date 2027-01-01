@@ -13,7 +13,7 @@ object MediaWeb {
         val page = linked.firstOrNull {
             site.isBlank() || it.id == site || it.shortName.contains(site, ignoreCase = true)
         } ?: error(
-            "لا توجد صفحة وسائط مربوطة مطابقة. اطلب من المستخدم اختيارها من نافذة «ميديا» (زر «ربط بالشات»)."
+            "لا توجد صفحة وسائط مفعّلة مطابقة. اطلب من المستخدم اختيار صفحة من «مزودات الوسائط» ← «مزود الوسائط»."
         )
         val path = args.optString("file").trim()
         val files = if (path.isEmpty()) emptyList() else MediaPages.uploads(ctx.context, null, listOf(path))

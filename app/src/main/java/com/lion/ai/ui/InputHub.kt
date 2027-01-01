@@ -653,6 +653,7 @@ fun ProviderHubSheet(
                             prefs,
                             title = "Lion Chat — صفحات الوسائط",
                             initiallyExpanded = true,
+                            mediaMode = true,
                             filter = { MediaPages.isPage(it) },
                             onActivate = { id ->
                                 onSelectProvider(id)

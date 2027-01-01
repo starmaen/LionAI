@@ -94,6 +94,7 @@ private fun ProviderCard(
     switchEnabled: Boolean,
     onToggle: () -> Unit,
     onSwitch: (Boolean) -> Unit,
+    selectedText: String = "للشات",
     body: @Composable ColumnScope.() -> Unit
 ) {
     Column(
@@ -112,7 +113,7 @@ private fun ProviderCard(
             }
             if (selected) {
                 Text(
-                    "للشات", color = Color.Black, fontSize = 10.sp,
+                    selectedText, color = Color.Black, fontSize = 10.sp,
                     modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xFFEDEDED)).padding(horizontal = 6.dp, vertical = 2.dp)
                 )
                 Spacer(Modifier.width(8.dp))
@@ -134,7 +135,8 @@ fun LionChatSettingsCard(
     onActivate: (String) -> Unit = {},
     filter: (ProviderInfo) -> Boolean = { it.group == ProviderGroup.WEB },
     title: String = "Lion Chat",
-    initiallyExpanded: Boolean = false
+    initiallyExpanded: Boolean = false,
+    mediaMode: Boolean = false
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -164,7 +166,7 @@ fun LionChatSettingsCard(
     val all = PROVIDERS.filter { (it.group == ProviderGroup.WEB || MediaPages.isPage(it)) && filter(it) }
     val hidden = all.filter { prefs.getBoolean("web_card_hidden_${it.id}", false) }
     val providers = all.filterNot { prefs.getBoolean("web_card_hidden_${it.id}", false) }
-    val selectedId = prefs.getString("provider", "gemini") ?: "gemini"
+    val selectedId = if (mediaMode) MediaPages.activeId(prefs) else (prefs.getString("provider", "gemini") ?: "gemini")
 
     fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
     fun copy(label: String, text: String) {
@@ -173,10 +175,15 @@ fun LionChatSettingsCard(
         toast("تم النسخ")
     }
     fun activate(id: String) {
-        prefs.edit().putString("provider", id).putBoolean("auto_route", false)
-            .putBoolean(WebChatRuntime.ENABLED, true)
-            .putBoolean("web_chat_enabled_$id", true).apply()
-        LlmClient.reloadOverrides(prefs)
+        if (mediaMode) {
+            // صفحة الوسائط تصبح مزود وضع الميديا فقط؛ مزود الدردشة العام لا يتغير.
+            MediaPages.setActive(prefs, id)
+        } else {
+            prefs.edit().putString("provider", id).putBoolean("auto_route", false)
+                .putBoolean(WebChatRuntime.ENABLED, true)
+                .putBoolean("web_chat_enabled_$id", true).apply()
+            LlmClient.reloadOverrides(prefs)
+        }
         onActivate(id)
     }
     fun testOneTools(id: String) {
@@ -263,12 +270,24 @@ fun LionChatSettingsCard(
             }
             val selectedInList = providers.any { it.id == selectedId }
             Text(
-                if (selectedInList) "المختار للشات: ${providerInfo(selectedId).shortName} • جلسات المواقع نفسها • دون API أو Cloudflare"
-                else "جلسات المواقع نفسها • دون API أو Cloudflare",
+                when {
+                    mediaMode && selectedId.isNotBlank() ->
+                        "مزود الميديا: ${providerInfo(selectedId).shortName} • جلسات المواقع نفسها • دون API أو Cloudflare"
+                    mediaMode -> "مزود الميديا: بلا صفحات الوسائط — الميديا والمزود العادي ويوتيوب والأدوات • جلسات المواقع نفسها"
+                    selectedInList -> "المختار للشات: ${providerInfo(selectedId).shortName} • جلسات المواقع نفسها • دون API أو Cloudflare"
+                    else -> "جلسات المواقع نفسها • دون API أو Cloudflare"
+                },
                 color = if (selectedInList) OK else MUTED, fontSize = 12.sp
             )
             if (expanded) {
-                Text("المختار للشات: ${providerInfo(selectedId).shortName}", color = Color(0xFFEDEDED), fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+                Text(
+                    when {
+                        mediaMode && selectedId.isNotBlank() -> "مزود الميديا: ${providerInfo(selectedId).shortName}"
+                        mediaMode -> "مزود الميديا: بلا صفحات الوسائط"
+                        else -> "المختار للشات: ${providerInfo(selectedId).shortName}"
+                    },
+                    color = Color(0xFFEDEDED), fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp)
+                )
                 TextButton(onClick = { showHelp = !showHelp }, contentPadding = PaddingValues(0.dp)) {
                     Text(if (showHelp) "إخفاء الشرح" else "كيف تعمل الصفحات؟", fontSize = 12.sp, color = MUTED)
                 }
@@ -338,6 +357,7 @@ fun LionChatSettingsCard(
                         expanded = isOpen,
                         switchOn = isEnabled,
                         switchEnabled = !busy,
+                        selectedText = if (mediaMode) "مزود الميديا" else "للشات",
                         onToggle = { openId = if (isOpen) null else id },
                         onSwitch = { prefs.edit().putBoolean("web_chat_enabled_$id", it).apply() }
                     ) {
@@ -351,15 +371,22 @@ fun LionChatSettingsCard(
                             )
                         }
                         val idle = !busy
-                        ActionGroup("الاتصال", listOf(
-                            PAction("اختيار للشات", enabled = idle) { activate(id) },
-                            PAction("فحص الاتصال", enabled = enabled && idle) { testOne(id) },
-                            PAction("ربط / تسجيل الدخول", enabled = idle) { link(id, info) },
-                            PAction("فتح الصفحة مستقلة", enabled = idle) { openStandalone(id, info) },
-                            PAction("اختبار الأدوات", enabled = enabled && idle) { testOneTools(id) },
-                            PAction("فتح الجلسة", enabled = idle) { WebSessionTransport.open(id) },
-                            PAction("نسخ نتيجة الفحص") { copy("LionAI check", (results[id] ?: statusText)) }
-                        ))
+                        ActionGroup("الاتصال", buildList {
+                            if (mediaMode) {
+                                add(PAction("اختيار كمزود للميديا", enabled = idle) { activate(id) })
+                                if (selectedId == id) add(PAction("إلغاء كمزود الميديا", enabled = idle) {
+                                    MediaPages.setActive(prefs, null)
+                                })
+                            } else {
+                                add(PAction("اختيار للشات", enabled = idle) { activate(id) })
+                            }
+                            add(PAction("فحص الاتصال", enabled = enabled && idle) { testOne(id) })
+                            add(PAction("ربط / تسجيل الدخول", enabled = idle) { link(id, info) })
+                            add(PAction("فتح الصفحة مستقلة", enabled = idle) { openStandalone(id, info) })
+                            add(PAction("اختبار الأدوات", enabled = enabled && idle) { testOneTools(id) })
+                            add(PAction("فتح الجلسة", enabled = idle) { WebSessionTransport.open(id) })
+                            add(PAction("نسخ نتيجة الفحص") { copy("LionAI check", (results[id] ?: statusText)) })
+                        })
                         ActionGroup("المطور", listOf(
                             PAction("تشخيص الصفحة", enabled = idle) { WebSessionTransport.inspect(id) },
                             PAction("نسخ التشخيص", enabled = prefs.contains("web_session_dom_$id")) {

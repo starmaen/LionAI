@@ -547,9 +547,15 @@ fun SettingsScreen(
                 if (groupProviders.isNotEmpty()) {
                     SettingsSection(
                         title = if (group == ProviderGroup.WEB) "مزودات صفحات الويب" else "مزودات الوسائط",
-                        subtitle = "هذا مزود ويب/وسائط: يُفتح داخل التطبيق من هنا أو من زر 🌐، ولا يحتاج مفتاحاً.",
+                        subtitle = if (group == ProviderGroup.MEDIA)
+                            "اختر صفحة كمزود لوضع الميديا أدناه، أو اتركها بلا صفحات لتبقى الميديا مع يوتيوب والأدوات. اضغط أي موقع لفتحه."
+                        else "هذا مزود ويب: يُفتح داخل التطبيق من هنا أو من زر 🌐، ولا يحتاج مفتاحاً.",
                         badge = "${groupProviders.size} موقع"
                     ) {
+                        if (group == ProviderGroup.MEDIA) {
+                            MediaProviderPicker(prefs)
+                            Spacer(Modifier.height(6.dp))
+                        }
                         groupProviders.forEach { info ->
                             val openPage: () -> Unit = {
                                 info.webviewUrl?.let { url ->

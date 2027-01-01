@@ -32,11 +32,38 @@ object MediaPages {
     private const val MAX_UPLOAD_BASE64 = 6_000_000
     private const val MAX_UPLOAD_BYTES = 4_500_000L
 
+    /** مفتاح مزود الوسائط: معرّف الصفحة المختارة لوضع الميديا، أو غير موجود = بلا صفحات الوسائط. */
+    const val PREF = "media_provider"
+
     data class Item(val kind: String, val url: String)
 
     fun isPage(info: ProviderInfo): Boolean = info.group == ProviderGroup.MEDIA && info.webviewUrl != null
 
     fun isMediaPage(id: String): Boolean = PROVIDERS.any { it.id == id && isPage(it) }
+
+    /** الصفحة المختارة كمزود لوضع الميديا (فارغ = الميديا تعمل بمزودك العادي مع يوتيوب والأدوات). */
+    fun activeId(prefs: SharedPreferences): String {
+        val id = (prefs.getString(PREF, "") ?: "").trim()
+        if (id.isEmpty() || !isMediaPage(id) || !providerEnabled(prefs, id)) return ""
+        return id
+    }
+
+    fun active(prefs: SharedPreferences): ProviderInfo? =
+        activeId(prefs).takeIf { it.isNotBlank() }?.let { providerInfo(it) }
+
+    /** تعيين الصفحة كمزود للميديا؛ تمرير null أو فراغ يعيد الميديا بلا صفحات وسائط. */
+    fun setActive(prefs: SharedPreferences, id: String?) {
+        if (id.isNullOrBlank() || !isMediaPage(id)) {
+            prefs.edit().remove(PREF).apply()
+            return
+        }
+        UserWebSites.setBridgeEnabled(prefs, id, true)
+        prefs.edit().putString(PREF, id)
+            .putBoolean("web_chat_enabled_$id", true)
+            .putBoolean(WebChatRuntime.ENABLED, true)
+            .apply()
+        WebChatRuntime.load(prefs)
+    }
 
     fun parse(reply: String): List<Item> {
         if (!reply.startsWith(PREFIX)) return emptyList()
@@ -214,9 +241,14 @@ object MediaPages {
     }
 
     /** الصفحات التي ربطها المستخدم فعلاً (اختارها أو فحصها)، الموثّقة أولاً. */
-    fun linked(prefs: SharedPreferences, kind: String = ""): List<ProviderInfo> =
-        PROVIDERS.filter {
+    fun linked(prefs: SharedPreferences, kind: String = ""): List<ProviderInfo> {
+        val active = activeId(prefs)
+        return PROVIDERS.filter {
             isPage(it) && providerEnabled(prefs, it.id) && prefs.getBoolean("web_chat_enabled_${it.id}", false) &&
                 (kind.isBlank() || it.category == kind)
-        }.sortedByDescending { prefs.getBoolean("web_session_verified_${it.id}", false) }
+        }.sortedWith(
+            compareByDescending<ProviderInfo> { it.id == active }
+                .thenByDescending { prefs.getBoolean("web_session_verified_${it.id}", false) }
+        )
+    }
 }

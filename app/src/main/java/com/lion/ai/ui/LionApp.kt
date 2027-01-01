@@ -2639,14 +2639,17 @@ fun LionApp() {
         val file = attachment
         val image = imageAttachment
         if (text.isEmpty() && file == null && image == null && attachedMedia.isEmpty()) return
-        if (!RoutePolicy.isManual(prefs) && !com.lion.ai.agent.AutoProviderPool.isValid(prefs)) {
+        // مزود الوسائط: صفحة اختارها المستخدم من «مزودات الوسائط» لوضع الميديا فقط
+        // (بلا صفحات = الميديا تعمل بمزودك العادي مع يوتيوب والأدوات والخدمات).
+        val mediaTarget = if (currentMode == ChatMode.MEDIA) com.lion.ai.web.MediaPages.active(prefs) else null
+        if (mediaTarget == null && !RoutePolicy.isManual(prefs) && !com.lion.ai.agent.AutoProviderPool.isValid(prefs)) {
             toast("اختر من 5 إلى 10 مزودين للوضع التلقائي، أو اختر مزوداً يدوياً")
             showModelSheet = true
             return
         }
 
         // تحية فورية للمزودات API فقط. جلسات الويب يجب أن تصل للموقع حتى للرسائل القصيرة.
-        if (currentMode != ChatMode.DIRECT && file == null && image == null && !WebChatRuntime.handles(selectedProvider)) {
+        if (mediaTarget == null && currentMode != ChatMode.DIRECT && file == null && image == null && !WebChatRuntime.handles(selectedProvider)) {
             (QuickReply.forText(text) ?: ToolsStatusReply.forText(text, currentMode, prefs))?.let { quick ->
                 val reply = replyingTo
                 replyingTo = null
@@ -2659,7 +2662,7 @@ fun LionApp() {
 
         val kind = SmartRouter.classify(text, image != null, file?.text?.length ?: 0, file?.name)
         // عزل وقت التشغيل: لا تنفيذ برمجي صامت في وضع عام/تعلّم. نطلب ترقية صريحة أولاً.
-        if (currentMode != ChatMode.CODE && currentMode != ChatMode.DIRECT && file == null && image == null && attachedMedia.isEmpty() &&
+        if (mediaTarget == null && currentMode != ChatMode.CODE && currentMode != ChatMode.DIRECT && file == null && image == null && attachedMedia.isEmpty() &&
             !prefs.getBoolean("tools_everywhere", true) &&
             ModeGuard.looksLikeCodingRequest(text, kind)
         ) {
@@ -2751,7 +2754,12 @@ fun LionApp() {
         attachedMedia = emptyList()
         saveCurrent()
 
-        // صفحة وسائط مختارة يدوياً: الوصف يذهب إليها كما كتبته (بلا تأريض ولا بروتوكول أدوات).
+        // مزود الوسائط المختار: كل طلب في وضع الميديا يذهب إلى الصفحة كما كتبته (بلا تأريض ولا بروتوكول أدوات).
+        if (mediaTarget != null) {
+            runMediaPage(chatId, mediaTarget.id, text, image, mediaPaths)
+            return
+        }
+        // صفحة وسائط مختارة يدوياً كمزود عام (توافق قديم): الوصف يذهب إليها مباشرة.
         if (!autoRoute && com.lion.ai.web.MediaPages.isMediaPage(selectedProvider)) {
             runMediaPage(chatId, selectedProvider, text, image, mediaPaths)
             return
@@ -3232,7 +3240,12 @@ fun LionApp() {
                 syncActiveTab()
             },
             onChooseProvider = { info ->
-                if (WebChatRuntime.handles(info.id)) {
+                if (com.lion.ai.web.MediaPages.isMediaPage(info.id)) {
+                    // صفحة الوسائط تصبح مزود وضع الميديا فقط؛ مزود الدردشة العام لا يتغير.
+                    com.lion.ai.web.MediaPages.setActive(prefs, info.id)
+                    chooseMode(ChatMode.MEDIA)
+                    showModelSheet = false
+                } else if (WebChatRuntime.handles(info.id)) {
                     // مزودات ويب حقيقية: الاختيار يجعلها هي المزود، لا يفتح صفحتها.
                     prefs.edit()
                         .putString("provider", info.id)
@@ -3243,7 +3256,6 @@ fun LionApp() {
                     LlmClient.reloadOverrides(prefs)
                     selectedProvider = info.id
                     autoRoute = false
-                    if (com.lion.ai.web.MediaPages.isMediaPage(info.id)) chooseMode(ChatMode.MEDIA)
                     showModelSheet = false
                     syncActiveTab()
                 } else if (info.group == ProviderGroup.MEDIA && info.webviewUrl != null) {
@@ -3285,8 +3297,12 @@ fun LionApp() {
             sheetState = mediaSheetState,
             onDismiss = { showMediaSheet = false },
             onOpen = { url ->
-                // استوديو الوسائط داخل المحادثة — لا نشاط متصفّح منفصل.
-                webOverlayUrl = url
+                // متصفح كامل (نوافذ دخول منبثقة + تحميل) بدل WebView مبسّط تفشل معه صفحات الوسائط.
+                runCatching {
+                    context.startActivity(
+                        Intent(context, ArenaActivity::class.java).putExtra(ArenaActivity.EXTRA_URL, url)
+                    )
+                }
             },
             onPlayUrl = { url ->
                 // تشغيل مباشر: الصوت/الفيديو يبدأ في المشغّل المشترك وتبقى المحادثة مكانها،
@@ -3310,22 +3326,27 @@ fun LionApp() {
             gatewayEnabled = gatewayEnabled,
             onDismiss = { hubCategory = null },
             onSelectProvider = { id ->
-                prefs.edit()
-                    .putString("provider", id)
-                    .putBoolean("auto_route", false)
-                    .apply()
-                // اختيار مزود ويب صريحاً يعني تفعيل جلسته للشات مباشرة،
-                // وإلا فسيرفضه المسار بانتظار تفعيل يدوي من بطاقة Lion Chat.
-                if (WebChatRuntime.handles(id)) {
+                if (com.lion.ai.web.MediaPages.isMediaPage(id)) {
+                    // صفحة الوسائط تُختار كمزود لوضع الميديا فقط ولا تستبدل مزود الدردشة العام.
+                    com.lion.ai.web.MediaPages.setActive(prefs, id)
+                    chooseMode(ChatMode.MEDIA)
+                } else {
                     prefs.edit()
-                        .putBoolean(WebChatRuntime.ENABLED, true)
-                        .putBoolean("web_chat_enabled_$id", true)
+                        .putString("provider", id)
+                        .putBoolean("auto_route", false)
                         .apply()
-                    LlmClient.reloadOverrides(prefs)
+                    // اختيار مزود ويب صريحاً يعني تفعيل جلسته للشات مباشرة،
+                    // وإلا فسيرفضه المسار بانتظار تفعيل يدوي من بطاقة Lion Chat.
+                    if (WebChatRuntime.handles(id)) {
+                        prefs.edit()
+                            .putBoolean(WebChatRuntime.ENABLED, true)
+                            .putBoolean("web_chat_enabled_$id", true)
+                            .apply()
+                        LlmClient.reloadOverrides(prefs)
+                    }
+                    selectedProvider = id
+                    autoRoute = false
                 }
-                selectedProvider = id
-                autoRoute = false
-                if (com.lion.ai.web.MediaPages.isMediaPage(id)) chooseMode(ChatMode.MEDIA)
                 when (hub) {
                     HubCategory.EXTERNAL -> {
                         // اختيار مزود من نافذة الخادم الخارجي يفعّل قناته مع ترك
@@ -3732,7 +3753,8 @@ fun LionApp() {
 
                 val lastRoute = LastRoute.get(prefs, currentChat)
                 val lastAnswered = lastRoute?.provider
-                val workingProvider = if (!autoRoute) {
+                val mediaActive = if (currentMode == ChatMode.MEDIA) com.lion.ai.web.MediaPages.active(prefs) else null
+                val workingProvider = mediaActive?.id ?: if (!autoRoute) {
                     selectedProvider
                 } else {
                     lastAnswered?.takeIf { it.isNotBlank() }
@@ -3744,7 +3766,7 @@ fun LionApp() {
                 } else {
                     workingProvider
                 }
-                val workingModel = (prefs.getString("model_$workingBackend", "") ?: "")
+                val workingModel = if (mediaActive != null) "مزود الميديا" else (prefs.getString("model_$workingBackend", "") ?: "")
                     .ifBlank { providerInfo(workingBackend).defaultModel }
                 WebGateway.load(prefs)
                 // القناة الفعلية التي أجابت آخر مرة (مباشر/خادم خارجي/خادم محلي).
