@@ -2764,6 +2764,17 @@ fun LionApp() {
         attachedMedia = emptyList()
         saveCurrent()
 
+        if (image == null) {
+            val recalled = com.lion.ai.media.MediaRecall.reply(text, messages.filter { !it.isUser }.map { it.text }) {
+                it.startsWith("https://") ||
+                    com.lion.ai.media.MediaPaths.resolve(context, it).startsWith("file://")
+            }
+            if (recalled != null) {
+                appendToChat(chatId, Message(recalled, false))
+                return
+            }
+        }
+
         if (mediaTarget != null) {
             useMediaPage = false
             runMediaPage(chatId, mediaTarget.id, text, image, mediaPaths)

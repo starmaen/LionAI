@@ -1,4 +1,5 @@
 package com.lion.ai.ui
+import androidx.compose.ui.platform.LocalContext
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -84,7 +85,7 @@ internal sealed interface Seg {
  * 6 علامة [[AUDIO:..]]، 7 علامة [[MEDIA:..]] لشاشة التلفزيون.
  */
 private val SEG_PATTERN = Regex(
-    "```([\\w+#.-]*)[ \\t]*\\r?\\n([\\s\\S]*?)```|\\[\\[FILE:([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]|!\\[(?:.*?)\\]\\(((?:https?://|data:image/|data:video/|data:audio/|file://)(?:[^()\\s]|\\([^()\\s]*\\))+)\\)|\\[\\[VIDEO:([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]|\\[\\[AUDIO:([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]|\\[\\[MEDIA:([^\\]]+)\\]\\]"
+    "```([\\w+#.-]*)[ \\t]*\\r?\\n([\\s\\S]*?)```|\\[\\[FILE:([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]|!\\[(?:.*?)\\]\\(((?:https?://|data:image/|data:video/|data:audio/|file://|(?:\\./)?(?:media|uploads|gen)/)(?:[^()\\s]|\\([^()\\s]*\\))+)\\)|\\[\\[VIDEO:([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]|\\[\\[AUDIO:([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]|\\[\\[MEDIA:([^\\]]+)\\]\\]"
 )
 
 /** بقايا ترقيم/نقاط قائمة تبقى بعد استخراج رابط الوسيط من بند («- » أو «1.»): لا تُعرض نصاً. */
@@ -496,7 +497,7 @@ internal fun MessageContent(
                 }
                 is Seg.Code -> CodeCard(seg.lang, seg.code, context)
                 is Seg.FileRef -> FileOrMediaCard(seg.path, context)
-                is Seg.Image -> ImageCard(seg.url)
+                is Seg.Image -> ImageCard(com.lion.ai.media.MediaPaths.resolve(LocalContext.current, seg.url))
                 is Seg.Video -> VideoCard(seg.url)
                 is Seg.Audio -> AudioCard(seg.url)
                 is Seg.Tv -> TvMediaCard(seg.url)
