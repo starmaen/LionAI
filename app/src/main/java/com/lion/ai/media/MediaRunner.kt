@@ -169,6 +169,11 @@ object MediaRunner {
     @Volatile var lastYtDlpOutput: String = ""
         private set
 
+    /** يحفظ مخرج yt-dlp لمسارات تنزيل خارج هذا الملف. */
+    fun noteYtDlp(output: String) {
+        lastYtDlpOutput = output.trim().takeLast(2000)
+    }
+
     /** تنزيل من يوتيوب/استضافة عبر yt-dlp. */
     fun fetchWithYtDlp(context: Context, url: String, audioOnly: Boolean, format: String = ""): File? =
         fetchManyWithYtDlp(context, url, audioOnly, format).lastOrNull()

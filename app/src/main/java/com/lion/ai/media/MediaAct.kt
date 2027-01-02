@@ -8,6 +8,7 @@ object MediaAct {
 
     private val NOT_A_REQUEST = Regex("(?<![\\p{L}])(?:كيف|كود|برمج|برنامج|ابحث|how|code)(?![\\p{L}])")
     private val EXTRACT = Regex("(?:استخرج|استخراج|افصل|فصل|خذ|اخرج|extract).{0,20}(?:صوت|الصوت|اغنيه|الاغنيه|audio|mp3)")
+    private val FETCH = Regex("(?:نزل|حمل|تنزيل|تحميل|download).{0,20}(?:صوت|الصوت|اغنيه|الاغنيه|موسيقي|audio|mp3|song)")
     private val MERGE = Regex("(?:ادمج|دمج|اضف|ركب|تركيب|حط|merge|add).{0,40}(?:صوت|الصوت|اغنيه|الاغنيه|موسيقي|audio|music)")
     private val MAKE = Regex("(?:انشاء|انشئ|انشي|اصنع|صناعه|اعمل|حول|تحويل|سوي|ولد|make|create).{0,30}(?:فيديو|video)")
     private val PICTURE = Regex("(?:صوره|الصوره|صور|الصور|غلاف|image|photo|picture)")
@@ -17,8 +18,10 @@ object MediaAct {
 
     fun kind(text: String): Kind? {
         val t = TextNorm.forMatch(text)
-        if (NOT_A_REQUEST.containsMatchIn(t) || t.contains("http")) return null
+        if (NOT_A_REQUEST.containsMatchIn(t)) return null
+        // رابط بلا أمر استخراج/دمج يبقى للمزود.
         return when {
+            FETCH.containsMatchIn(t) -> Kind.EXTRACT_AUDIO
             EXTRACT.containsMatchIn(t) -> Kind.EXTRACT_AUDIO
             MERGE.containsMatchIn(t) && PICTURE.containsMatchIn(t) -> Kind.MAKE_VIDEO
             // «فيديو» من صورة أو منها؛ فيديو مشهدي من وصف نصي يبقى للمزود/صفحة التوليد.
