@@ -521,6 +521,18 @@
   "connector": null
  },
  {
+  "name": "image_video",
+  "group": "media",
+  "args": {
+   "image": "media/photo.jpg",
+   "audio": "",
+   "seconds": 5
+  },
+  "description": "صناعة فيديو mp4 من صورة، مع دمج صوت اختياري (audio ملف صوت أو فيديو يؤخذ صوته). يعمل بمرمّزات الجهاز بلا ffmpeg",
+  "write": false,
+  "connector": null
+ },
+ {
   "name": "media_web",
   "group": "media",
   "args": {
