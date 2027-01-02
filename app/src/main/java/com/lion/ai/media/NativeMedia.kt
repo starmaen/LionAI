@@ -30,20 +30,23 @@ object NativeMedia {
     }
 
     /** صورة (مع صوت اختياري) إلى mp4. seconds=0 يعني طول الصوت، أو 5 ثوانٍ بلا صوت. */
-    fun stillVideo(context: Context, image: File, audio: File?, seconds: Int, out: File): Int {
+    fun stillVideo(context: Context, images: List<File>, audio: File?, seconds: Int, out: File): Int {
         val length = when {
             seconds > 0 -> seconds
             audio != null -> (durationMs(audio) / 1000L).toInt().coerceIn(1, 300)
             else -> 5
         }
-        val picture = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(image)))
-            .setDurationUs(length * 1_000_000L)
-            .setFrameRate(24)
-            .setEffects(
-                Effects(emptyList(), listOf(Presentation.createForWidthAndHeight(1280, 720, Presentation.LAYOUT_SCALE_TO_FIT)))
-            )
-            .build()
-        val sequences = mutableListOf(EditedMediaItemSequence(listOf(picture)))
+        // عدة صور تتقاسم المدة بالتساوي فتصير عرضاً متتابعاً.
+        val pictures = images.map { image ->
+            EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(image)))
+                .setDurationUs(length * 1_000_000L / images.size)
+                .setFrameRate(24)
+                .setEffects(
+                    Effects(emptyList(), listOf(Presentation.createForWidthAndHeight(1280, 720, Presentation.LAYOUT_SCALE_TO_FIT)))
+                )
+                .build()
+        }
+        val sequences = mutableListOf(EditedMediaItemSequence(pictures))
         if (audio != null) {
             val sound = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(audio))).setRemoveVideo(true).build()
             sequences.add(EditedMediaItemSequence(listOf(sound), true))

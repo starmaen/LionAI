@@ -2667,7 +2667,28 @@ fun LionApp() {
                             val song = com.lion.ai.media.AudioSource.query(text)
                             val wantsSound = text.contains("صوت") || text.contains("أغني") ||
                                 text.contains("اغني") || text.contains("موسيق")
-                            val still = picture ?: error("أرفق صورة أو أنشئ واحدة أولاً.")
+                            val wantsLogo = text.contains("شعار") || text.contains("لوغو") || text.contains("logo", true)
+                            val logo = if (wantsLogo) attachedImage ?: attached(act.IMAGES) else null
+                            val own = if (logo != null) act.latest(earlier, act.IMAGES) else picture
+                            // «معبّر» أو بلا صورة: نولّد مشاهد من موضوع الطلب.
+                            val expressive = text.contains("معبر") || text.contains("تعبر") || own == null
+                            var scenes = if (expressive && attachedImage == null) {
+                                val topic = song ?: text
+                                (1..4).mapNotNull { index ->
+                                    val made = com.lion.ai.tools.MediaGen.generateImage(
+                                        tools,
+                                        org.json.JSONObject()
+                                            .put("prompt", "cinematic emotional scene $index, no text, about: $topic")
+                                            .put("width", 1280).put("height", 720)
+                                    )
+                                    act.latest(listOf(made), act.IMAGES)
+                                }
+                            } else emptyList()
+                            if (scenes.isEmpty()) scenes = listOfNotNull(own)
+                            if (scenes.isEmpty()) error("تعذّر توليد الصور؛ أرفق صورة وأعد الطلب.")
+                            if (logo != null) {
+                                scenes = scenes.map { com.lion.ai.tools.MediaDirect.withLogo(tools, it, logo) }
+                            }
                             var title = ""
                             // المرفق أولاً، ثم الرابط أو اسم الأغنية، ثم آخر صوت في المحادثة.
                             val sound = attached(sounds) ?: attached(videos) ?: if (link != null || song != null) {
@@ -2678,7 +2699,9 @@ fun LionApp() {
                                 act.latest(earlier, sounds) ?: act.latest(earlier, videos)
                                     ?: error("اكتب اسم الأغنية أو الصق رابطها في الطلب نفسه.")
                             } else ""
-                            com.lion.ai.tools.MediaDirect.video(tools, still, sound, act.seconds(text)) + title
+                            com.lion.ai.tools.MediaDirect.video(
+                                tools, scenes.first(), sound, act.seconds(text), scenes.drop(1)
+                            ) + title
                         }
                         com.lion.ai.media.MediaAct.Kind.TEXT_IMAGE -> com.lion.ai.tools.MediaDirect.textImage(
                             tools, act.overlayText(text).orEmpty(),
@@ -2863,11 +2886,14 @@ fun LionApp() {
         attachedMedia = emptyList()
         saveCurrent()
 
+        val command = com.lion.ai.media.MediaAct.resume(
+            text, messages.filter { it.isUser }.map { it.text }.dropLast(1)
+        )
         val mediaAction = if (mediaTarget == null && currentMode == ChatMode.MEDIA) {
-            com.lion.ai.media.MediaAct.kind(text)
+            com.lion.ai.media.MediaAct.kind(command)
         } else null
         if (mediaAction != null) {
-            runMediaAction(chatId, mediaAction, text, image, mediaPaths, messages.map { it.text }.dropLast(1))
+            runMediaAction(chatId, mediaAction, command, image, mediaPaths, messages.map { it.text }.dropLast(1))
             return
         }
 
