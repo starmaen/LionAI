@@ -2631,7 +2631,7 @@ fun LionApp() {
         image: com.lion.ai.data.ImageAttachment?, mediaPaths: List<String>, earlier: List<String>
     ) {
         loadingChats[chatId] = true
-        toolStatus[chatId] = "🎬 أعالج الملف على الجهاز…"
+        toolStatus[chatId] = "🎬 أجلب الملفات وأعالجها…"
         chatJobs[chatId] = scope.launch {
             val reply = withContext(Dispatchers.IO) {
                 runCatching {
@@ -2650,22 +2650,35 @@ fun LionApp() {
                     fun attached(ext: Set<String>) = mediaPaths.lastOrNull { paths.extensionOf(it) in ext }
                     val picture = attachedImage ?: attached(act.IMAGES) ?: act.latest(earlier, act.IMAGES)
                     when (kind) {
-                        com.lion.ai.media.MediaAct.Kind.EXTRACT_AUDIO -> com.lion.ai.tools.MediaDirect.extractAudio(
-                            tools,
-                            attached(videos) ?: act.latest(earlier, videos)
-                                ?: error("أرفق الفيديو المطلوب استخراج صوته (زر +).")
-                        )
+                        com.lion.ai.media.MediaAct.Kind.EXTRACT_AUDIO -> {
+                            val link = com.lion.ai.media.AudioSource.url(text)
+                            val song = com.lion.ai.media.AudioSource.query(text)
+                            val video = attached(videos)
+                                ?: if (link == null && song == null) act.latest(earlier, videos) else null
+                            if (video != null) {
+                                com.lion.ai.tools.MediaDirect.extractAudio(tools, video)
+                            } else {
+                                val got = com.lion.ai.tools.MediaDirect.fetchAudio(tools, link, song)
+                                com.lion.ai.tools.MediaDirect.deliverAudio(tools, got.first, got.second)
+                            }
+                        }
                         com.lion.ai.media.MediaAct.Kind.MAKE_VIDEO -> {
-                            val wantsSound = text.contains("صوت") || text.contains("أغنية") ||
-                                text.contains("اغنية") || text.contains("موسيق")
-                            val sound = attached(sounds) ?: attached(videos)
-                                ?: if (wantsSound) {
-                                    act.latest(earlier, sounds) ?: act.latest(earlier, videos)
-                                        ?: error("أرفق ملف الصوت (زر +) ثم أعد الطلب.")
-                                } else ""
-                            com.lion.ai.tools.MediaDirect.video(
-                                tools, picture ?: error("أرفق صورة أو أنشئ واحدة أولاً."), sound, act.seconds(text)
-                            )
+                            val link = com.lion.ai.media.AudioSource.url(text)
+                            val song = com.lion.ai.media.AudioSource.query(text)
+                            val wantsSound = text.contains("صوت") || text.contains("أغني") ||
+                                text.contains("اغني") || text.contains("موسيق")
+                            val still = picture ?: error("أرفق صورة أو أنشئ واحدة أولاً.")
+                            var title = ""
+                            // المرفق أولاً، ثم الرابط أو اسم الأغنية، ثم آخر صوت في المحادثة.
+                            val sound = attached(sounds) ?: attached(videos) ?: if (link != null || song != null) {
+                                val got = com.lion.ai.tools.MediaDirect.fetchAudio(tools, link, song)
+                                title = "\n🎵 " + got.second
+                                got.first
+                            } else if (wantsSound) {
+                                act.latest(earlier, sounds) ?: act.latest(earlier, videos)
+                                    ?: error("اكتب اسم الأغنية أو الصق رابطها في الطلب نفسه.")
+                            } else ""
+                            com.lion.ai.tools.MediaDirect.video(tools, still, sound, act.seconds(text)) + title
                         }
                         com.lion.ai.media.MediaAct.Kind.TEXT_IMAGE -> com.lion.ai.tools.MediaDirect.textImage(
                             tools, act.overlayText(text).orEmpty(),

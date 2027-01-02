@@ -1,7 +1,9 @@
 package com.lion.ai.tools
 
 import com.lion.ai.data.FileDelivery
+import com.lion.ai.media.AudioSource
 import com.lion.ai.media.MediaAct
+import com.lion.ai.media.MediaFetch
 import com.lion.ai.media.MediaPaths
 import com.lion.ai.media.NativeMedia
 import org.json.JSONObject
@@ -27,6 +29,15 @@ object MediaDirect {
         return "✅ استُخرج الصوت (m4a)\n[[AUDIO:$rel]]\n" + FileDelivery.marker(rel)
     }
 
+    /** صوت من رابط أو اسم، مع ذكر ما اختير كي يتأكد المستخدم منه. */
+    fun fetchAudio(ctx: ToolContext, url: String?, query: String?): Pair<String, String> {
+        val got = MediaFetch.audio(ctx.context, url, query)
+        return FileTools.relative(ctx.context, got.file) to got.title
+    }
+
+    fun deliverAudio(ctx: ToolContext, rel: String, title: String): String =
+        "✅ الصوت: $title\n[[AUDIO:$rel]]\n" + FileDelivery.marker(rel)
+
     fun video(ctx: ToolContext, image: String, audio: String, seconds: Int): String {
         val out = output(ctx, "video", "mp4")
         val sound = if (audio.isBlank()) null else input(ctx, audio)
@@ -46,6 +57,12 @@ object MediaDirect {
     fun tool(ctx: ToolContext, args: JSONObject): String {
         val image = args.optString("image").ifBlank { args.optString("path") }.trim()
         require(image.isNotEmpty() && MediaPaths.extensionOf(image) in MediaAct.IMAGES) { "حدّد image: مسار صورة" }
-        return video(ctx, image, args.optString("audio").trim(), args.optInt("seconds", 0).coerceIn(0, 300))
+        var audio = args.optString("audio").trim()
+        // رابط أو اسم أغنية بدل ملف: يُجلب أولاً.
+        if (audio.isNotEmpty() && !MediaPaths.resolve(ctx.context, audio).startsWith("file://")) {
+            val link = AudioSource.url(audio)
+            audio = fetchAudio(ctx, link, if (link == null) audio else null).first
+        }
+        return video(ctx, image, audio, args.optInt("seconds", 0).coerceIn(0, 300))
     }
 }
