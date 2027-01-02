@@ -1,5 +1,10 @@
 package com.lion.ai.tools
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
 import com.lion.ai.data.FileDelivery
 import com.lion.ai.media.AudioSource
 import com.lion.ai.media.MediaAct
@@ -38,10 +43,10 @@ object MediaDirect {
     fun deliverAudio(ctx: ToolContext, rel: String, title: String): String =
         "✅ الصوت: $title\n[[AUDIO:$rel]]\n" + FileDelivery.marker(rel)
 
-    fun video(ctx: ToolContext, image: String, audio: String, seconds: Int): String {
+    fun video(ctx: ToolContext, image: String, audio: String, seconds: Int, more: List<String> = emptyList()): String {
         val out = output(ctx, "video", "mp4")
         val sound = if (audio.isBlank()) null else input(ctx, audio)
-        val length = NativeMedia.stillVideo(ctx.context, input(ctx, image), sound, seconds, out)
+        val length = NativeMedia.stillVideo(ctx.context, (listOf(image) + more).map { input(ctx, it) }, sound, seconds, out)
         val rel = FileTools.relative(ctx.context, out)
         val with = if (sound == null) "" else " مع الصوت"
         return "✅ صُنع فيديو $length ثانية$with\n[[VIDEO:$rel]]\n" + FileDelivery.marker(rel)
@@ -51,6 +56,23 @@ object MediaDirect {
         val args = JSONObject().put("text", text).put("width", 1080).put("height", 1080)
         if (image.isNotBlank()) args.put("image", image).put("color", "#FFFFFF")
         return ArabicText.run(ctx, args)
+    }
+
+    /** يضع الشعار أعلى يمين الصورة ويعيد مسار النسخة الجديدة. */
+    fun withLogo(ctx: ToolContext, image: String, logo: String): String {
+        val base = requireNotNull(BitmapFactory.decodeFile(input(ctx, image).path)) { "تعذّرت قراءة الصورة" }
+        val mark = requireNotNull(BitmapFactory.decodeFile(input(ctx, logo).path)) { "تعذّرت قراءة الشعار" }
+        val canvasBitmap = base.copy(Bitmap.Config.ARGB_8888, true)
+        val width = canvasBitmap.width * 0.16f
+        val height = width * mark.height / mark.width
+        val margin = canvasBitmap.width * 0.03f
+        val right = canvasBitmap.width - margin
+        Canvas(canvasBitmap).drawBitmap(
+            mark, null, RectF(right - width, margin, right, margin + height), Paint(Paint.FILTER_BITMAP_FLAG)
+        )
+        val out = output(ctx, "logo", "jpg")
+        out.outputStream().use { canvasBitmap.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+        return FileTools.relative(ctx.context, out)
     }
 
     /** أداة `image_video`. */

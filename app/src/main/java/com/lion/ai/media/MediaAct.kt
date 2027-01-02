@@ -9,6 +9,8 @@ object MediaAct {
     private val NOT_A_REQUEST = Regex("(?<![\\p{L}])(?:كيف|كود|برمج|برنامج|ابحث|how|code)(?![\\p{L}])")
     private val EXTRACT = Regex("(?:استخرج|استخراج|افصل|فصل|خذ|اخرج|extract).{0,20}(?:صوت|الصوت|اغنيه|الاغنيه|audio|mp3)")
     private val FETCH = Regex("(?:نزل|حمل|تنزيل|تحميل|download).{0,20}(?:صوت|الصوت|اغنيه|الاغنيه|موسيقي|audio|mp3|song)")
+    private val COMBINE = Regex("(?:دمج|ركب|اصنع|انشاء|انشئ|اعمل)")
+    private val CONTINUE = Regex("^(?:(?:تابع|نفذ|اكمل|استمر|كمل)(?:\\s*و?\\s*)?)+(?:التنفيذ|المهمه|الان)?\\s*[.!]*$")
     private val MERGE = Regex("(?:ادمج|دمج|اضف|ركب|تركيب|حط|merge|add).{0,40}(?:صوت|الصوت|اغنيه|الاغنيه|موسيقي|audio|music)")
     private val MAKE = Regex("(?:انشاء|انشئ|انشي|اصنع|صناعه|اعمل|حول|تحويل|سوي|ولد|make|create).{0,30}(?:فيديو|video)")
     private val PICTURE = Regex("(?:صوره|الصوره|صور|الصور|غلاف|image|photo|picture)")
@@ -20,6 +22,10 @@ object MediaAct {
         val t = TextNorm.forMatch(text)
         if (NOT_A_REQUEST.containsMatchIn(t)) return null
         // رابط بلا أمر استخراج/دمج يبقى للمزود.
+        // مهمة مركبة «استخرج الأغنية وادمجها بفيديو»: الناتج النهائي فيديو لا صوت.
+        if (t.contains("فيديو") && COMBINE.containsMatchIn(t) &&
+            (EXTRACT.containsMatchIn(t) || FETCH.containsMatchIn(t) || MERGE.containsMatchIn(t) || t.contains("اغني"))
+        ) return Kind.MAKE_VIDEO
         return when {
             FETCH.containsMatchIn(t) -> Kind.EXTRACT_AUDIO
             EXTRACT.containsMatchIn(t) -> Kind.EXTRACT_AUDIO
@@ -31,6 +37,11 @@ object MediaAct {
             else -> null
         }
     }
+
+    /** «تابع ونفذ» يعيد تنفيذ آخر أمر ميديا كتبه المستخدم بدل ترك المزود يعِد من جديد. */
+    fun resume(text: String, earlierRequests: List<String>): String =
+        if (!CONTINUE.matches(TextNorm.forMatch(text).trim())) text
+        else earlierRequests.lastOrNull { kind(it) != null } ?: text
 
     /** النص المطلوب كتابته على صورة، أو null. */
     fun overlayText(text: String): String? {

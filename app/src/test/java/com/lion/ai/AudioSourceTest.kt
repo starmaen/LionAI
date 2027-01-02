@@ -31,3 +31,19 @@ class AudioSourceTest {
         assertNull(MediaAct.kind("شغل اغنية فيروز"))
     }
 }
+
+class CompositeMediaTaskTest {
+    private val task = "استخراج ملف صوتي لاغنية ماجد المهندس كون يمك ودمجه بمقطع فيديو معبر"
+
+    @Test
+    fun compositeTaskEndsInVideo() {
+        assertEquals(Kind.MAKE_VIDEO, MediaAct.kind(task))
+        assertEquals("ماجد المهندس كون يمك", AudioSource.query(task))
+    }
+
+    @Test
+    fun continueRepeatsTheLastMediaCommand() {
+        assertEquals(task, MediaAct.resume("تابع ونفذ", listOf(task, "شكرا")))
+        assertEquals("تابع الشرح", MediaAct.resume("تابع الشرح", listOf(task)))
+    }
+}
