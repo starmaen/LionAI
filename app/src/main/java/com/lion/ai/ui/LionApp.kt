@@ -2626,6 +2626,62 @@ fun LionApp() {
         }
     }
 
+    fun runMediaAction(
+        chatId: String, kind: com.lion.ai.media.MediaAct.Kind, text: String,
+        image: com.lion.ai.data.ImageAttachment?, mediaPaths: List<String>, earlier: List<String>
+    ) {
+        loadingChats[chatId] = true
+        toolStatus[chatId] = "🎬 أعالج الملف على الجهاز…"
+        chatJobs[chatId] = scope.launch {
+            val reply = withContext(Dispatchers.IO) {
+                runCatching {
+                    val act = com.lion.ai.media.MediaAct
+                    val paths = com.lion.ai.media.MediaPaths
+                    val tools = com.lion.ai.tools.ToolContext(context, prefs, true, chatId, ChatMode.MEDIA)
+                    val attachedImage = image?.let {
+                        val root = com.lion.ai.tools.FileTools.root(context).toString()
+                        val dir = java.io.File(root, "media").apply { mkdirs() }
+                        val file = java.io.File(dir, "attach-${System.currentTimeMillis()}.${it.mime.substringAfter('/')}")
+                        file.writeBytes(android.util.Base64.decode(it.base64, android.util.Base64.DEFAULT))
+                        "media/${file.name}"
+                    }
+                    val videos = paths.VIDEO_EXT
+                    val sounds = paths.AUDIO_EXT
+                    fun attached(ext: Set<String>) = mediaPaths.lastOrNull { paths.extensionOf(it) in ext }
+                    val picture = attachedImage ?: attached(act.IMAGES) ?: act.latest(earlier, act.IMAGES)
+                    when (kind) {
+                        com.lion.ai.media.MediaAct.Kind.EXTRACT_AUDIO -> com.lion.ai.tools.MediaDirect.extractAudio(
+                            tools,
+                            attached(videos) ?: act.latest(earlier, videos)
+                                ?: error("أرفق الفيديو المطلوب استخراج صوته (زر +).")
+                        )
+                        com.lion.ai.media.MediaAct.Kind.MAKE_VIDEO -> {
+                            val wantsSound = text.contains("صوت") || text.contains("أغنية") ||
+                                text.contains("اغنية") || text.contains("موسيق")
+                            val sound = attached(sounds) ?: attached(videos)
+                                ?: if (wantsSound) {
+                                    act.latest(earlier, sounds) ?: act.latest(earlier, videos)
+                                        ?: error("أرفق ملف الصوت (زر +) ثم أعد الطلب.")
+                                } else ""
+                            com.lion.ai.tools.MediaDirect.video(
+                                tools, picture ?: error("أرفق صورة أو أنشئ واحدة أولاً."), sound, act.seconds(text)
+                            )
+                        }
+                        com.lion.ai.media.MediaAct.Kind.TEXT_IMAGE -> com.lion.ai.tools.MediaDirect.textImage(
+                            tools, act.overlayText(text).orEmpty(),
+                            if (attachedImage != null || text.contains("الصورة") || text.contains("الصوره")) {
+                                picture.orEmpty()
+                            } else ""
+                        )
+                    }
+                }.getOrElse { "⚠️ ${it.message ?: it.javaClass.simpleName}" }
+            }
+            loadingChats[chatId] = false
+            toolStatus.remove(chatId)
+            appendToChat(chatId, Message(reply, false))
+        }
+    }
+
     fun sendMessage() {
         // إجابة على سؤال الوكيل [[ASK]] داخل نفس حلقة التنفيذ: تُسلَّم للحلقة الجارية
         // بدل بدء دور جديد، فتبقى الخطوات المنفذة والسياق وإذن الكتابة كما هي.
@@ -2793,6 +2849,14 @@ fun LionApp() {
         imageAttachment = null
         attachedMedia = emptyList()
         saveCurrent()
+
+        val mediaAction = if (mediaTarget == null && currentMode == ChatMode.MEDIA) {
+            com.lion.ai.media.MediaAct.kind(text)
+        } else null
+        if (mediaAction != null) {
+            runMediaAction(chatId, mediaAction, text, image, mediaPaths, messages.map { it.text }.dropLast(1))
+            return
+        }
 
         if (image == null && mediaTarget == null && currentMode == ChatMode.MEDIA &&
             com.lion.ai.media.ImageAsk.isGenerate(text)

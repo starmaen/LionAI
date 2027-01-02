@@ -284,7 +284,7 @@ object ToolAgent {
         "github_merge_pr", "github_dispatch", "github_get_run", "github_delete_branch",
         "code_doctor", "file_delete", "file_tree", "todo_write", "task_complete",
         "mcp_call", "mcp_find", "mcp_list_tools", "mcp_servers",
-        "web_search", "news_search", "web_fetch", "web_images", "image_generate", "media_web", "image_read",
+        "web_search", "news_search", "web_fetch", "web_images", "image_generate", "media_web", "image_video", "image_read",
         // LION-MEDIA-LINK: تعديل الصورة وقص الفيديو من مجموعة MEDIA — يجب أن يريا المزود المقيّد أيضاً.
         "image_edit", "image_ai", "video_edit", "audio_edit", "video_trim", "video_read",
         "media_translate", "media_summarize", "media_shorts", "media_batch",

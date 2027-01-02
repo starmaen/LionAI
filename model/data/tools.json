@@ -186,6 +186,7 @@
  "image_generate",
  "image_info",
  "image_read",
+ "image_video",
  "iptv_playlist",
  "iptv_search",
  "jira_comment",

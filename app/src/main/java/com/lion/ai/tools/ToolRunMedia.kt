@@ -33,6 +33,7 @@ internal suspend fun AiTools.aiRunMedia(ctx: ToolContext, name: String, args: JS
     "media_download" -> mediaDownload(ctx, args)
     "media_convert" -> mediaConvert(ctx, args)
     "media_extract_audio" -> mediaExtractAudio(ctx, args)
+    "image_video" -> MediaDirect.tool(ctx, args)
     "media_do" -> mediaDo(ctx, args)
     "media_translate" -> MediaTranslate.run(ctx, args)
     "media_summarize" -> MediaInsights.summarize(ctx, args)
@@ -544,6 +545,10 @@ private fun mediaExtractAudio(ctx: ToolContext, args: JSONObject): String {
     val format = MediaOps.extensionFor(args.optString("format").trim().ifBlank { "mp3" }, "mp3")
     if (MediaOps.isAudioFormat(raw.substringAfterLast('.', ""))) {
         return "الملف صوتي أصلاً: $raw\n" + MediaLinks.marker(raw)
+    }
+    // بلا ffmpeg: مرمّزات الجهاز تخرج m4a.
+    if (format == "m4a" || !MediaRunner.has(ctx.context, MediaRunner.FFMPEG)) {
+        return MediaDirect.extractAudio(ctx, raw)
     }
     return mediaConvert(
         ctx,

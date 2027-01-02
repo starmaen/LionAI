@@ -126,6 +126,9 @@ dependencies {
     // وبلا هاتين الوحدتين يفشل ExoPlayer بـUnrecognizedInputFormatException ولا يُسمع شيء.
     implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
     implementation("androidx.media3:media3-exoplayer-dash:1.4.1")
+    // صناعة الفيديو واستخراج الصوت بمرمّزات الجهاز (بلا ffmpeg خارجي)
+    implementation("androidx.media3:media3-transformer:1.4.1")
+    implementation("androidx.media3:media3-effect:1.4.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")

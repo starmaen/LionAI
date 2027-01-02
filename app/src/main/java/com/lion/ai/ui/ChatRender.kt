@@ -498,8 +498,8 @@ internal fun MessageContent(
                 is Seg.Code -> CodeCard(seg.lang, seg.code, context)
                 is Seg.FileRef -> FileOrMediaCard(seg.path, context)
                 is Seg.Image -> ImageCard(com.lion.ai.media.MediaPaths.resolve(LocalContext.current, seg.url))
-                is Seg.Video -> VideoCard(seg.url)
-                is Seg.Audio -> AudioCard(seg.url)
+                is Seg.Video -> VideoCard(com.lion.ai.media.MediaPaths.resolve(LocalContext.current, seg.url))
+                is Seg.Audio -> AudioCard(com.lion.ai.media.MediaPaths.resolve(LocalContext.current, seg.url))
                 is Seg.Tv -> TvMediaCard(seg.url)
             }
         }
